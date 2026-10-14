@@ -369,7 +369,7 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
     existingIndex = list.findIndex(i => 
       !i.savedAsNew &&
       i.name?.toLowerCase()?.trim() === newItem.name?.toLowerCase()?.trim() &&
-      (!i.date || !newItem.date || i.date.slice(0, 7) === newItem.date.slice(0, 7))
+      i.date === newItem.date
     );
   } else if (collection === 'storeItems') {
     existingIndex = list.findIndex(i => 
@@ -382,8 +382,7 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
     existingIndex = list.findIndex(e => {
        if (e.savedAsNew) return false;
        if (e.category !== newItem.category) return false;
-       const isSameMonth = !e.date || !newItem.date || e.date.slice(0, 7) === newItem.date.slice(0, 7);
-       if (!isSameMonth) return false;
+       if (e.date !== newItem.date) return false;
 
        if (e.category === 'Market') return e.itemName?.toLowerCase()?.trim() === newItem.itemName?.toLowerCase()?.trim();
        if (e.category === 'Wage') return e.workerName?.toLowerCase()?.trim() === newItem.workerName?.toLowerCase()?.trim();
@@ -444,7 +443,7 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
         existing.amount = totalQty;
         existing.singlePrice = parseFloat(avgPrice.toFixed(4)); 
         
-        if (newItem.date) existing.date = newItem.date;
+        if (newItem.date && !['expenses', 'incomeItems'].includes(collection)) existing.date = newItem.date;
         if (newItem.measurement) existing.measurement = newItem.measurement;
         if (newItem.description) existing.description = newItem.description;
     }

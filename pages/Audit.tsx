@@ -238,11 +238,7 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
   const marketExpenses = expensesInMonth.filter(e => e.category === 'Market');
   
   const aggregatedMarketExpenses = marketExpenses.reduce((acc: any[], curr) => {
-      if (curr.savedAsNew) {
-          acc.push({ ...curr, amount: Number(curr.amount), tempTotalCost: Number(curr.amount) * Number(curr.singlePrice || 0) });
-          return acc;
-      }
-      const existing = acc.find(item => !item.savedAsNew && item.itemName.toLowerCase().trim() === curr.itemName.toLowerCase().trim());
+      const existing = acc.find(item => item.itemName.toLowerCase().trim() === curr.itemName.toLowerCase().trim());
       const currTotalCost = Number(curr.amount) * Number(curr.singlePrice || 0);
       if (existing) {
           existing.amount = Number(existing.amount) + Number(curr.amount); 
