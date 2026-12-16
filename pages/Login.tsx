@@ -4,8 +4,10 @@ import {
   CheckCircle, Info, KeyRound
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { saveDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, verifyPassword, getStoredSecurityQuestion, verifySecurityAnswer, resetPasswordDirectly } from '../services/db';
-import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, findFilesBySecretKey } from '../services/githubService';
+import { saveDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, verifyPassword, getStoredSecurityQuestion, verifySecurityAnswer, resetPasswordDirectly, sanitizeSharedData } from '../services/db';
+import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, findFilesBySecretKey, isSameMonthFolder } from '../services/githubService';
+import { getCurrentEthiopianDate } from '../services/ethiopianDate';
+import { decodeAccessKey, isAccessKey } from '../services/accessKey';
 import etafLogo from '../assets/images/etaf_logo.png';
 
 interface LoginProps {
@@ -260,6 +262,148 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
     setLoading(true);
     setMatchingFiles([]);
 
+    const cleanInput = enteredSecretKey.replace(/\s+/g, "");
+
+    // 1. Check if it is / looks like an access key
+    if (isAccessKey(cleanInput)) {
+      const payload = await decodeAccessKey(cleanInput);
+      if (!payload) {
+        setSecretKeyMessage({
+          text: language === 'en' ? "Invalid Access Key. Decryption or verification failed." : "ልክ ያልሆነ የመዳረሻ ቁልፍ። ማረጋገጥ አልተሳካም።",
+          type: "error"
+        });
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const creds = { owner: payload.o, repo: payload.r, token: payload.t };
+        const kid = payload.k;
+        const { paths, error } = await findFilesBySecretKey(kid, creds);
+
+        if (error) {
+          setSecretKeyMessage({ text: error, type: "error" });
+          setLoading(false);
+          return;
+        }
+
+        if (paths.length === 0) {
+          setSecretKeyMessage({ 
+            text: language === 'en' ? "No authorized data ledgers found matching this secret key." : "ከዚህ ሚስጥር ቁልፍ ጋር የሚዛመድ የተፈቀደ የዳታ መዝገብ አልተገኘም።", 
+            type: "error" 
+          });
+          setLoading(false);
+          return;
+        }
+
+        // Choose key path p first if present in paths; otherwise current Eth month; otherwise most recent
+        const currentEth = getCurrentEthiopianDate();
+        const [cYear, cMonth] = currentEth.split('-');
+        let chosenPath: string | undefined;
+
+        if (payload.p && paths.includes(payload.p)) {
+          chosenPath = payload.p;
+        } else {
+          chosenPath = paths.find(p => {
+            const folder = p.split('/')[0] || '';
+            return isSameMonthFolder(folder, cYear, cMonth);
+          });
+
+          if (!chosenPath) {
+            const sorted = [...paths].sort((a, b) => b.localeCompare(a));
+            chosenPath = sorted[0];
+          }
+        }
+
+        const { data, error: fetchErr } = await fetchFromGitHub(chosenPath, false, creds);
+        if (fetchErr) {
+          setSecretKeyMessage({ text: fetchErr, type: "error" });
+          setLoading(false);
+          return;
+        }
+
+        if (data) {
+          localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
+          localStorage.setItem('arms_guest_login', 'true');
+          localStorage.setItem('arms_guest_access', JSON.stringify({
+            o: payload.o,
+            r: payload.r,
+            t: payload.t,
+            g: payload.g || '',
+            k: kid,
+            ...(payload.p ? { p: payload.p } : {})
+          }));
+
+          const conf = getGitHubConfig();
+          const baseline = `${conf.owner || ''}|${conf.repo || ''}|${conf.token || ''}|${conf.path || ''}`;
+          localStorage.setItem('arms_guest_config_baseline', baseline);
+          localStorage.setItem('arms_guest_selected_file', chosenPath);
+
+          localStorage.setItem('arms_readonly_mode', 'true');
+          localStorage.setItem('arms_readonly_secret_key', kid);
+          localStorage.setItem('arms_readonly_file_path', chosenPath);
+          sessionStorage.setItem('arms_session_secret_key', kid);
+
+          let selMonth = cMonth;
+          let selYear = cYear;
+          const folder = chosenPath.split('/')[0] || '';
+          const match = folder.toLowerCase().match(/^([a-z]+)(\d{4})$/);
+          if (match) {
+            const monthMap: Record<string, string> = {
+              "september": "01", "meskerem": "01",
+              "october": "02", "tikimt": "02",
+              "november": "03", "hidar": "03",
+              "december": "04", "tahsas": "04",
+              "january": "05", "tir": "05",
+              "february": "06", "yekatit": "06",
+              "march": "07", "megabit": "07",
+              "april": "08", "miazia": "08",
+              "may": "09", "genbot": "09",
+              "june": "10", "sene": "10",
+              "july": "11", "hamle": "11",
+              "august": "12", "nehasse": "12",
+              "pagume": "13"
+            };
+            if (monthMap[match[1]]) {
+              selMonth = monthMap[match[1]];
+              selYear = match[2];
+            }
+          }
+
+          localStorage.setItem('arms_selected_month', selMonth);
+          localStorage.setItem('arms_selected_year', selYear);
+
+          window.dispatchEvent(new Event('arms_readonly_update'));
+
+          setSecretKeyMessage({ 
+            text: language === 'en' ? "Ledger loaded successfully. Transitioning to Read-Only Workspace..." : "መዝገቡ በትክክል ተጭኗል። ወደ ንባብ-ብቻ እይታ በመቀየር ላይ...", 
+            type: "success" 
+          });
+
+          setTimeout(() => {
+            setLoading(false);
+            onLoginSuccess('user');
+          }, 1000);
+          return;
+        } else {
+          setSecretKeyMessage({ 
+            text: language === 'en' ? "Authorized file content empty." : "የተፈቀደው የፋይል ይዘት ባዶ ነው።", 
+            type: "error" 
+          });
+          setLoading(false);
+          return;
+        }
+      } catch (err: any) {
+        setSecretKeyMessage({ 
+          text: language === 'en' ? "Connection failed while searching." : "በመፈለግ ላይ እያለ ግንኙነቱ ተቋርጧል።", 
+          type: "error" 
+        });
+        setLoading(false);
+        return;
+      }
+    }
+
+    // 2. Existing flow for plain keys
     try {
       const { paths, error } = await findFilesBySecretKey(enteredSecretKey);
       if (error) {
@@ -301,7 +445,14 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         setSecretKeyMessage({ text: error, type: "error" });
       } else if (data) {
         // Successfully fetched! Save into shared read-only database (arms_shared_database)
-        localStorage.setItem('arms_shared_database', JSON.stringify(data));
+        localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
+        localStorage.setItem('arms_guest_login', 'true');
+        localStorage.removeItem('arms_guest_access');
+        const conf = getGitHubConfig();
+        const baseline = `${conf.owner || ''}|${conf.repo || ''}|${conf.token || ''}|${conf.path || ''}`;
+        localStorage.setItem('arms_guest_config_baseline', baseline);
+        localStorage.setItem('arms_guest_selected_file', filePath);
+
         localStorage.setItem('arms_readonly_mode', 'true');
         localStorage.setItem('arms_readonly_secret_key', enteredSecretKey);
         localStorage.setItem('arms_readonly_file_path', filePath);

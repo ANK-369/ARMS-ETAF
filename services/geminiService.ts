@@ -1,11 +1,30 @@
 import { FoodProgramEntry, LogisticsAnalysis, StoreItem, MealIngredientsMap } from "../types";
 
-export const getGeminiApiKey = (): string => {
+export const getOwnGeminiApiKey = (): string => {
   const userKey = localStorage.getItem('arms_gemini_api_key');
   if (userKey) {
     let key = userKey.trim();
     return key.replace(/^['"`]+|['"`]+$/g, '').trim();
   }
+  return '';
+};
+
+export const getGeminiApiKey = (): string => {
+  const own = getOwnGeminiApiKey();
+  if (own) return own;
+
+  if (localStorage.getItem('arms_guest_login') === 'true') {
+    const raw = localStorage.getItem('arms_guest_access');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.g === 'string' && parsed.g.trim()) {
+          return parsed.g.trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+        }
+      } catch (e) {}
+    }
+  }
+
   return '';
 };
 

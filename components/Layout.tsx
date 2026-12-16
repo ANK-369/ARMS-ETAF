@@ -53,13 +53,79 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
     };
   }, []);
 
+  const pageContentRef = useRef<HTMLDivElement>(null);
+
   const handleExitReadOnly = () => {
     localStorage.removeItem('arms_readonly_mode');
     localStorage.removeItem('arms_readonly_secret_key');
+    localStorage.removeItem('arms_readonly_key_path');
+    localStorage.removeItem('arms_guest_login');
+    localStorage.removeItem('arms_guest_access');
+    localStorage.removeItem('arms_guest_config_baseline');
+    localStorage.removeItem('arms_guest_selected_file');
+    sessionStorage.removeItem('arms_session_manual_file');
     setIsReadOnly(false);
     window.dispatchEvent(new Event('arms_readonly_update'));
     window.location.reload();
   };
+
+  // Effect to disable inputs/submits on specified routes during view-only mode
+  useEffect(() => {
+    const targetPages = ['income', 'expenditure', 'store', 'notebook', 'editor'];
+    const shouldDisable = isReadOnly && targetPages.includes(activePage);
+
+    const reEnableAll = () => {
+      if (pageContentRef.current) {
+        const elements = pageContentRef.current.querySelectorAll('[data-arms-ro-disabled]');
+        elements.forEach(el => {
+          (el as HTMLInputElement).disabled = false;
+          el.removeAttribute('disabled');
+          el.removeAttribute('data-arms-ro-disabled');
+        });
+      }
+    };
+
+    if (!shouldDisable || !pageContentRef.current) {
+      reEnableAll();
+      return;
+    }
+
+    const container = pageContentRef.current;
+
+    const applyDisable = () => {
+      const elements = container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement>(
+        'input, textarea, select, button[type="submit"]'
+      );
+
+      elements.forEach(el => {
+        if (el.closest('[data-arms-allow]')) {
+          return;
+        }
+
+        if (!el.hasAttribute('data-arms-ro-disabled')) {
+          el.setAttribute('data-arms-ro-disabled', 'true');
+          el.setAttribute('disabled', '');
+          el.disabled = true;
+        }
+      });
+    };
+
+    applyDisable();
+
+    const observer = new MutationObserver(() => {
+      applyDisable();
+    });
+
+    observer.observe(container, {
+      childList: true,
+      subtree: true
+    });
+
+    return () => {
+      observer.disconnect();
+      reEnableAll();
+    };
+  }, [isReadOnly, activePage]);
 
   // Close mobile menu on route change or resize
   useEffect(() => {
@@ -465,7 +531,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
 
         {/* Page Content Area */}
         <div className="flex-1 overflow-auto p-4 md:p-8 scrollbar-thin scrollbar-thumb-military-700 scrollbar-track-transparent flex flex-col">
-             <div className="flex-1 max-w-7xl mx-auto w-full animate-in fade-in slide-in-from-bottom-2 duration-300">
+             <div ref={pageContentRef} className="flex-1 max-w-7xl mx-auto w-full animate-in fade-in slide-in-from-bottom-2 duration-300">
                  {isReadOnly && (
                      <div className="mb-6 bg-amber-950/40 border border-amber-600/40 rounded-xl p-3 md:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-amber-200 shadow-[0_0_15px_rgba(217,119,6,0.15)] shrink-0 animate-in fade-in slide-in-from-top-1">
                          <div className="flex items-center gap-3">

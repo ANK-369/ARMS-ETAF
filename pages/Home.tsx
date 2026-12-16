@@ -1,22 +1,26 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getDB, saveDB } from '../services/db';
-import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured } from '../services/githubService';
-import { AppData, Manpower, ManpowerType } from '../types';
-import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth } from '../services/ethiopianDate';
+import { getDB, sanitizeSharedData, isCommitteeMemberExpired, isManpowerOnAbsence, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
+import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
+import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
+import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, AreaChart, Area
 } from 'recharts';
 import { 
   TrendingUp, Users, Wallet, ArrowRight, 
   ShoppingCart, Clock, ShieldCheck, Zap,
-  RotateCcw, Package, Activity, X, ChevronRight, AlertTriangle, Scale, Percent, Calendar, Filter
+  RotateCcw, Package, Activity, X, ChevronRight, AlertTriangle, Scale, Percent, Calendar, Filter,
+  UserPlus, Edit, Trash2, User
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
 import { useSidebar } from '../contexts/SidebarContext';
 import CustomSelect from '../components/CustomSelect';
+import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankSelect';
+import EthiopianDatePicker from '../components/EthiopianDatePicker';
+import ConfirmDialog from '../components/ConfirmDialog';
 import etafLogo from '../assets/images/etaf_logo.png';
 
 const Home: React.FC = () => {
@@ -34,6 +38,40 @@ const Home: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalType, setModalType] = useState<'manpower' | 'sales' | 'store' | 'refunds' | null>(null);
 
+  // Committee Member Modal & Delete Confirmation State
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [memberFormError, setMemberFormError] = useState('');
+  const [deleteMemberConfirmId, setDeleteMemberConfirmId] = useState<string | null>(null);
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  const [committeeCols, setCommitteeCols] = useState<number>(() => {
+    if (typeof window === 'undefined') return 3;
+    if (window.innerWidth < 640) return 3;
+    if (window.innerWidth < 1024) return 5;
+    return 6;
+  });
+  const [memberForm, setMemberForm] = useState<{
+    fullName: string;
+    role: string;
+    command: Command | '';
+    rank: string;
+    department: string;
+    termType: 'permanent' | 'months';
+    termMonths: string;
+    startDate: string;
+    description: string;
+  }>(() => ({
+    fullName: '',
+    role: COMMITTEE_ROLES[0],
+    command: '',
+    rank: '',
+    department: '',
+    termType: 'permanent',
+    termMonths: '6',
+    startDate: getCurrentEthiopianDate(),
+    description: ''
+  }));
+
   // Chart View State
   const [volatilityView, setVolatilityView] = useState<'monthly' | 'daily'>('daily');
 
@@ -48,16 +86,46 @@ const Home: React.FC = () => {
   const loadFileReqIdRef = useRef(0);
   const isFetchingRemoteRef = useRef(false);
 
-  // Get secretKey from sessionStorage (temporary) or localStorage (fallback/permanent)
-  const [activeSecretKey, setActiveSecretKey] = useState<string>(() => {
-    return sessionStorage.getItem('arms_session_secret_key') || localStorage.getItem('arms_readonly_secret_key') || localStorage.getItem('arms_secret_key') || '';
-  });
+  // Resolve active lookup keys: view-only key takes precedence; otherwise include both own keys (secretKey and apiKeyId)
+  const getActiveLookupKeys = (): string[] => {
+    const viewOnlyKey = (
+      sessionStorage.getItem('arms_session_secret_key') ||
+      localStorage.getItem('arms_readonly_secret_key') ||
+      ''
+    ).trim();
+    if (viewOnlyKey) {
+      return [viewOnlyKey];
+    }
+
+    const keys: string[] = [];
+    const ownSecret = (localStorage.getItem('arms_secret_key') || '').trim();
+    const ownApiId = (localStorage.getItem('arms_api_key_id') || '').trim();
+    if (ownSecret) keys.push(ownSecret);
+    if (ownApiId && !keys.includes(ownApiId)) keys.push(ownApiId);
+
+    if (keys.length === 0) {
+      try {
+        const db = getDB();
+        const dbSecret = (db.securityCredentials?.secretKey || db.secretKey || '').trim();
+        const dbApiId = (db.securityCredentials?.apiKeyId || db.apiKeyId || '').trim();
+        if (dbSecret && !keys.includes(dbSecret)) keys.push(dbSecret);
+        if (dbApiId && !keys.includes(dbApiId)) keys.push(dbApiId);
+      } catch {}
+    }
+
+    return keys;
+  };
+
+  const [activeSecretKeys, setActiveSecretKeys] = useState<string[]>(() => getActiveLookupKeys());
+  const activeSecretKeysToken = activeSecretKeys.join('|');
+  const [isReadOnlyMode, setIsReadOnlyMode] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
 
   // Listen for read-only / secret key state changes
   useEffect(() => {
     const handleReadonlyUpdate = () => {
-      const currentKey = sessionStorage.getItem('arms_session_secret_key') || localStorage.getItem('arms_readonly_secret_key') || localStorage.getItem('arms_secret_key') || '';
-      setActiveSecretKey(currentKey);
+      const nextKeys = getActiveLookupKeys();
+      setActiveSecretKeys(prev => (prev.join('|') === nextKeys.join('|') ? prev : nextKeys));
+      setIsReadOnlyMode(localStorage.getItem('arms_readonly_mode') === 'true');
       setData(getDB());
     };
 
@@ -65,13 +133,47 @@ const Home: React.FC = () => {
     return () => window.removeEventListener('arms_readonly_update', handleReadonlyUpdate);
   }, []);
 
+  useEffect(() => {
+    const updateCommitteeCols = () => {
+      if (window.innerWidth < 640) setCommitteeCols(3);
+      else if (window.innerWidth < 1024) setCommitteeCols(5);
+      else setCommitteeCols(6);
+    };
+    window.addEventListener('resize', updateCommitteeCols);
+    return () => window.removeEventListener('resize', updateCommitteeCols);
+  }, []);
+
   // Helper to get current user's own file path
   const getMyOwnFilePath = (): string => {
+    const isGuest = localStorage.getItem('arms_guest_login') === 'true';
     const config = getGitHubConfig();
+    if (isGuest) {
+      const baseline = localStorage.getItem('arms_guest_config_baseline') || '';
+      const currentSig = `${config.owner || ''}|${config.repo || ''}|${config.token || ''}|${config.path || ''}`;
+      if (!isGitHubConfigured(config) || currentSig === baseline) {
+        return '';
+      }
+      return (config.path || '').trim();
+    }
     if (!isGitHubConfigured(config)) {
       return '';
     }
     return (config.path || '').trim();
+  };
+
+  const getGuestCreds = (): { owner: string; repo: string; token: string } | undefined => {
+    if (localStorage.getItem('arms_guest_login') === 'true') {
+      const raw = localStorage.getItem('arms_guest_access');
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed.o && parsed.r && parsed.t) {
+            return { owner: parsed.o, repo: parsed.r, token: parsed.t };
+          }
+        } catch (e) {}
+      }
+    }
+    return undefined;
   };
 
   // Helper to format file paths professionally: "July 2018 arms001 (My File)" or "ሐምሌ 2018 arms001 (የእኔ ፋይል)"
@@ -168,13 +270,13 @@ const Home: React.FC = () => {
     return null;
   };
 
-  // 1. Fetch available paths based on selectedMonth, selectedYear, and activeSecretKey
+  // 1. Fetch available paths based on selectedMonth, selectedYear, and activeSecretKeys
   useEffect(() => {
     let isMounted = true;
     const myOwnPath = getMyOwnFilePath();
 
-    // If no secret key provided, show only the user's own file path (if available)
-    if (!activeSecretKey.trim()) {
+    // If no secret/API key provided, show only the user's own file path (if available)
+    if (activeSecretKeys.length === 0) {
       const defaultPaths = myOwnPath ? [myOwnPath] : [];
       setAvailablePaths(defaultPaths);
       if (myOwnPath) {
@@ -192,7 +294,8 @@ const Home: React.FC = () => {
       isFetchingRemoteRef.current = true;
       setFileError(null);
       try {
-        const { paths, error } = await findFilesBySecretKey(activeSecretKey.trim());
+        const guestCreds = getGuestCreds();
+        const { paths, error } = await findFilesBySecretKey(activeSecretKeys, guestCreds);
         if (!isMounted || currentReqId !== fetchPathsReqIdRef.current) return;
 
         if (error) {
@@ -203,7 +306,7 @@ const Home: React.FC = () => {
 
         if (isMounted && currentReqId === fetchPathsReqIdRef.current) {
           const sorted = [...paths].sort((a, b) => b.localeCompare(a));
-          // Always ensure user's own file path is placed FIRST at index 0
+          // Always ensure user's own file path is placed FIRST at index 0 (if present)
           const foreignPaths = sorted.filter(p => p !== myOwnPath);
           const finalPaths = myOwnPath ? [myOwnPath, ...foreignPaths] : foreignPaths;
           setAvailablePaths(finalPaths);
@@ -226,7 +329,7 @@ const Home: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [selectedMonth, selectedYear, activeSecretKey]);
+  }, [selectedMonth, selectedYear, activeSecretKeysToken]);
 
   // 2. Automatically load the defaulted/selected file path from availablePaths
   useEffect(() => {
@@ -235,13 +338,58 @@ const Home: React.FC = () => {
       return;
     }
 
+    const isGuest = localStorage.getItem('arms_guest_login') === 'true';
     const myOwnPath = getMyOwnFilePath();
     const currentLoadedPath = localStorage.getItem('arms_readonly_file_path') || '';
     
-    // Default to user's own path if present, otherwise first available path
     let targetPath = selectedFilePath;
-    if (!targetPath || !availablePaths.includes(targetPath)) {
-      targetPath = availablePaths.includes(myOwnPath) ? myOwnPath : availablePaths[0];
+    if (isGuest) {
+      const savedGuestFile = localStorage.getItem('arms_guest_selected_file') || '';
+
+      let keyPath = '';
+      try {
+        const rawAccess = localStorage.getItem('arms_guest_access');
+        if (rawAccess) {
+          const parsed = JSON.parse(rawAccess);
+          if (parsed && typeof parsed.p === 'string') {
+            keyPath = parsed.p;
+          }
+        }
+      } catch {}
+
+      if (savedGuestFile && availablePaths.includes(savedGuestFile)) {
+        targetPath = savedGuestFile;
+      } else if (keyPath && availablePaths.includes(keyPath)) {
+        targetPath = keyPath;
+      } else {
+        const currentEth = getCurrentEthiopianDate();
+        const [cYear, cMonth] = currentEth.split('-');
+        const monthMatch = availablePaths.find(p => {
+          const folder = p.split('/')[0] || '';
+          return isSameMonthFolder(folder, cYear, cMonth);
+        });
+        if (monthMatch) {
+          targetPath = monthMatch;
+        } else {
+          const sorted = [...availablePaths].sort((a, b) => b.localeCompare(a));
+          targetPath = sorted[0] || '';
+        }
+      }
+      if (targetPath) {
+        localStorage.setItem('arms_guest_selected_file', targetPath);
+      }
+    } else {
+      const readonlyKeyPath = localStorage.getItem('arms_readonly_key_path');
+      const manualFile = sessionStorage.getItem('arms_session_manual_file');
+      if (!targetPath || !availablePaths.includes(targetPath)) {
+        if (manualFile && availablePaths.includes(manualFile)) {
+          targetPath = manualFile;
+        } else if (readonlyKeyPath && availablePaths.includes(readonlyKeyPath)) {
+          targetPath = readonlyKeyPath;
+        } else {
+          targetPath = availablePaths.includes(myOwnPath) ? myOwnPath : availablePaths[0];
+        }
+      }
     }
 
     if (targetPath && targetPath !== currentLoadedPath) {
@@ -261,18 +409,28 @@ const Home: React.FC = () => {
           isFetchingRemoteRef.current = true;
           setFileError(null);
           try {
-            const { data: fetchedData, error } = await fetchFromGitHub(targetPath);
+            const guestCreds = getGuestCreds();
+            const { data: fetchedData, error } = await fetchFromGitHub(targetPath, false, guestCreds);
             if (currentReqId !== loadFileReqIdRef.current) return;
             if (error) {
               setFileError(error);
             } else if (fetchedData) {
-              localStorage.setItem('arms_shared_database', JSON.stringify(fetchedData));
+              localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(fetchedData)));
               localStorage.setItem('arms_readonly_mode', 'true');
               localStorage.setItem('arms_readonly_file_path', targetPath);
+              if (isGuest) {
+                localStorage.setItem('arms_guest_selected_file', targetPath);
+              }
               
+              const parsed = parseMonthAndYearFromPath(targetPath);
+              if (parsed) {
+                setSelectedMonth(parsed.month);
+                setSelectedYear(parsed.year);
+              }
+
               window.dispatchEvent(new Event('arms_readonly_update'));
               setSelectedFilePath(targetPath);
-              setData(fetchedData);
+              setData(getDB());
             }
           } catch (err) {
             if (currentReqId === loadFileReqIdRef.current) {
@@ -290,11 +448,25 @@ const Home: React.FC = () => {
       }
     } else if (targetPath && targetPath === currentLoadedPath && targetPath !== selectedFilePath) {
       setSelectedFilePath(targetPath);
+      if (isGuest) {
+        localStorage.setItem('arms_guest_selected_file', targetPath);
+      }
+      const parsed = parseMonthAndYearFromPath(targetPath);
+      if (parsed) {
+        setSelectedMonth(parsed.month);
+        setSelectedYear(parsed.year);
+      }
     }
   }, [availablePaths, selectedFilePath]);
 
   const handleFilePathChange = async (filePath: string) => {
     if (!filePath) return;
+    const isGuest = localStorage.getItem('arms_guest_login') === 'true';
+    if (isGuest) {
+      localStorage.setItem('arms_guest_selected_file', filePath);
+    } else {
+      sessionStorage.setItem('arms_session_manual_file', filePath);
+    }
     const myOwnPath = getMyOwnFilePath();
 
     if (filePath === myOwnPath) {
@@ -313,12 +485,13 @@ const Home: React.FC = () => {
     isFetchingRemoteRef.current = true;
     setFileError(null);
     try {
-      const { data: fetchedData, error } = await fetchFromGitHub(filePath);
+      const guestCreds = getGuestCreds();
+      const { data: fetchedData, error } = await fetchFromGitHub(filePath, false, guestCreds);
       if (currentReqId !== loadFileReqIdRef.current) return;
       if (error) {
         setFileError(error);
       } else if (fetchedData) {
-        localStorage.setItem('arms_shared_database', JSON.stringify(fetchedData));
+        localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(fetchedData)));
         localStorage.setItem('arms_readonly_mode', 'true');
         localStorage.setItem('arms_readonly_file_path', filePath);
         
@@ -331,7 +504,7 @@ const Home: React.FC = () => {
 
         window.dispatchEvent(new Event('arms_readonly_update'));
         setSelectedFilePath(filePath);
-        setData(fetchedData);
+        setData(getDB());
       }
     } catch (err) {
       if (currentReqId === loadFileReqIdRef.current) {
@@ -375,7 +548,8 @@ const Home: React.FC = () => {
 
   // --- ACTIVE MANPOWER (REAL-TIME SNAPSHOT) ---
   // Calculates specific active count for the dashboard display
-  const [currentY, currentM, currentD] = getCurrentEthiopianDate().split('-');
+  const currentEthDate = getCurrentEthiopianDate();
+  const [currentY, currentM, currentD] = currentEthDate.split('-');
   const isCurrentMonthView = selectedYear === currentY && selectedMonth === currentM;
   const currentDayInt = parseInt(currentD) || 30;
 
@@ -383,6 +557,7 @@ const Home: React.FC = () => {
       // If viewing history, show the full roster count. 
       // If viewing current month, strictly filter by TODAY to show "Current Time Active".
       if (!isCurrentMonthView) return true; 
+      if (isManpowerOnAbsence(m, currentEthDate, data.refunds || [])) return false;
       
       const [sY, sM, sD] = m.startDate.split('-');
       const [eY, eM, eD] = m.endDate.split('-');
@@ -601,6 +776,116 @@ const Home: React.FC = () => {
       setModalType(null);
   };
 
+  const handleCommitteeRoleModeChange = (mode: 'mixed' | 'strict') => {
+      if (isReadOnlyMode || localStorage.getItem('arms_readonly_mode') === 'true') return;
+      const db = getDB();
+      if ((db.committeeRoleMode === 'strict' ? 'strict' : 'mixed') === mode) return;
+      const updated = saveCommitteeRoleMode(mode);
+      setData(updated);
+  };
+
+  const openAddMemberModal = () => {
+      if (isReadOnlyMode || localStorage.getItem('arms_readonly_mode') === 'true') return;
+      setEditingMemberId(null);
+      setMemberFormError('');
+      setMemberForm({
+          fullName: '',
+          role: COMMITTEE_ROLES[0],
+          command: '',
+          rank: '',
+          department: '',
+          termType: 'permanent',
+          termMonths: '6',
+          startDate: getCurrentEthiopianDate(),
+          description: ''
+      });
+      setMemberModalOpen(true);
+  };
+
+  const openEditMemberModal = (member: CommitteeMember) => {
+      if (isReadOnlyMode || localStorage.getItem('arms_readonly_mode') === 'true') return;
+      const isMonthsTerm = member.termType === 'months' || (!member.termType && Boolean(member.endDate));
+      setEditingMemberId(member.id);
+      setMemberFormError('');
+      setMemberForm({
+          fullName: member.fullName || '',
+          role: member.role || COMMITTEE_ROLES[0],
+          command: member.command || '',
+          rank: member.rank || '',
+          department: member.department || '',
+          termType: isMonthsTerm ? 'months' : 'permanent',
+          termMonths: member.termMonths && member.termMonths > 0 ? String(member.termMonths) : '6',
+          startDate: member.startDate || getCurrentEthiopianDate(),
+          description: member.description || ''
+      });
+      setMemberModalOpen(true);
+  };
+
+  const handleSaveMember = (e: React.FormEvent) => {
+      e.preventDefault();
+      if (isReadOnlyMode || localStorage.getItem('arms_readonly_mode') === 'true') return;
+
+      const cleanName = memberForm.fullName.trim();
+      if (!cleanName) {
+          setMemberFormError(t('memberFullNameRequired'));
+          return;
+      }
+
+      const monthsCount = parseInt(memberForm.termMonths, 10);
+      if (memberForm.termType === 'months' && (isNaN(monthsCount) || monthsCount < 1)) {
+          setMemberFormError(t('termMonthsRequired'));
+          return;
+      }
+
+      const db = getDB();
+      const existingList = Array.isArray(db.committeeMembers) ? [...db.committeeMembers] : [];
+      const startDate = memberForm.startDate || getCurrentEthiopianDate();
+      const computedEndDate = memberForm.termType === 'months'
+          ? addMonthsToEthiopianDate(startDate, monthsCount)
+          : undefined;
+
+      const nextRecord: CommitteeMember = {
+          id: editingMemberId || Math.random().toString(36).substr(2, 9),
+          fullName: cleanName,
+          role: memberForm.role || COMMITTEE_ROLES[0],
+          ...(memberForm.command ? { command: memberForm.command } : {}),
+          ...(memberForm.rank ? { rank: memberForm.rank } : {}),
+          ...(memberForm.department.trim() ? { department: memberForm.department.trim() } : {}),
+          termType: memberForm.termType,
+          ...(memberForm.termType === 'months' ? { termMonths: monthsCount } : {}),
+          startDate,
+          ...(computedEndDate ? { endDate: computedEndDate } : {}),
+          ...(memberForm.description.trim() ? { description: memberForm.description.trim() } : {}),
+          expired: false
+      };
+
+      const nextMembers = editingMemberId
+          ? existingList.map((item) => (item.id === editingMemberId ? nextRecord : item))
+          : [...existingList, nextRecord];
+
+      const updated = saveCommitteeMembers(nextMembers);
+      setData(updated);
+      setMemberModalOpen(false);
+      setEditingMemberId(null);
+      setMemberFormError('');
+  };
+
+  const confirmDeleteMember = () => {
+      if (!deleteMemberConfirmId) return;
+      if (isReadOnlyMode || localStorage.getItem('arms_readonly_mode') === 'true') {
+          setDeleteMemberConfirmId(null);
+          return;
+      }
+      const db = getDB();
+      const nextMembers = (db.committeeMembers || []).filter((item) => item.id !== deleteMemberConfirmId);
+      const updated = saveCommitteeMembers(nextMembers);
+      setData(updated);
+      if (expandedMemberId === deleteMemberConfirmId) {
+          setExpandedMemberId(null);
+      }
+      setDeleteMemberConfirmId(null);
+  };
+
   const renderModalContent = () => {
       if (!modalType) return null;
 
@@ -708,9 +993,244 @@ const Home: React.FC = () => {
       );
   };
 
+  const renderMemberModal = () => {
+      if (!memberModalOpen) return null;
+      const parsedMonths = parseInt(memberForm.termMonths, 10);
+      const previewEndDate = memberForm.termType === 'months' && !isNaN(parsedMonths) && parsedMonths >= 1
+          ? addMonthsToEthiopianDate(memberForm.startDate || getCurrentEthiopianDate(), parsedMonths)
+          : '';
+
+      return (
+          <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+              <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-[95%] md:w-full max-w-xl max-h-[90vh] flex flex-col">
+                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-military-900/50 rounded-t-xl">
+                      <h3 className="text-base md:text-lg font-bold text-gold-500 flex items-center gap-2">
+                          <UserPlus size={18} />
+                          {editingMemberId ? t('editMember') : t('addMember')}
+                      </h3>
+                      <button
+                          type="button"
+                          onClick={() => setMemberModalOpen(false)}
+                          className="p-2 hover:bg-red-900/50 text-gray-400 hover:text-white rounded-full transition"
+                      >
+                          <X size={18} />
+                      </button>
+                  </div>
+                  <form onSubmit={handleSaveMember} className="flex-1 overflow-y-auto p-4 md:p-5 space-y-4 custom-scrollbar">
+                      <div className="bg-black/30 border border-gray-700/80 rounded-xl p-2.5 space-y-1.5">
+                          <div className={`inline-flex items-center gap-1 bg-black/40 rounded-lg p-1 border border-gray-700 w-full ${isReadOnlyMode ? 'opacity-60' : ''}`}>
+                              <button
+                                  type="button"
+                                  disabled={isReadOnlyMode}
+                                  onClick={() => handleCommitteeRoleModeChange('mixed')}
+                                  className={`flex-1 px-2.5 py-1 text-[11px] font-bold rounded transition ${
+                                      (data.committeeRoleMode === 'strict' ? 'strict' : 'mixed') === 'mixed'
+                                          ? 'bg-gold-500 text-black'
+                                          : 'text-gray-400 hover:text-white'
+                                  } ${isReadOnlyMode ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                              >
+                                  {t('mixedRolesMode')}
+                              </button>
+                              <button
+                                  type="button"
+                                  disabled={isReadOnlyMode}
+                                  onClick={() => handleCommitteeRoleModeChange('strict')}
+                                  className={`flex-1 px-2.5 py-1 text-[11px] font-bold rounded transition ${
+                                      (data.committeeRoleMode === 'strict' ? 'strict' : 'mixed') === 'strict'
+                                          ? 'bg-gold-500 text-black'
+                                          : 'text-gray-400 hover:text-white'
+                                  } ${isReadOnlyMode ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                              >
+                                  {t('strictRolesMode')}
+                              </button>
+                          </div>
+                          <p className="text-[11px] text-gray-400 leading-snug px-0.5">
+                              {(data.committeeRoleMode === 'strict' ? 'strict' : 'mixed') === 'strict' ? t('strictRolesDesc') : t('mixedRolesDesc')}
+                          </p>
+                      </div>
+
+                      {memberFormError && (
+                          <div className="p-3 rounded-lg bg-red-950/60 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
+                              <AlertTriangle size={14} className="shrink-0" />
+                              <span>{memberFormError}</span>
+                          </div>
+                      )}
+
+                      <div>
+                          <label className="text-xs text-gray-400 font-bold uppercase block mb-1">{t('fullName')} *</label>
+                          <input
+                              type="text"
+                              value={memberForm.fullName}
+                              onChange={e => setMemberForm(prev => ({ ...prev, fullName: e.target.value }))}
+                              placeholder={t('fullName')}
+                              className="w-full bg-military-900/80 border border-gray-600 rounded-lg p-2.5 text-sm text-white focus:border-gold-500 outline-none"
+                              required
+                          />
+                      </div>
+
+                      <div>
+                          <label className="text-xs text-gray-400 font-bold uppercase block mb-1">{t('role')} *</label>
+                          <CustomSelect
+                              value={memberForm.role}
+                              onChange={val => setMemberForm(prev => ({ ...prev, role: val }))}
+                              options={COMMITTEE_ROLES.map(r => ({ value: r, label: r }))}
+                              placeholder={t('selectRolePlaceholder')}
+                          />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                              <label className="text-xs text-gray-400 font-bold uppercase block mb-1">{t('command')}</label>
+                              <CustomSelect
+                                  value={memberForm.command}
+                                  onChange={val => setMemberForm(prev => ({ ...prev, command: val as Command, rank: '' }))}
+                                  options={Object.values(Command).map(c => ({ value: c, label: t(c) }))}
+                                  placeholder={t('select')}
+                              />
+                          </div>
+                          <div>
+                              <label className="text-xs text-gray-400 font-bold uppercase block mb-1">{t('rank')}</label>
+                              <GroupedRankSelect
+                                  value={memberForm.rank}
+                                  onChange={val => setMemberForm(prev => ({ ...prev, rank: val }))}
+                                  command={memberForm.command}
+                                  placeholder={t('select')}
+                              />
+                          </div>
+                      </div>
+
+                      <div>
+                          <label className="text-xs text-gray-400 font-bold uppercase block mb-1">{t('departmentLabel')}</label>
+                          <input
+                              type="text"
+                              value={memberForm.department}
+                              onChange={e => setMemberForm(prev => ({ ...prev, department: e.target.value }))}
+                              placeholder={t('departmentPlaceholder')}
+                              className="w-full bg-military-900/80 border border-gray-600 rounded-lg p-2.5 text-sm text-white focus:border-gold-500 outline-none"
+                          />
+                      </div>
+
+                      <div className="bg-black/25 border border-gray-700/70 rounded-xl p-3 space-y-3">
+                          <label className="text-xs text-gold-400 font-bold uppercase block">{t('termLabel')}</label>
+                          <div className="grid grid-cols-2 gap-2">
+                              <button
+                                  type="button"
+                                  onClick={() => setMemberForm(prev => ({ ...prev, termType: 'permanent' }))}
+                                  className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${
+                                      memberForm.termType === 'permanent'
+                                          ? 'bg-gold-500 text-black border-gold-500'
+                                          : 'bg-slate-800 text-gray-300 border-gray-600 hover:border-gray-500'
+                                  }`}
+                              >
+                                  {t('permanentTerm')}
+                              </button>
+                              <button
+                                  type="button"
+                                  onClick={() => setMemberForm(prev => ({ ...prev, termType: 'months' }))}
+                                  className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${
+                                      memberForm.termType === 'months'
+                                          ? 'bg-gold-500 text-black border-gold-500'
+                                          : 'bg-slate-800 text-gray-300 border-gray-600 hover:border-gray-500'
+                                  }`}
+                              >
+                                  {t('monthsTermOption')}
+                              </button>
+                          </div>
+
+                          {memberForm.termType === 'months' && (
+                              <div>
+                                  <label className="text-xs text-gray-400 block mb-1">{t('monthsCountLabel')}</label>
+                                  <input
+                                      type="number"
+                                      min={1}
+                                      max={120}
+                                      value={memberForm.termMonths}
+                                      onChange={e => setMemberForm(prev => ({ ...prev, termMonths: e.target.value }))}
+                                      className="w-full bg-military-900/80 border border-gray-600 rounded-lg p-2.5 text-sm text-white focus:border-gold-500 outline-none font-mono"
+                                  />
+                              </div>
+                          )}
+
+                          <div>
+                              <label className="text-xs text-gray-400 block mb-1">{t('startDate')}</label>
+                              <EthiopianDatePicker
+                                  value={memberForm.startDate}
+                                  onChange={val => setMemberForm(prev => ({ ...prev, startDate: val }))}
+                              />
+                          </div>
+
+                          {previewEndDate && (
+                              <div className="text-xs text-gray-300 flex items-center justify-between pt-1 border-t border-gray-700/60">
+                                  <span className="text-gray-400">{t('termEndDatePreview')}:</span>
+                                  <span className="font-mono text-gold-400 font-bold">{formatEthiopianDate(previewEndDate, language)}</span>
+                              </div>
+                          )}
+                      </div>
+
+                      <div>
+                          <label className="text-xs text-gray-400 font-bold uppercase block mb-1">
+                              {t('description')} <span className="text-gray-500 normal-case font-normal">({t('optionalLabel')})</span>
+                          </label>
+                          <textarea
+                              rows={2}
+                              value={memberForm.description}
+                              onChange={e => setMemberForm(prev => ({ ...prev, description: e.target.value }))}
+                              placeholder={t('description')}
+                              className="w-full bg-military-900/80 border border-gray-600 rounded-lg p-2.5 text-sm text-white focus:border-gold-500 outline-none resize-none"
+                          />
+                      </div>
+
+                      <div className="flex gap-2 justify-end pt-2 border-t border-gray-700">
+                          <button
+                              type="button"
+                              onClick={() => setMemberModalOpen(false)}
+                              className="px-4 py-2 rounded-lg text-xs font-bold text-gray-300 border border-gray-600 hover:bg-gray-800 transition"
+                          >
+                              {t('cancel')}
+                          </button>
+                          <button
+                              type="submit"
+                              className="px-5 py-2 rounded-lg text-xs font-bold bg-gold-500 hover:bg-gold-600 text-black transition shadow-lg"
+                          >
+                              {t('save')}
+                          </button>
+                      </div>
+                  </form>
+              </div>
+          </div>
+      );
+  };
+
+  const committeeMembersList = Array.isArray(data.committeeMembers) ? data.committeeMembers : [];
+  const extraCommitteeRoles: string[] = Array.from(
+      new Set<string>(
+          committeeMembersList
+              .map(m => (m.role || '').trim())
+              .filter((r): r is string => Boolean(r) && !(COMMITTEE_ROLES as readonly string[]).includes(r))
+      )
+  );
+  const orderedCommitteeRoles: string[] = [...COMMITTEE_ROLES, ...extraCommitteeRoles];
+  const expiredRoleWarnings = orderedCommitteeRoles
+      .map(role => {
+          const hasMembers = committeeMembersList.some(m => (m.role || '').trim() === role);
+          if (!hasMembers) return null;
+          const res = getCurrentCommitteeMemberByRole(committeeMembersList, role, currentEthDate);
+          return res.allExpired ? role : null;
+      })
+      .filter((r): r is string => Boolean(r));
+
   return (
     <div className="space-y-4 md:space-y-6 pb-12 relative">
       {modalOpen && renderModalContent()}
+      {renderMemberModal()}
+      <ConfirmDialog
+          isOpen={Boolean(deleteMemberConfirmId)}
+          title={t('confirmDeleteTitle')}
+          message={t('deleteMemberConfirm')}
+          onConfirm={confirmDeleteMember}
+          onCancel={() => setDeleteMemberConfirmId(null)}
+          isDanger={true}
+      />
 
       {/* FILTER BAR */}
       <div className="bg-military-900 p-4 rounded-xl border border-military-700 flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between shadow-lg min-w-0">
@@ -901,6 +1421,233 @@ const Home: React.FC = () => {
               <div className="text-base md:text-xl font-bold text-white">{refundCost.toLocaleString()}</div>
               <p className="text-[10px] text-gray-500 mt-1 flex items-center gap-1">{t('clickForLog')} <ChevronRight size={10}/></p>
           </button>
+      </div>
+
+      {/* COMMITTEE SECTION */}
+      <div className="bg-slate-900 border border-military-700 rounded-2xl p-3.5 md:p-4 shadow-xl">
+          <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-gold-500 font-bold text-sm uppercase tracking-widest flex items-center gap-2">
+                  <Users size={16} /> {t('committeeSectionTitle')}
+              </h3>
+              {!isReadOnlyMode && (
+                  <button
+                      type="button"
+                      onClick={openAddMemberModal}
+                      title={t('addMember')}
+                      aria-label={t('addMember')}
+                      className="p-1.5 rounded-lg bg-gold-500/20 hover:bg-gold-500 text-gold-400 hover:text-black border border-gold-500/40 transition shrink-0"
+                  >
+                      <UserPlus size={15} />
+                  </button>
+              )}
+          </div>
+
+          {expiredRoleWarnings.length > 0 && (
+              <div className="mb-3 space-y-1.5">
+                  {expiredRoleWarnings.map(role => (
+                      <div key={role} className="flex items-center gap-2 p-2 rounded-lg bg-amber-950/60 border border-amber-500/40 text-amber-300 text-[11px]">
+                          <AlertTriangle size={14} className="shrink-0 text-amber-400" />
+                          <span>{t('allRoleMembersExpiredWarning').replace('{role}', role)}</span>
+                      </div>
+                  ))}
+              </div>
+          )}
+
+          {committeeMembersList.length > 0 ? (() => {
+              const sortedMembers = [...committeeMembersList].sort((a, b) => {
+                  const aIdx = (COMMITTEE_ROLES as readonly string[]).indexOf((a.role || '').trim());
+                  const bIdx = (COMMITTEE_ROLES as readonly string[]).indexOf((b.role || '').trim());
+                  const normA = aIdx === -1 ? COMMITTEE_ROLES.length : aIdx;
+                  const normB = bIdx === -1 ? COMMITTEE_ROLES.length : bIdx;
+                  return normA - normB;
+              });
+
+              const currentIdByRole = new Map<string, string>();
+              orderedCommitteeRoles.forEach(role => {
+                  const res = getCurrentCommitteeMemberByRole(committeeMembersList, role, currentEthDate);
+                  if (res.member && !res.allExpired) {
+                      currentIdByRole.set(role, res.member.id);
+                  }
+              });
+
+              const rows: CommitteeMember[][] = [];
+              for (let i = 0; i < sortedMembers.length; i += committeeCols) {
+                  rows.push(sortedMembers.slice(i, i + committeeCols));
+              }
+
+              return (
+                  <div className="space-y-2">
+                      {rows.map((row, rowIdx) => {
+                          const expandedInRow = row.find(m => m.id === expandedMemberId) || null;
+                          return (
+                              <div key={rowIdx} className="space-y-2">
+                                  <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-6 gap-2">
+                                      {row.map((member) => {
+                                          const expired = isCommitteeMemberExpired(member, currentEthDate);
+                                          const isExpanded = expandedMemberId === member.id;
+                                          const trimmedName = (member.fullName || '').trim();
+                                          const avatarChar = trimmedName ? trimmedName.charAt(0).toUpperCase() : '';
+                                          const isCurrent = currentIdByRole.get((member.role || '').trim()) === member.id;
+
+                                          return (
+                                              <button
+                                                  key={member.id}
+                                                  type="button"
+                                                  onClick={() => setExpandedMemberId(prev => (prev === member.id ? null : member.id))}
+                                                  className={`group flex flex-col items-center p-2 rounded-xl border text-center transition min-w-0 ${
+                                                      isExpanded
+                                                          ? 'bg-military-800/90 border-gold-500 shadow-md'
+                                                          : expired
+                                                              ? 'bg-slate-900/50 border-gray-800 hover:border-gray-700'
+                                                              : 'bg-military-900/50 border-military-700/80 hover:border-gold-500/50'
+                                                  }`}
+                                              >
+                                                  <div className={`relative w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold mb-1 shrink-0 border ${
+                                                      expired
+                                                          ? 'bg-slate-800 border-gray-700 text-gray-400'
+                                                          : isCurrent
+                                                              ? 'bg-gold-500/20 border-gold-500/60 text-gold-300'
+                                                              : 'bg-military-800 border-military-600 text-gray-200'
+                                                  }`}>
+                                                      {avatarChar || <User size={15} />}
+                                                      {expired && (
+                                                          <span
+                                                              title={t('expiredBadge')}
+                                                              className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 border-2 border-slate-900"
+                                                          />
+                                                      )}
+                                                  </div>
+                                                  <span className={`text-[11px] font-semibold w-full truncate leading-tight ${expired ? 'text-gray-400' : 'text-white'}`}>
+                                                      {member.fullName}
+                                                  </span>
+                                                  {member.role && (
+                                                      <span className="text-[10px] text-gold-400/90 w-full truncate leading-tight mt-0.5">
+                                                          {member.role}
+                                                      </span>
+                                                  )}
+                                              </button>
+                                          );
+                                      })}
+                                  </div>
+
+                                  {expandedInRow && (() => {
+                                      const expired = isCommitteeMemberExpired(expandedInRow, currentEthDate);
+                                      const remainingDays = getCommitteeMemberRemainingDays(expandedInRow, currentEthDate);
+                                      const effectiveEndDate = getCommitteeEffectiveEndDate(expandedInRow);
+                                      const isCurrent = currentIdByRole.get((expandedInRow.role || '').trim()) === expandedInRow.id;
+                                      const rankText = expandedInRow.rank ? formatRankDisplay(expandedInRow.rank, expandedInRow.command, t) : '';
+                                      const hasValidRank = Boolean(rankText && rankText !== '--' && rankText !== '-');
+                                      const isMonthsTerm = expandedInRow.termType === 'months' || (!expandedInRow.termType && Boolean(expandedInRow.endDate));
+
+                                      return (
+                                          <div className="bg-black/35 border border-gold-500/40 rounded-xl p-3 text-xs space-y-2 animate-in fade-in duration-150">
+                                              <div className="flex items-start justify-between gap-2">
+                                                  <div className="min-w-0">
+                                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                                          <span className="font-bold text-sm text-white break-words">
+                                                              {expandedInRow.fullName}
+                                                          </span>
+                                                          {expandedInRow.role && (
+                                                              <span className="text-[11px] text-gold-400 font-semibold">
+                                                                  ({expandedInRow.role})
+                                                              </span>
+                                                          )}
+                                                          {isCurrent && (
+                                                              <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                                                                  {t('currentRoleBadge')}
+                                                              </span>
+                                                          )}
+                                                          {expired && (
+                                                              <span className="px-1.5 py-0.5 rounded bg-red-950/80 border border-red-500/40 text-red-400 text-[10px] font-bold uppercase">
+                                                                  {t('expiredBadge')}
+                                                              </span>
+                                                          )}
+                                                      </div>
+                                                  </div>
+                                                  {!isReadOnlyMode && (
+                                                      <div className="flex items-center gap-1.5 shrink-0">
+                                                          <button
+                                                              type="button"
+                                                              onClick={() => openEditMemberModal(expandedInRow)}
+                                                              title={t('editMember')}
+                                                              className="p-1.5 rounded bg-slate-800 hover:bg-blue-900/50 text-gray-300 hover:text-blue-300 border border-gray-700 transition"
+                                                          >
+                                                              <Edit size={13} />
+                                                          </button>
+                                                          <button
+                                                              type="button"
+                                                              onClick={() => setDeleteMemberConfirmId(expandedInRow.id)}
+                                                              title={t('delete')}
+                                                              className="p-1.5 rounded bg-slate-800 hover:bg-red-900/50 text-gray-300 hover:text-red-300 border border-gray-700 transition"
+                                                          >
+                                                              <Trash2 size={13} />
+                                                          </button>
+                                                      </div>
+                                                  )}
+                                              </div>
+
+                                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 pt-1.5 border-t border-gray-800/80 text-[11px]">
+                                                  <div>
+                                                      <span className="text-gray-500 block">{t('rank')}</span>
+                                                      <span className="text-gray-200 font-medium">{hasValidRank ? rankText : '-'}</span>
+                                                  </div>
+                                                  <div>
+                                                      <span className="text-gray-500 block">{t('command')}</span>
+                                                      <span className="text-gray-200 font-medium">{expandedInRow.command ? t(expandedInRow.command) : '-'}</span>
+                                                  </div>
+                                                  <div>
+                                                      <span className="text-gray-500 block">{t('departmentLabel')}</span>
+                                                      <span className="text-gray-200 font-medium">{expandedInRow.department || '-'}</span>
+                                                  </div>
+                                                  <div>
+                                                      <span className="text-gray-500 block">{t('termLabel')}</span>
+                                                      <span className="text-gray-200 font-medium">
+                                                          {isMonthsTerm
+                                                              ? `${expandedInRow.termMonths ? `${expandedInRow.termMonths} ${t('monthsCountLabel')}` : t('monthsTermOption')}`
+                                                              : t('permanentTerm')}
+                                                      </span>
+                                                  </div>
+                                                  <div>
+                                                      <span className="text-gray-500 block">{t('startDate')}</span>
+                                                      <span className="text-gray-200 font-mono">
+                                                          {expandedInRow.startDate ? formatEthiopianDate(expandedInRow.startDate, language) : '-'}
+                                                      </span>
+                                                  </div>
+                                                  <div>
+                                                      <span className="text-gray-500 block">{t('termEndDatePreview')}</span>
+                                                      {remainingDays !== null ? (
+                                                          <span className={`font-mono font-bold ${
+                                                              expired || remainingDays <= 0
+                                                                  ? 'text-red-400'
+                                                                  : remainingDays <= 15
+                                                                      ? 'text-amber-400'
+                                                                      : 'text-emerald-400'
+                                                          }`}>
+                                                              {effectiveEndDate ? `${formatEthiopianDate(effectiveEndDate, language)} • ` : ''}{remainingDays} {t('daysRemainingLabel')}
+                                                          </span>
+                                                      ) : (
+                                                          <span className="text-gray-300">{t('permanentTerm')}</span>
+                                                      )}
+                                                  </div>
+                                              </div>
+
+                                              {expandedInRow.description && (
+                                                  <div className="pt-1.5 border-t border-gray-800/80 text-[11px]">
+                                                      <span className="text-gray-500 block">{t('description')}</span>
+                                                      <p className="text-gray-300 whitespace-pre-wrap">{expandedInRow.description}</p>
+                                                  </div>
+                                              )}
+                                          </div>
+                                      );
+                                  })()}
+                              </div>
+                          );
+                      })}
+                  </div>
+              );
+          })() : (
+              <p className="text-xs text-gray-500 italic">{t('noCommitteeMembersAvailable')}</p>
+          )}
       </div>
 
       <div className="bg-slate-900 border border-military-700 rounded-2xl p-4 md:p-6 shadow-xl relative overflow-hidden">

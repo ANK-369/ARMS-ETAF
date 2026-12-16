@@ -1,5 +1,6 @@
 import { AppData, GitHubConfig } from '../types';
 import { getCurrentEthiopianDate } from './ethiopianDate';
+import { getShareId } from './accessKey';
 
 export const getGitHubConfig = (): GitHubConfig => {
   const stored = localStorage.getItem('arms_github_config');
@@ -241,9 +242,16 @@ export const autoDetectGitHubPath = async (owner: string, repo: string, token: s
   }
 };
 
-export const fetchFromGitHub = async (customPath?: string, force: boolean = false): Promise<{ data: AppData | null, sha: string | null, error: string | null }> => {
-  const config = getGitHubConfig();
-  if ((!config.enabled && !force) || !config.token || !config.owner || !config.repo) {
+export const fetchFromGitHub = async (
+  customPath?: string,
+  force: boolean = false,
+  creds?: { owner: string; repo: string; token: string }
+): Promise<{ data: AppData | null, sha: string | null, error: string | null }> => {
+  const config = creds
+    ? { owner: creds.owner, repo: creds.repo, token: creds.token, path: customPath || 'arms_db.json', enabled: true }
+    : getGitHubConfig();
+
+  if ((!config.enabled && !force && !creds) || !config.token || !config.owner || !config.repo) {
     return { data: null, sha: null, error: 'GitHub Sync not configured' };
   }
 
@@ -270,7 +278,7 @@ export const fetchFromGitHub = async (customPath?: string, force: boolean = fals
     // Determine target path dynamically if not specified
     let targetPath = customPath || config.path;
     if (!targetPath || targetPath === 'arms_db.json') {
-      const { folder, filename } = await getActiveFolderAndFile();
+      const { folder, filename } = await getActiveFolderAndFile(creds ? (config as GitHubConfig) : undefined);
       targetPath = `${folder}/${filename}`;
     }
 
@@ -296,7 +304,7 @@ export const fetchFromGitHub = async (customPath?: string, force: boolean = fals
     const data = JSON.parse(content) as AppData;
     
     // Update local config with SHA if it matches the main config path (backwards compatibility)
-    if (targetPath === config.path) {
+    if (!creds && targetPath === config.path) {
       saveGitHubConfig({ ...config, sha: json.sha });
     }
 
@@ -551,9 +559,14 @@ export interface RepoFileDetail {
   folder: string;
 }
 
-export const listAllRepositoryBackups = async (): Promise<{ files: RepoFileDetail[], error: string | null }> => {
-  const config = getGitHubConfig();
-  if (!config.enabled || !config.token || !config.owner || !config.repo) {
+export const listAllRepositoryBackups = async (
+  creds?: { owner: string; repo: string; token: string }
+): Promise<{ files: RepoFileDetail[], error: string | null }> => {
+  const config = creds
+    ? { owner: creds.owner, repo: creds.repo, token: creds.token, path: 'arms_db.json', enabled: true }
+    : getGitHubConfig();
+
+  if ((!config.enabled && !creds) || !config.token || !config.owner || !config.repo) {
     return { files: [], error: 'GitHub Sync not configured' };
   }
 
@@ -625,16 +638,34 @@ export const listAllRepositoryBackups = async (): Promise<{ files: RepoFileDetai
 };
 
 /**
- * Searches all files in the repository to find those that contain the given secret key.
+ * Searches all files in the repository to find those that contain any of the given secret/API keys.
  */
-export const findFilesBySecretKey = async (secretKey: string): Promise<{ paths: string[], error: string | null }> => {
-  const config = getGitHubConfig();
-  if (!config.enabled || !config.token || !config.owner || !config.repo) {
+export const findFilesBySecretKey = async (
+  secretKey: string | string[],
+  creds?: { owner: string; repo: string; token: string }
+): Promise<{ paths: string[], error: string | null }> => {
+  const config = creds
+    ? { owner: creds.owner, repo: creds.repo, token: creds.token, path: 'arms_db.json', enabled: true }
+    : getGitHubConfig();
+
+  if ((!config.enabled && !creds) || !config.token || !config.owner || !config.repo) {
     return { paths: [], error: 'GitHub Sync not configured' };
   }
 
   try {
-    const { files, error } = await listAllRepositoryBackups();
+    const rawKeys = Array.isArray(secretKey) ? secretKey : [secretKey];
+    const resolvedKeys = await Promise.all(
+      rawKeys
+        .map(k => (typeof k === 'string' ? k.trim() : ''))
+        .filter(Boolean)
+        .map(k => getShareId(k))
+    );
+    const targetKeys = Array.from(new Set(resolvedKeys.map(k => k.trim()).filter(Boolean)));
+    if (targetKeys.length === 0) {
+      return { paths: [], error: null };
+    }
+
+    const { files, error } = await listAllRepositoryBackups(creds);
     if (error) {
       return { paths: [], error };
     }
@@ -656,9 +687,13 @@ export const findFilesBySecretKey = async (secretKey: string): Promise<{ paths: 
           const content = fromBase64(json.content);
           const parsed = JSON.parse(content);
           
-          // Check for secret key at the top level or inside securityCredentials
-          const fileKey = parsed.secretKey || parsed.securityCredentials?.secretKey;
-          if (fileKey && fileKey.trim() === secretKey.trim()) {
+          // Check for secretKey or apiKeyId at the top level or inside securityCredentials
+          const fileSecretKey = (parsed.secretKey || parsed.securityCredentials?.secretKey || '').trim();
+          const fileApiKeyId = (parsed.apiKeyId || parsed.securityCredentials?.apiKeyId || '').trim();
+          if (
+            (fileSecretKey && targetKeys.includes(fileSecretKey)) ||
+            (fileApiKeyId && targetKeys.includes(fileApiKeyId))
+          ) {
             return filePath;
           }
         }

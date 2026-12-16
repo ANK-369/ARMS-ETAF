@@ -114,7 +114,12 @@ const App: React.FC = () => {
       localStorage.removeItem("arms_readonly_mode");
       localStorage.removeItem("arms_readonly_secret_key");
       localStorage.removeItem("arms_readonly_file_path");
+      localStorage.removeItem("arms_readonly_key_path");
       localStorage.removeItem("arms_shared_database");
+      localStorage.removeItem("arms_guest_login");
+      localStorage.removeItem("arms_guest_access");
+      localStorage.removeItem("arms_guest_config_baseline");
+      localStorage.removeItem("arms_guest_selected_file");
       sessionStorage.clear();
       setAuthRole(null);
       setIsAuthenticated(false);

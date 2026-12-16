@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getDB } from '../services/db';
 import { AppData, ManpowerType } from '../types';
-import { analyzeData, chatWithAI, stripMarkdown, hasGeminiApiKey, saveGeminiApiKey, getGeminiApiKey } from '../services/geminiService';
+import { analyzeData, chatWithAI, stripMarkdown, hasGeminiApiKey, saveGeminiApiKey, getGeminiApiKey, getOwnGeminiApiKey } from '../services/geminiService';
 import { 
   Search as SearchIcon, Cpu, User, ShoppingCart, TrendingUp, 
   Gift, ArrowRightLeft, ChevronLeft, ChevronRight, AlertCircle,
@@ -308,7 +308,7 @@ const Search: React.FC = () => {
       if (!chatInput.trim()) return;
 
       if (!hasGeminiApiKey()) {
-          setApiKeyInput(getGeminiApiKey());
+          setApiKeyInput(getOwnGeminiApiKey());
           setShowKeyModal(true);
           return;
       }
@@ -358,7 +358,7 @@ const Search: React.FC = () => {
   // --- AI HANDLER (OLD SINGLE SEARCH) ---
   const handleAISearch = async () => {
     if (!hasGeminiApiKey()) {
-        setApiKeyInput(getGeminiApiKey());
+        setApiKeyInput(getOwnGeminiApiKey());
         setShowKeyModal(true);
         return;
     }
@@ -514,7 +514,7 @@ const Search: React.FC = () => {
                           <div className="mt-4 pt-3 border-t border-gold-900/50 flex items-center gap-3 relative z-10">
                               <button
                                   onClick={() => {
-                                      setApiKeyInput(getGeminiApiKey());
+                                      setApiKeyInput(getOwnGeminiApiKey());
                                       setShowKeyModal(true);
                                   }}
                                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition shadow-md"

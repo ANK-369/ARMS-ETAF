@@ -94,7 +94,7 @@ export const RANK_OPTIONS = [
 ];
 
 export const MEASUREMENT_OPTIONS = [
-  "Kg", "Gram", "Litre", "Quintal", "Meter", "Count", "Pack", "Carton", "Tasa", "Jerkan", "Esir", "Dozen", "Medeb", "Others"
+  "Kg", "Gram", "Litre", "Quintal", "Meter", "Count", "Pack", "Carton", "Tasa", "Jerkan", "Esir", "Dozen", "Medeb", "Kesha", "Joniya", "Others"
 ];
 
 export interface GitHubConfig {
@@ -151,6 +151,11 @@ export interface Transfer {
   description: string;
 }
 
+export interface MarketBuyerRecord {
+  name: string;
+  role?: string;
+}
+
 export interface Expense {
   id: string;
   category: "Market" | "Wage" | "Other";
@@ -163,17 +168,44 @@ export interface Expense {
   reason?: string; 
   description: string;
   date: string;
+  buyers?: (string | MarketBuyerRecord)[];
   savedAsNew?: boolean;
+}
+
+export const COMMITTEE_ROLES = [
+  "ኮምቴ ሰብሳቢ",
+  "ኦዲተር",
+  "ገዥ",
+  "ባዶ አምስት",
+  "ንብረት ክፍል"
+] as const;
+
+export interface CommitteeMember {
+  id: string;
+  fullName: string;
+  role: string;
+  command?: Command;
+  rank?: string;
+  department?: string;
+  termType?: 'permanent' | 'months';
+  termMonths?: number;
+  startDate?: string;
+  endDate?: string;
+  description?: string;
+  expired?: boolean;
 }
 
 export interface Refund {
   id: string;
+  manpowerId?: string;
   firstName: string;
   lastName: string;
   rank: string;
   command: Command;
   amount: number;
   stopDate: string;
+  returnDate?: string;
+  originalEndDate?: string;
   description: string;
   savedAsNew?: boolean;
 }
@@ -298,7 +330,10 @@ export interface AppData {
   foodProgramArchive: FoodProgramArchive[];
   mealIngredients?: MealIngredientsMap; // Detailed Recipe Data
   rationHistory?: RationLog[]; // History of executed rations
+  committeeMembers?: CommitteeMember[];
+  committeeRoleMode?: 'mixed' | 'strict';
   secretKey?: string; // Secret Key for read-only date filtering sharing
+  apiKeyId?: string; // Key ID (K1-...) for API access key sharing
   securityCredentials?: {
     adminUsername?: string;
     adminPasswordHash?: string;
@@ -309,5 +344,6 @@ export interface AppData {
     adminCustomized?: string;
     userCustomized?: string;
     secretKey?: string;
+    apiKeyId?: string;
   };
 }

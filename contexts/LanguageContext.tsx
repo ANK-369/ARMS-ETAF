@@ -418,6 +418,8 @@ export const dictionary: Translations = {
   Esir: { en: "Esir", am: "እሥር" },
   Dozen: { en: "Dozen", am: "ደርዘን" },
   Medeb: { en: "Medeb", am: "መደብ" },
+  Kesha: { en: "Kesha", am: "ኬሻ" },
+  Joniya: { en: "Joniya", am: "ጆኒያ" },
   Monday: { en: "Monday", am: "ሰኞ" },
   Tuesday: { en: "Tuesday", am: "ማክሰኞ" },
   Wednesday: { en: "Wednesday", am: "ረቡዕ" },
@@ -564,6 +566,7 @@ export const dictionary: Translations = {
   db_storeOrders: { en: "Store Orders", am: "የትዕዛዝ መዝገብ" },
   db_foodProgramArchive: { en: "Food Prog. Archives", am: "የምግብ ፕሮግራም አርካይቭ" },
   db_notes: { en: "Notes", am: "ማስታወሻዎች" },
+  db_committeeMembers: { en: "Committee Members", am: "የኮሚቴ አባላት" },
 
   // --- DATA EDITOR ---
   loadingDatabase: { en: "Loading Database...", am: "ዳታቤዝ በመጫን ላይ..." },
@@ -818,6 +821,307 @@ export const dictionary: Translations = {
 
   // --- RANKS ---
   "ሹፌር": { en: "Driver", am: "ሹፌር" },
+
+  // --- SECRET KEY / API KEY TOGGLE & VIEW-ONLY CONTROLS ---
+  secretKeyModeLabel: { en: "Secret Key", am: "ሚስጥር ቁልፍ" },
+  apiKeyModeLabel: { en: "API Key", am: "ኤፒአይ ቁልፍ" },
+  viewOnlyBtn: { en: "View Only", am: "ለማየት ብቻ" },
+  stopViewingBtn: { en: "Stop Viewing", am: "ማየት አቁም" },
+  configureGithubFirst: {
+    en: "Configure GitHub username, repository, token and file path first",
+    am: "መጀመሪያ የGitHub መለያ ስም፣ ሪፖዚቶሪ፣ ቶከን እና የፋይል መንገድ ያዋቅሩ"
+  },
+  activeApiKeyLabel: { en: "Active API Key", am: "ንቁ ኤፒአይ ቁልፍ" },
+  sharedApiKeyLabel: { en: "Shared API Key", am: "የተጋራ ኤፒአይ ቁልፍ" },
+  apiKeyPlaceholder: {
+    en: "Click Generate to create an API Key",
+    am: "ኤፒአይ ቁልፍ ለመፍጠር አመንጭ የሚለውን ይጫኑ"
+  },
+  viewOnlyControlLabel: { en: "View-Only Key", am: "ለማየት ብቻ ቁልፍ" },
+  viewOnlyInputPlaceholder: {
+    en: "Paste a Secret Key or API Key to view...",
+    am: "ለማየት የሚስጥር ቁልፍ ወይም ኤፒአይ ቁልፍ እዚህ ያስገቡ..."
+  },
+  apiKeyGeneratedMsg: {
+    en: "New API Key generated. Click Save Key to write to database.",
+    am: "አዲስ ኤፒአይ ቁልፍ ተፈጥሯል። ወደ ዳታቤዝ ለመፃፍ 'ቁልፉን አስቀምጥ' የሚለውን ይጫኑ።"
+  },
+  apiKeySavedMsg: {
+    en: "API Key permanently saved to GitHub & dataset updated successfully!",
+    am: "ኤፒአይ ቁልፍ በGitHub ላይ ተቀምጧል እና መረጃው በስኬት ተጭኗል!"
+  },
+  viewOnlyStartedMsg: {
+    en: "View-only key applied. Dashboard will show matching datasets.",
+    am: "ለማየት ብቻ ቁልፍ ተተግብሯል። ዳሽቦርዱ ተዛማጅ መረጃዎችን ያሳያል።"
+  },
+  viewOnlyStoppedMsg: {
+    en: "View-only mode cleared. Restored your own key.",
+    am: "ለማየት ብቻ ሁኔታ ተቋርጧል። የራስዎ ቁልፍ ተመልሷል።"
+  },
+  enterViewOnlyKeyError: {
+    en: "Please enter a Secret Key or API Key to view.",
+    am: "እባክዎ ለማየት የሚስጥር ቁልፍ ወይም ኤፒአይ ቁልፍ ያስገቡ።"
+  },
+  invalidApiKeyError: {
+    en: "Invalid API Key.",
+    am: "ልክ ያልሆነ ኤፒአይ ቁልፍ።"
+  },
+  copyApiKeyMsg: {
+    en: "API Key copied to clipboard!",
+    am: "ኤፒአይ ቁልፍ ወደ ቅንጥብ ሰሌዳ ተገልብጧል!"
+  },
+  noApiKeyToCopyMsg: {
+    en: "No API Key to copy.",
+    am: "የሚቀዳ ኤፒአይ ቁልፍ የለም።"
+  },
+
+  // --- DANGER ZONE CREDENTIAL CONFIRMATION ---
+  dangerZoneAuthTitle: {
+    en: "Credential Verification",
+    am: "የመግቢያ ማረጋገጫ"
+  },
+  dangerZoneAuthDesc: {
+    en: "Enter your username and password to authorize this Danger Zone action.",
+    am: "ይህን የአደገኛ ቀጠና እርምጃ ለማረጋገጥ መለያ ስምዎን እና የይለፍ ቃልዎን ያስገቡ።"
+  },
+  dangerZoneAuthSystemError: {
+    en: "System Security Error",
+    am: "የሲስተም ደህንነት ስህተት"
+  },
+
+  // --- MARKET BUYERS & COMMITTEE MEMBERS ---
+  buyersLabel: {
+    en: "Who went to buy (ገዥ)",
+    am: "ገዥ (ወደ ገበያ የሄዱ)"
+  },
+  buyerShortLabel: {
+    en: "Buyer",
+    am: "ገዥ"
+  },
+  buyers: {
+    en: "Buyers",
+    am: "ገዥዎች"
+  },
+  fullName: {
+    en: "Full Name",
+    am: "ሙሉ ስም"
+  },
+  role: {
+    en: "Role",
+    am: "ሚና"
+  },
+  addBuyerPlaceholder: {
+    en: "Add buyer name...",
+    am: "የገዥ ስም ያስገቡ..."
+  },
+  removeBuyer: {
+    en: "Remove buyer",
+    am: "ገዥን አስወግድ"
+  },
+  noBuyersAdded: {
+    en: "No buyers added yet. Add a buyer name below.",
+    am: "ገና ምንም ገዥ አልተጨመረም። ከታች የገዥ ስም ይጨምሩ።"
+  },
+  committeeSectionTitle: {
+    en: "Committee",
+    am: "ኮሚቴ"
+  },
+  mixedRolesMode: {
+    en: "Mixed roles",
+    am: "ድብልቅ ኃላፊነት"
+  },
+  strictRolesMode: {
+    en: "Strict roles",
+    am: "ጥብቅ ኃላፊነት"
+  },
+  mixedRolesDesc: {
+    en: "Mixed: any active committee member can go to buy.",
+    am: "ድብልቅ፡ ማንኛውም ንቁ የኮሚቴ አባል ለግዢ መሄድ ይችላል።"
+  },
+  strictRolesDesc: {
+    en: "Strict: only members with role ገዥ can go to buy.",
+    am: "ጥብቅ፡ የ\"ገዥ\" ኃላፊነት ያላቸው አባላት ብቻ ለግዢ ይሄዳሉ።"
+  },
+  whoWentToBuyLabel: {
+    en: "Who went to buy",
+    am: "ለግዢ የሄዱ"
+  },
+  noCommitteeMembersAvailable: {
+    en: "No active committee members available.",
+    am: "ምንም ንቁ የኮሚቴ አባል የለም።"
+  },
+  expiredBadge: {
+    en: "Expired",
+    am: "ጊዜው ያለፈበት"
+  },
+  inKindRationSupportTitle: {
+    en: "In-Kind Ration Support & Subsidy",
+    am: "የደረቅ እና እርጥብ ሬሽን ድጋፍና ድጎማ"
+  },
+  selectPerson: {
+    en: "Select Person",
+    am: "ሰው ይምረጡ"
+  },
+  searchPersonPlaceholder: {
+    en: "Type full name to search...",
+    am: "ለመፈለግ ሙሉ ስም ይጻፉ..."
+  },
+  noManpowerFound: {
+    en: "No matching manpower found.",
+    am: "ተዛማጅ የሰው ኃይል አልተገኘም።"
+  },
+  openAbsenceLoaded: {
+    en: "Open absence loaded. Add the return date and updated amount to update this record.",
+    am: "ያልተዘጋ የተመላሽ መዝገብ ተጭኗል። ይህንን መዝገብ ለማዘመን የተመለሰበትን ቀን እና አዲሱን መጠን ያስገቡ።"
+  },
+  stopDateLabel: {
+    en: "Stop Date",
+    am: "ያቋረጠበት ቀን"
+  },
+  stopDateLocked: {
+    en: "Locked",
+    am: "ተቆልፏል"
+  },
+  returnDateLabel: {
+    en: "Return Date",
+    am: "የተመለሰበት ቀን"
+  },
+  addReturnDateOptional: {
+    en: "+ Add Return Date (Optional)",
+    am: "+ የተመለሰበት ቀን ይምረጡ (አማራጭ)"
+  },
+  clearReturnDate: {
+    en: "Clear return date",
+    am: "የተመለሰበትን ቀን አጥፋ"
+  },
+  oldAmountLabel: {
+    en: "Previous Amount",
+    am: "የቀድሞ መጠን"
+  },
+  absentDaysLabel: {
+    en: "Absent Days",
+    am: "የቀረባቸው ቀናት"
+  },
+  daysUnit: {
+    en: "days",
+    am: "ቀናት"
+  },
+  returnDateAfterStopError: {
+    en: "Return date must be after the stop date.",
+    am: "የተመለሰበት ቀን ከያቋረጠበት ቀን በኋላ መሆን አለበት።"
+  },
+  selectPersonRequiredError: {
+    en: "Please select a person from the list.",
+    am: "እባክዎ ከዝርዝሩ ውስጥ ሰው ይምረጡ።"
+  },
+  manpowerIdLabel: {
+    en: "Manpower ID",
+    am: "የሰው ኃይል መለያ"
+  },
+  originalEndDateLabel: {
+    en: "Original End Date",
+    am: "የመጀመሪያ የሚያበቃበት ቀን"
+  },
+  openAbsenceTag: {
+    en: "Open absence",
+    am: "ያልተመለሰ"
+  },
+  saveRefundUpdate: {
+    en: "Update Refund Record",
+    am: "የተመላሽ መዝገቡን አዘምን"
+  },
+  addMember: {
+    en: "Add Member",
+    am: "አባል ጨምር"
+  },
+  editMember: {
+    en: "Edit Member",
+    am: "አባል አስተካክል"
+  },
+  departmentLabel: {
+    en: "Department (የምሰራበት ክፍል)",
+    am: "የምሰራበት ክፍል"
+  },
+  departmentPlaceholder: {
+    en: "Enter department / unit...",
+    am: "የሚሰራበትን ክፍል ያስገቡ..."
+  },
+  termLabel: {
+    en: "Term (የቆይታ ጊዜ)",
+    am: "የቆይታ ጊዜ"
+  },
+  permanentTerm: {
+    en: "Permanent (ቋሚ)",
+    am: "ቋሚ"
+  },
+  monthsTermOption: {
+    en: "Number of Months",
+    am: "በወራት"
+  },
+  monthsCountLabel: {
+    en: "Months",
+    am: "የወራት ብዛት"
+  },
+  daysRemainingLabel: {
+    en: "days left",
+    am: "ቀናት ቀርተዋል"
+  },
+  deleteMemberConfirm: {
+    en: "Are you sure you want to remove this committee member?",
+    am: "ይህን የኮሚቴ አባል ለማስወገድ እርግጠኛ ነዎት?"
+  },
+  allRoleMembersExpiredWarning: {
+    en: "All members in \"{role}\" have expired. The last saved member is kept as fallback until a new active member is added.",
+    am: "በ\"{role}\" ኃላፊነት ውስጥ ያሉ ሁሉም አባላት ጊዜያቸው አልፏል። አዲስ ንቁ አባል እስኪጨመር ድረስ የመጨረሻው አባል እንደ መጠባበቂያ ተይዟል።"
+  },
+  currentRoleBadge: {
+    en: "Current",
+    am: "ወቅታዊ"
+  },
+  selectRolePlaceholder: {
+    en: "Select role",
+    am: "ሚና ይምረጡ"
+  },
+  memberFullNameRequired: {
+    en: "Full name and role are required.",
+    am: "ሙሉ ስም እና ሚና መሞላት አለባቸው።"
+  },
+  termMonthsRequired: {
+    en: "Please enter at least 1 month for a fixed-term member.",
+    am: "ለጊዜያዊ የቆይታ ጊዜ እባክዎ ቢያንስ 1 ወር ያስገቡ።"
+  },
+  optionalLabel: {
+    en: "Optional",
+    am: "አማራጭ"
+  },
+  termEndDatePreview: {
+    en: "Expires on",
+    am: "የሚያበቃበት ቀን"
+  },
+  termTypeLabel: {
+    en: "Term Type",
+    am: "የቆይታ አይነት"
+  },
+  termMonthsFieldLabel: {
+    en: "Term Months",
+    am: "የወራት ብዛት"
+  },
+  expiredStatusLabel: {
+    en: "Expired Flag",
+    am: "ጊዜው ያለፈበት"
+  },
+  selectOrSearchName: {
+    en: "Select or search a name",
+    am: "ስም ይምረጡ ወይም ይፈልጉ"
+  },
+  searchNamePlaceholder: {
+    en: "Search name...",
+    am: "ስም ይፈልጉ..."
+  },
+  noMatchingMembers: {
+    en: "No matching members found.",
+    am: "ተዛማጅ አባል አልተገኘም።"
+  },
 };
 
 type LanguageContextType = {

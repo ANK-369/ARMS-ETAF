@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getDB, saveDB, getStoredUsername, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase } from '../services/db';
+import { getDB, saveDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, readPersistentCommitteeMembers, readPersistentCommitteeRoleMode } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub } from '../services/githubService';
 import { downloadFile, parseImportFile } from '../services/dataTransfer';
+import { generateAccessKey, decodeAccessKey, isAccessKey, getShareId } from '../services/accessKey';
+import { getOwnGeminiApiKey } from '../services/geminiService';
 import { AppData, GitHubConfig } from '../types';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
@@ -27,7 +29,8 @@ const DbAdministration: React.FC = () => {
         { key: 'storeItems', label: t('db_storeItems') },
         { key: 'storeOrders', label: t('db_storeOrders') },
         { key: 'notes', label: t('db_notes') },
-        { key: 'foodProgramArchive', label: t('db_foodProgramArchive') }
+        { key: 'foodProgramArchive', label: t('db_foodProgramArchive') },
+        { key: 'committeeMembers', label: t('db_committeeMembers') }
     ];
 
     const location = useLocation();
@@ -77,8 +80,10 @@ const DbAdministration: React.FC = () => {
     const [geminiTestResult, setGeminiTestResult] = useState<{success: boolean, msg: string} | null>(null);
 
     // Secret Key State
+    const [keyMode, setKeyMode] = useState<'secret' | 'api'>('secret');
     const [secretKey, setSecretKey] = useState('');
-    const [isGeneratedKey, setIsGeneratedKey] = useState<boolean>(false);
+    const [apiKey, setApiKey] = useState('');
+    const [viewOnlyKey, setViewOnlyKey] = useState('');
 
     // Custom verify path modals
     const [pathVerificationState, setPathVerificationState] = useState<{
@@ -99,6 +104,14 @@ const DbAdministration: React.FC = () => {
         
         try {
             const freshDb = createEmptyDatabase();
+            const existingMembers = readPersistentCommitteeMembers();
+            if (existingMembers && existingMembers.length > 0) {
+                freshDb.committeeMembers = existingMembers;
+            }
+            const existingRoleMode = readPersistentCommitteeRoleMode();
+            if (existingRoleMode) {
+                freshDb.committeeRoleMode = existingRoleMode;
+            }
 
             // Force save config locally to this new path
             const updated = { ...ghConfig, path: tPath, enabled: true };
@@ -142,7 +155,14 @@ const DbAdministration: React.FC = () => {
         setGhConfig(updated);
         setInitialConfig(updated);
         
-        saveDB(remoteData, true);
+        const dbToSave = { ...remoteData };
+        if (!Array.isArray(dbToSave.committeeMembers) || dbToSave.committeeMembers.length === 0) {
+            const existingMembers = readPersistentCommitteeMembers();
+            if (existingMembers && existingMembers.length > 0) {
+                dbToSave.committeeMembers = existingMembers;
+            }
+        }
+        saveDB(dbToSave, true);
         
         setMsg(language === 'en' ? "Data retrieved and loaded successfully!" : "ክላውድ ዳታው በትክክል ተጭኗል!");
         setError(false);
@@ -158,28 +178,129 @@ const DbAdministration: React.FC = () => {
     const [showFreshStartConfirm, setShowFreshStartConfirm] = useState(false);
     const [showFactoryResetConfirm, setShowFactoryResetConfirm] = useState(false);
 
+    // Danger Zone Credential Verification Modal States
+    type DangerZoneAction = 'wipe' | 'freshStart' | 'factoryReset';
+    const [dangerAuthAction, setDangerAuthAction] = useState<DangerZoneAction | null>(null);
+    const [dangerAuthUsername, setDangerAuthUsername] = useState('');
+    const [dangerAuthPassword, setDangerAuthPassword] = useState('');
+    const [dangerAuthError, setDangerAuthError] = useState('');
+    const [dangerAuthLoading, setDangerAuthLoading] = useState(false);
+
+    const openDangerAuthModal = (action: DangerZoneAction) => {
+        setShowWipeConfirm(false);
+        setShowFreshStartConfirm(false);
+        setShowFactoryResetConfirm(false);
+        setDangerAuthUsername('');
+        setDangerAuthPassword('');
+        setDangerAuthError('');
+        setDangerAuthLoading(false);
+        setDangerAuthAction(action);
+    };
+
+    const closeDangerAuthModal = () => {
+        setDangerAuthAction(null);
+        setDangerAuthUsername('');
+        setDangerAuthPassword('');
+        setDangerAuthError('');
+        setDangerAuthLoading(false);
+    };
+
+    const handleDangerAuthSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!dangerAuthAction) return;
+        setDangerAuthError('');
+        setDangerAuthLoading(true);
+
+        try {
+            const trimmedUsername = dangerAuthUsername.trim().toLowerCase();
+            const adminUser = getStoredAdminUsername().toLowerCase();
+            const standardUser = getStoredUsername().toLowerCase();
+
+            let isAuthenticated = false;
+
+            // 1. Check for Admin Role
+            // If customized, default "etaf/etaf" credentials are disabled (unless etaf is kept as the custom username)
+            const isCustomAdmin = localStorage.getItem('arms_admin_customized') === 'true';
+            const isAdminUsernameMatch = (trimmedUsername === adminUser && adminUser !== standardUser) || (!isCustomAdmin && trimmedUsername === 'etaf');
+            if (isAdminUsernameMatch) {
+                const isValidAdmin = await verifyAdminPassword(dangerAuthPassword);
+                if (isValidAdmin || (!isCustomAdmin && dangerAuthPassword === 'etaf')) {
+                    isAuthenticated = true;
+                }
+            }
+
+            // 2. Check for Regular User Role
+            // If customized, default "admin/admin" credentials are disabled (unless admin is kept as the custom username)
+            if (!isAuthenticated) {
+                const isCustomUser = localStorage.getItem('arms_user_customized') === 'true';
+                const isUserUsernameMatch = (trimmedUsername === standardUser) || (!isCustomUser && trimmedUsername === 'admin');
+                if (isUserUsernameMatch) {
+                    const isValidUser = await verifyUserPassword(dangerAuthPassword);
+                    if (isValidUser || (!isCustomUser && dangerAuthPassword === 'admin')) {
+                        isAuthenticated = true;
+                    }
+                }
+            }
+
+            if (!isAuthenticated) {
+                setDangerAuthError(t('accessDenied'));
+                setDangerAuthLoading(false);
+                return;
+            }
+
+            const actionToRun = dangerAuthAction;
+            closeDangerAuthModal();
+
+            if (actionToRun === 'wipe') {
+                await handleWipe();
+            } else if (actionToRun === 'freshStart') {
+                await executeFreshStart();
+            } else if (actionToRun === 'factoryReset') {
+                await executeFactoryReset();
+            }
+        } catch (err) {
+            console.error("Danger zone credential verification failed:", err);
+            setDangerAuthError(t('dangerZoneAuthSystemError'));
+            setDangerAuthLoading(false);
+        }
+    };
+
     useEffect(() => {
+        const isReadOnlyMode = localStorage.getItem('arms_readonly_mode') === 'true';
+        const activeViewKey = sessionStorage.getItem('arms_session_secret_key') || localStorage.getItem('arms_readonly_secret_key') || '';
+        setViewOnlyKey(activeViewKey);
+
+        if (isReadOnlyMode) {
+            setGhConfig({ token: '', owner: '', repo: '', path: '', enabled: false });
+            setInitialConfig({ token: '', owner: '', repo: '', path: '', enabled: false });
+            setPathInput('');
+            setAdminUsername('');
+            setGeminiApiKey('');
+            setSecurityQuestion(getStoredSecurityQuestion());
+            setSecretKey('');
+            setApiKey('');
+            return;
+        }
+
         const conf = getGitHubConfig();
         setGhConfig(conf);
         setInitialConfig(conf);
         setPathInput(conf.path || 'arms_db.json');
         setAdminUsername(getStoredUsername());
-        setGeminiApiKey(localStorage.getItem('arms_gemini_api_key') || '');
+        setGeminiApiKey(getOwnGeminiApiKey());
         setSecurityQuestion(getStoredSecurityQuestion());
 
-        // Read pending key first if it exists, otherwise read session or saved key from database
-        const pendingKey = localStorage.getItem('arms_pending_secret_key');
-        const pendingIsGen = localStorage.getItem('arms_pending_is_generated') === 'true';
-        if (pendingKey !== null) {
-            setSecretKey(pendingKey);
-            setIsGeneratedKey(pendingIsGen);
-        } else {
-            const sessionKey = sessionStorage.getItem('arms_session_secret_key');
-            const readonlyKey = localStorage.getItem('arms_readonly_secret_key');
-            const originalKey = localStorage.getItem('arms_original_secret_key') || getDB().securityCredentials?.secretKey || getDB().secretKey || '';
-            setSecretKey(sessionKey || readonlyKey || originalKey);
-            setIsGeneratedKey(false);
-        }
+        // Read pending key first if it exists, otherwise read own saved key from storage/database
+        const db = getDB();
+        const pendingSecret = localStorage.getItem('arms_pending_secret_key');
+        const dbSecret = db.securityCredentials?.secretKey || db.secretKey || '';
+        const originalSecret = localStorage.getItem('arms_original_secret_key') || localStorage.getItem('arms_secret_key') || (dbSecret.startsWith('K1-') ? '' : dbSecret) || '';
+        setSecretKey(pendingSecret !== null ? pendingSecret : originalSecret);
+
+        const pendingApi = localStorage.getItem('arms_pending_api_key');
+        const fullAccessKey = localStorage.getItem('arms_access_key_full') || '';
+        const storedApiId = localStorage.getItem('arms_api_key_id') || db.securityCredentials?.apiKeyId || db.apiKeyId || (dbSecret.startsWith('K1-') ? dbSecret : '') || '';
+        setApiKey(pendingApi !== null ? pendingApi : (fullAccessKey || storedApiId));
     }, []);
 
     // Sync local path input when config path changes from elsewhere
@@ -249,6 +370,14 @@ const DbAdministration: React.FC = () => {
     }, [ghConfig.owner, ghConfig.repo, ghConfig.token, initialConfig]);
 
     const handleUpdateCredentials = async () => {
+        const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
+        if (isReadOnly && (!adminUsername.trim() || !adminPassword.trim())) {
+            setMsg(language === 'en' ? "Please enter a username and password." : "እባክዎ የተጠቃሚ ስም እና የይለፍ ቃል ያስገቡ።");
+            setError(true);
+            setTimeout(() => setMsg(''), 3000);
+            return;
+        }
+
         if (!adminUsername.trim()) {
             setMsg("Username cannot be empty");
             setError(true);
@@ -289,7 +418,14 @@ const DbAdministration: React.FC = () => {
     };
     
     const handleSaveGeminiKey = () => {
+        const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
         const trimmed = geminiApiKey.trim();
+        if (isReadOnly && !trimmed) {
+            setMsg(language === 'en' ? "Please enter a valid Gemini API Key." : "እባክዎ ትክክለኛ የጌሚኒ ኤፒአይ ቁልፍ ያስገቡ።");
+            setError(true);
+            setTimeout(() => setMsg(''), 3000);
+            return;
+        }
         if (trimmed) {
             localStorage.setItem('arms_gemini_api_key', trimmed);
             setMsg("Gemini API Key Saved Successfully");
@@ -301,7 +437,74 @@ const DbAdministration: React.FC = () => {
         setTimeout(() => setMsg(''), 3000);
     };
 
-    const handleGenerateSecretKey = () => {
+    const isGhConfiguredForApiKey = Boolean(
+        ghConfig.owner?.trim() &&
+        ghConfig.repo?.trim() &&
+        ghConfig.token?.trim() &&
+        pathInput.trim()
+    );
+
+    const getSavedOwnSecretKey = (): string => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return '';
+        const db = getDB();
+        const dbSecret = db.securityCredentials?.secretKey || db.secretKey || '';
+        const candidate = localStorage.getItem('arms_secret_key') || localStorage.getItem('arms_original_secret_key') || (dbSecret.startsWith('K1-') ? '' : dbSecret) || '';
+        return candidate.startsWith('K1-') ? '' : candidate;
+    };
+
+    const getSavedOwnApiKey = (): string => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return '';
+        const db = getDB();
+        const dbSecret = db.securityCredentials?.secretKey || db.secretKey || '';
+        return localStorage.getItem('arms_access_key_full') || localStorage.getItem('arms_api_key_id') || db.securityCredentials?.apiKeyId || db.apiKeyId || (dbSecret.startsWith('K1-') ? dbSecret : '') || '';
+    };
+
+    const handleSwitchKeyMode = (mode: 'secret' | 'api') => {
+        setKeyMode(mode);
+        if (mode === 'api') {
+            if (!isGhConfiguredForApiKey) {
+                setMsg(t('configureGithubFirst'));
+                setError(true);
+                setTimeout(() => setMsg(''), 4000);
+            }
+        } else if (msg === t('configureGithubFirst')) {
+            setMsg('');
+            setError(false);
+        }
+    };
+
+    const handleGenerateSecretKey = async () => {
+        if (keyMode === 'api') {
+            if (!isGhConfiguredForApiKey) {
+                setMsg(t('configureGithubFirst'));
+                setError(true);
+                setTimeout(() => setMsg(''), 4000);
+                return;
+            }
+            try {
+                const geminiKey = localStorage.getItem('arms_gemini_api_key') || '';
+                const targetPath = pathInput.trim();
+                const { accessKey } = await generateAccessKey({
+                    o: ghConfig.owner.trim(),
+                    r: ghConfig.repo.trim(),
+                    t: ghConfig.token.trim(),
+                    g: geminiKey,
+                    p: targetPath
+                });
+                setApiKey(accessKey);
+                localStorage.setItem('arms_pending_api_key', accessKey);
+                setMsg(t('apiKeyGeneratedMsg'));
+                setError(false);
+                setTimeout(() => setMsg(''), 4000);
+            } catch (err: any) {
+                console.error("Failed to generate access key:", err);
+                setMsg(err?.message || t('invalidApiKeyError'));
+                setError(true);
+                setTimeout(() => setMsg(''), 4000);
+            }
+            return;
+        }
+
         const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
         let result = 'ARMS-';
         for (let i = 0; i < 4; i++) {
@@ -312,67 +515,78 @@ const DbAdministration: React.FC = () => {
             result += characters.charAt(Math.floor(Math.random() * characters.length));
         }
         setSecretKey(result);
-        setIsGeneratedKey(true);
         localStorage.setItem('arms_pending_secret_key', result);
-        localStorage.setItem('arms_pending_is_generated', 'true');
         setMsg(language === 'en' ? "New Secret Key generated. Click Save Key to write to database." : "አዲስ የሚስጥር ቁልፍ ተፈጥሯል። ወደ ዳታቤዝ ለመፃፍ 'ቁልፉን አስቀምጥ' የሚለውን ይጫኑ።");
         setError(false);
         setTimeout(() => setMsg(''), 4000);
     };
 
     const handleSaveSecretKey = async () => {
-        const trimmed = secretKey.trim();
+        const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
 
-        // Clear pending states since we're saving
-        localStorage.removeItem('arms_pending_secret_key');
-        localStorage.removeItem('arms_pending_is_generated');
+        if (keyMode === 'api') {
+            const trimmedApi = apiKey.trim();
+            if (!trimmedApi) {
+                setMsg(t('apiKeyPlaceholder'));
+                setError(true);
+                setTimeout(() => setMsg(''), 3000);
+                return;
+            }
 
-        const wasGenerated = isGeneratedKey || localStorage.getItem('arms_pending_is_generated') === 'true';
+            let keyIdToStore = '';
+            let fullKeyToStore = '';
+            if (isAccessKey(trimmedApi)) {
+                const decoded = await decodeAccessKey(trimmedApi);
+                if (!decoded || !decoded.k) {
+                    setMsg(t('invalidApiKeyError'));
+                    setError(true);
+                    setTimeout(() => setMsg(''), 3000);
+                    return;
+                }
+                keyIdToStore = decoded.k;
+                fullKeyToStore = trimmedApi;
+            } else if (trimmedApi.startsWith('K1-')) {
+                keyIdToStore = trimmedApi;
+                fullKeyToStore = localStorage.getItem('arms_access_key_full') || '';
+            } else {
+                setMsg(t('invalidApiKeyError'));
+                setError(true);
+                setTimeout(() => setMsg(''), 3000);
+                return;
+            }
 
-        if (wasGenerated) {
-            setGhLoading(true);
-            setMsg(language === 'en' ? "Saving permanent Secret Key to GitHub..." : "ቋሚ የሚስጥር ቁልፍ ወደ GitHub በመጫን ላይ...");
-            setError(false);
+            localStorage.removeItem('arms_pending_api_key');
+            localStorage.setItem('arms_api_key_id', keyIdToStore);
+            if (fullKeyToStore) {
+                localStorage.setItem('arms_access_key_full', fullKeyToStore);
+            }
 
-            // Update AppData and save/push to GitHub (current file path)
             const currentDb = getDB();
-            currentDb.secretKey = trimmed || undefined;
+            currentDb.apiKeyId = keyIdToStore;
             if (!currentDb.securityCredentials) {
                 currentDb.securityCredentials = {};
             }
-            currentDb.securityCredentials.secretKey = trimmed || undefined;
-            
-            // 1. Save the generated Secret Key inside the CURRENT ACTIVE local DB (skip background sync)
+            currentDb.securityCredentials.apiKeyId = keyIdToStore;
+            if (currentDb.secretKey?.startsWith('K1-')) {
+                currentDb.secretKey = localStorage.getItem('arms_secret_key') || undefined;
+            }
+            if (currentDb.securityCredentials.secretKey?.startsWith('K1-')) {
+                currentDb.securityCredentials.secretKey = localStorage.getItem('arms_secret_key') || undefined;
+            }
+
             saveDB(currentDb, true);
 
             if (ghConfig.enabled && ghConfig.owner && ghConfig.repo && ghConfig.token) {
+                setGhLoading(true);
+                setMsg(language === 'en' ? "Saving permanent Secret Key to GitHub..." : "ቋሚ የሚስጥር ቁልፍ ወደ GitHub በመጫን ላይ...");
+                setError(false);
                 try {
                     const targetPath = pathInput || ghConfig.path;
-                    // 2. Upload the updated JSON file back to GitHub
                     const pushResult = await pushToGitHub(currentDb, targetPath, true);
                     if (pushResult.success) {
-                        if (trimmed) {
-                            localStorage.setItem('arms_secret_key', trimmed);
-                            localStorage.setItem('arms_original_secret_key', trimmed);
-                            sessionStorage.removeItem('arms_session_secret_key');
-                            localStorage.removeItem('arms_readonly_secret_key');
-                        } else {
-                            localStorage.removeItem('arms_secret_key');
-                            localStorage.removeItem('arms_original_secret_key');
-                            localStorage.removeItem('arms_readonly_secret_key');
-                        }
-
                         window.dispatchEvent(new Event('arms_readonly_update'));
-
-                        // 3. Confirm that the Secret Key has been permanently saved
-                        setMsg(language === 'en' 
-                            ? "Secret Key permanently saved to GitHub & dataset updated successfully!" 
-                            : "የሚስጥር ቁልፍ በGitHub ላይ ተቀምጧል እና መረጃው በስኬት ተጭኗል!"
-                        );
+                        setMsg(t('apiKeySavedMsg'));
                         setError(false);
-                        setIsGeneratedKey(false);
-
-                        // Trigger a page reload after a short delay for complete UI synchronization
                         setTimeout(() => {
                             window.location.reload();
                         }, 1500);
@@ -380,47 +594,151 @@ const DbAdministration: React.FC = () => {
                         throw new Error(pushResult.error || "GitHub push failed");
                     }
                 } catch (e: any) {
-                    console.error("Failed to push generated key to GitHub:", e);
+                    console.error("Failed to push API key to GitHub:", e);
                     setMsg(language === 'en' ? `Error: ${e.message || e}` : `ስህተት፦ ${e.message || e}`);
                     setError(true);
                 } finally {
                     setGhLoading(false);
                 }
             } else {
+                window.dispatchEvent(new Event('arms_readonly_update'));
                 setMsg(language === 'en' ? "GitHub Sync is not configured. Saved locally." : "GitHub አልተዋቀረም። በኮምፒውተርዎ ላይ ብቻ ተቀምጧል።");
                 setError(true);
+            }
+
+            setTimeout(() => setMsg(''), 4000);
+            return;
+        }
+
+        const trimmed = secretKey.trim();
+        if (isReadOnly && !trimmed) {
+            setMsg(language === 'en' ? "Please enter a Secret Key." : "እባክዎ የሚስጥር ቁልፍ ያስገቡ።");
+            setError(true);
+            setTimeout(() => setMsg(''), 3000);
+            return;
+        }
+
+        localStorage.removeItem('arms_pending_secret_key');
+        localStorage.removeItem('arms_pending_is_generated');
+
+        if (trimmed) {
+            localStorage.setItem('arms_secret_key', trimmed);
+            localStorage.setItem('arms_original_secret_key', trimmed);
+        } else {
+            localStorage.removeItem('arms_secret_key');
+            localStorage.removeItem('arms_original_secret_key');
+        }
+
+        const currentDb = getDB();
+        currentDb.secretKey = trimmed || undefined;
+        if (!currentDb.securityCredentials) {
+            currentDb.securityCredentials = {};
+        }
+        currentDb.securityCredentials.secretKey = trimmed || undefined;
+
+        saveDB(currentDb, true);
+
+        if (ghConfig.enabled && ghConfig.owner && ghConfig.repo && ghConfig.token) {
+            setGhLoading(true);
+            setMsg(language === 'en' ? "Saving permanent Secret Key to GitHub..." : "ቋሚ የሚስጥር ቁልፍ ወደ GitHub በመጫን ላይ...");
+            setError(false);
+            try {
+                const targetPath = pathInput || ghConfig.path;
+                const pushResult = await pushToGitHub(currentDb, targetPath, true);
+                if (pushResult.success) {
+                    window.dispatchEvent(new Event('arms_readonly_update'));
+                    setMsg(language === 'en' 
+                        ? "Secret Key permanently saved to GitHub & dataset updated successfully!" 
+                        : "የሚስጥር ቁልፍ በGitHub ላይ ተቀምጧል እና መረጃው በስኬት ተጭኗል!"
+                    );
+                    setError(false);
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1500);
+                } else {
+                    throw new Error(pushResult.error || "GitHub push failed");
+                }
+            } catch (e: any) {
+                console.error("Failed to push generated key to GitHub:", e);
+                setMsg(language === 'en' ? `Error: ${e.message || e}` : `ስህተት፦ ${e.message || e}`);
+                setError(true);
+            } finally {
                 setGhLoading(false);
             }
         } else {
-            // Manually entered: do NOT update currentDb or upload to GitHub.
-            if (trimmed) {
-                sessionStorage.setItem('arms_session_secret_key', trimmed);
-                localStorage.setItem('arms_readonly_secret_key', trimmed);
-                localStorage.setItem('arms_secret_key', trimmed);
-                window.dispatchEvent(new Event('arms_readonly_update'));
-                setMsg(language === 'en' ? "Secret Key saved for viewing datasets matching this key!" : "የሚስጥር ቁልፍ ተቀምጧል!");
-            } else {
-                sessionStorage.removeItem('arms_session_secret_key');
-                localStorage.removeItem('arms_readonly_secret_key');
-                
-                const originalKey = localStorage.getItem('arms_original_secret_key') || getDB().securityCredentials?.secretKey || getDB().secretKey || '';
-                if (originalKey) {
-                    setSecretKey(originalKey);
-                    localStorage.setItem('arms_secret_key', originalKey);
-                    window.dispatchEvent(new Event('arms_readonly_update'));
-                    setMsg(language === 'en' ? "Manually entered key removed. Restored your original secret key." : "ጊዜያዊ ቁልፍ ተሰርዟል። የመጀመሪያው ቁልፍዎ ተመልሷል።");
-                } else {
-                    setSecretKey('');
-                    localStorage.removeItem('arms_secret_key');
-                    window.dispatchEvent(new Event('arms_readonly_update'));
-                    setMsg(language === 'en' ? "Secret Key cleared." : "የሚስጥር ቁልፍ ተሰርዟል።");
-                }
-            }
-            setError(false);
+            window.dispatchEvent(new Event('arms_readonly_update'));
+            setMsg(language === 'en' ? "GitHub Sync is not configured. Saved locally." : "GitHub አልተዋቀረም። በኮምፒውተርዎ ላይ ብቻ ተቀምጧል።");
+            setError(true);
         }
 
         setTimeout(() => setMsg(''), 4000);
-        setIsGeneratedKey(false);
+    };
+
+    const handleApplyViewOnly = async () => {
+        const trimmed = viewOnlyKey.trim();
+        if (!trimmed) {
+            setMsg(t('enterViewOnlyKeyError'));
+            setError(true);
+            setTimeout(() => setMsg(''), 3000);
+            return;
+        }
+
+        let shareId = trimmed;
+        if (isAccessKey(trimmed)) {
+            const decoded = await decodeAccessKey(trimmed);
+            if (!decoded || !decoded.k) {
+                setMsg(t('invalidApiKeyError'));
+                setError(true);
+                setTimeout(() => setMsg(''), 3000);
+                return;
+            }
+            shareId = decoded.k;
+            if (decoded.p && decoded.p.trim()) {
+                localStorage.setItem('arms_readonly_key_path', decoded.p.trim());
+            } else {
+                localStorage.removeItem('arms_readonly_key_path');
+            }
+        } else {
+            shareId = await getShareId(trimmed);
+            localStorage.removeItem('arms_readonly_key_path');
+        }
+
+        sessionStorage.setItem('arms_session_secret_key', shareId);
+        localStorage.setItem('arms_readonly_secret_key', shareId);
+        window.dispatchEvent(new Event('arms_readonly_update'));
+
+        setMsg(t('viewOnlyStartedMsg'));
+        setError(false);
+        setTimeout(() => setMsg(''), 4000);
+    };
+
+    const handleStopViewing = () => {
+        sessionStorage.removeItem('arms_session_secret_key');
+        localStorage.removeItem('arms_readonly_secret_key');
+        localStorage.removeItem('arms_readonly_key_path');
+        setViewOnlyKey('');
+
+        const isReadOnlyMode = localStorage.getItem('arms_readonly_mode') === 'true';
+        if (!isReadOnlyMode) {
+            const db = getDB();
+            const pendingSecret = localStorage.getItem('arms_pending_secret_key');
+            const dbSecret = db.securityCredentials?.secretKey || db.secretKey || '';
+            const originalSecret = localStorage.getItem('arms_original_secret_key') || localStorage.getItem('arms_secret_key') || (dbSecret.startsWith('K1-') ? '' : dbSecret) || '';
+            setSecretKey(pendingSecret !== null ? pendingSecret : originalSecret);
+
+            const pendingApi = localStorage.getItem('arms_pending_api_key');
+            const fullAccessKey = localStorage.getItem('arms_access_key_full') || '';
+            const storedApiId = localStorage.getItem('arms_api_key_id') || db.securityCredentials?.apiKeyId || db.apiKeyId || (dbSecret.startsWith('K1-') ? dbSecret : '') || '';
+            setApiKey(pendingApi !== null ? pendingApi : (fullAccessKey || storedApiId));
+        } else {
+            setSecretKey('');
+            setApiKey('');
+        }
+
+        window.dispatchEvent(new Event('arms_readonly_update'));
+        setMsg(t('viewOnlyStoppedMsg'));
+        setError(false);
+        setTimeout(() => setMsg(''), 4000);
     };
     
     const handleTestGemini = async () => {
@@ -528,7 +846,14 @@ const DbAdministration: React.FC = () => {
                 setGhConfig(updated);
                 
                 // Load and pull data
-                saveDB(remoteDbData, true);
+                const dbToSave = { ...remoteDbData };
+                if (!Array.isArray(dbToSave.committeeMembers) || dbToSave.committeeMembers.length === 0) {
+                    const existingMembers = readPersistentCommitteeMembers();
+                    if (existingMembers && existingMembers.length > 0) {
+                        dbToSave.committeeMembers = existingMembers;
+                    }
+                }
+                saveDB(dbToSave, true);
                 
                 setMsg(language === 'en' 
                     ? "Credentials successfully verified! Loaded remote database." 
@@ -551,6 +876,13 @@ const DbAdministration: React.FC = () => {
     };
 
     const saveGhConfig = async () => {
+        const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
+        if (isReadOnly && (!ghConfig.owner?.trim() || !ghConfig.repo?.trim() || !ghConfig.token?.trim())) {
+            setMsg(language === 'en' ? "Please fill in all GitHub configuration fields." : "እባክዎ ሁሉንም የ GitHub መረጃዎችን ይሙሉ");
+            setError(true);
+            setTimeout(() => setMsg(''), 3000);
+            return;
+        }
         if (pathInput !== ghConfig.path) {
             await handleVerifyAndConnectPath(pathInput);
             return;
@@ -570,7 +902,14 @@ const DbAdministration: React.FC = () => {
         }
         const { data, error } = await fetchFromGitHub(targetPath, true);
         if (data) {
-            saveDB(data, true); 
+            const dbToSave = { ...data };
+            if (!Array.isArray(dbToSave.committeeMembers) || dbToSave.committeeMembers.length === 0) {
+                const existingMembers = readPersistentCommitteeMembers();
+                if (existingMembers && existingMembers.length > 0) {
+                    dbToSave.committeeMembers = existingMembers;
+                }
+            }
+            saveDB(dbToSave, true); 
             setMsg(t('restoreSuccess'));
             setError(false);
             setTimeout(() => window.location.reload(), 1500);
@@ -1038,6 +1377,30 @@ const DbAdministration: React.FC = () => {
                             {/* Secret Key Sharing */}
                             <div className="space-y-4 bg-black/20 p-6 rounded-xl border border-military-700 flex flex-col justify-between">
                                 <div>
+                                    <div className="flex gap-2 mb-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSwitchKeyMode('secret')}
+                                            className={`flex-1 px-4 py-2 rounded-lg font-bold uppercase text-xs tracking-wider transition-all duration-200 cursor-pointer ${
+                                                keyMode === 'secret'
+                                                    ? 'bg-amber-600 text-black shadow-md'
+                                                    : 'bg-slate-800/80 text-gray-400 hover:text-white hover:bg-slate-700'
+                                            }`}
+                                        >
+                                            {t('secretKeyModeLabel')}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSwitchKeyMode('api')}
+                                            className={`flex-1 px-4 py-2 rounded-lg font-bold uppercase text-xs tracking-wider transition-all duration-200 cursor-pointer ${
+                                                keyMode === 'api'
+                                                    ? 'bg-amber-600 text-black shadow-md'
+                                                    : 'bg-slate-800/80 text-gray-400 hover:text-white hover:bg-slate-700'
+                                            }`}
+                                        >
+                                            {t('apiKeyModeLabel')}
+                                        </button>
+                                    </div>
                                     <h5 className="text-lg font-bold text-white flex items-center gap-2"><KeyRound size={18} className="text-amber-500"/> {language === 'en' ? 'Secret Key Sharing' : 'የሚስጥር ቁልፍ ማጋራት'}</h5>
                                     <p className="text-xs text-gray-400">
                                         {language === 'en' 
@@ -1047,45 +1410,55 @@ const DbAdministration: React.FC = () => {
                                     
                                     <div className="mt-4 space-y-3">
                                         <div>
-                                            <label className="text-xs text-gray-400 uppercase font-bold block mb-1">{language === 'en' ? 'Active Secret Key' : 'ንቁ የሚስጥር ቁልፍ'}</label>
-                                            <input 
-                                                type="text" 
-                                                className="w-full bg-slate-950 border border-gray-600 rounded p-3 text-white font-mono focus:border-amber-500 outline-none transition" 
-                                                value={secretKey} 
-                                                onChange={e => {
-                                                    const val = e.target.value;
-                                                    setSecretKey(val);
-                                                    localStorage.setItem('arms_pending_secret_key', val);
-                                                    localStorage.setItem('arms_pending_is_generated', 'false');
-                                                    setIsGeneratedKey(false);
-                                                }} 
-                                                placeholder={language === 'en' ? 'e.g. ARMS-ABCD-1234' : 'ለምሳሌ ARMS-ABCD-1234'}
-                                            />
+                                            <label className="text-xs text-gray-400 uppercase font-bold block mb-1">
+                                                {keyMode === 'api' ? t('activeApiKeyLabel') : (language === 'en' ? 'Active Secret Key' : 'ንቁ የሚስጥር ቁልፍ')}
+                                            </label>
+                                            {keyMode === 'api' ? (
+                                                <input 
+                                                    type="text" 
+                                                    readOnly
+                                                    className="w-full bg-slate-950 border border-gray-600 rounded p-3 text-white font-mono outline-none cursor-default select-all" 
+                                                    value={apiKey} 
+                                                    placeholder={t('apiKeyPlaceholder')}
+                                                />
+                                            ) : (
+                                                <input 
+                                                    type="text" 
+                                                    className="w-full bg-slate-950 border border-gray-600 rounded p-3 text-white font-mono focus:border-amber-500 outline-none transition" 
+                                                    value={secretKey} 
+                                                    onChange={e => {
+                                                        const val = e.target.value;
+                                                        setSecretKey(val);
+                                                        localStorage.setItem('arms_pending_secret_key', val);
+                                                    }} 
+                                                    placeholder={language === 'en' ? 'e.g. ARMS-ABCD-1234' : 'ለምሳሌ ARMS-ABCD-1234'}
+                                                />
+                                            )}
                                         </div>
 
                                         <div className="pt-2 border-t border-military-700/50">
                                             <label className="text-xs text-gray-400 uppercase font-bold block mb-1">
-                                                {language === 'en' ? 'Shared Secret Key' : 'የተጋራ የሚስጥር ቁልፍ'}
+                                                {keyMode === 'api' ? t('sharedApiKeyLabel') : (language === 'en' ? 'Shared Secret Key' : 'የተጋራ የሚስጥር ቁልፍ')}
                                             </label>
                                             <div className="flex gap-2">
                                                 <input 
                                                     type="text" 
                                                     readOnly
                                                     className="flex-1 min-w-0 truncate bg-slate-900 border border-gray-700 rounded p-3 text-amber-400 font-mono outline-none cursor-default select-all text-xs" 
-                                                    value={getDB().securityCredentials?.secretKey || getDB().secretKey || ''} 
+                                                    value={keyMode === 'api' ? getSavedOwnApiKey() : getSavedOwnSecretKey()} 
                                                     placeholder={language === 'en' ? 'No key saved in dataset' : 'በዳታቤዙ ውስጥ የተቀመጠ ቁልፍ የለም'}
                                                 />
                                                 <button
                                                     type="button"
                                                     onClick={() => {
-                                                        const keyToCopy = getDB().securityCredentials?.secretKey || getDB().secretKey || '';
+                                                        const keyToCopy = keyMode === 'api' ? getSavedOwnApiKey() : getSavedOwnSecretKey();
                                                         if (keyToCopy) {
                                                             navigator.clipboard.writeText(keyToCopy);
-                                                            setMsg(language === 'en' ? "Secret Key copied to clipboard!" : "የሚስጥር ቁልፍ ወደ ቅንጥብ ሰሌዳ ተገልብጧል!");
+                                                            setMsg(keyMode === 'api' ? t('copyApiKeyMsg') : (language === 'en' ? "Secret Key copied to clipboard!" : "የሚስጥር ቁልፍ ወደ ቅንጥብ ሰሌዳ ተገልብጧል!"));
                                                             setError(false);
                                                             setTimeout(() => setMsg(''), 3000);
                                                         } else {
-                                                            setMsg(language === 'en' ? "No Secret Key to copy." : "የሚቀዳ የሚስጥር ቁልፍ የለም።");
+                                                            setMsg(keyMode === 'api' ? t('noApiKeyToCopyMsg') : (language === 'en' ? "No Secret Key to copy." : "የሚቀዳ የሚስጥር ቁልፍ የለም።"));
                                                             setError(true);
                                                             setTimeout(() => setMsg(''), 3000);
                                                         }
@@ -1105,19 +1478,51 @@ const DbAdministration: React.FC = () => {
                                     </div>
                                 </div>
                                 
-                                <div className="flex flex-col sm:flex-row gap-3 mt-4">
-                                    <button 
-                                        onClick={handleGenerateSecretKey}
-                                        className="w-full sm:flex-1 min-w-0 bg-slate-800 hover:bg-slate-700 border border-gray-600 text-amber-300 font-bold py-2.5 md:py-3 px-4 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm text-center"
-                                    >
-                                        <RefreshCw size={14}/> {language === 'en' ? 'Generate' : 'አመንጭ'}
-                                    </button>
-                                    <button 
-                                        onClick={handleSaveSecretKey}
-                                        className="w-full sm:flex-1 min-w-0 bg-amber-600 hover:bg-amber-500 text-black font-bold py-2.5 md:py-3 px-4 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm text-center"
-                                    >
-                                        <Save size={14}/> {language === 'en' ? 'Save Key' : 'ቁልፉን አስቀምጥ'}
-                                    </button>
+                                <div className="space-y-4 mt-4">
+                                    <div className="flex flex-col sm:flex-row gap-3">
+                                        <button 
+                                            onClick={handleGenerateSecretKey}
+                                            disabled={keyMode === 'api' && !isGhConfiguredForApiKey}
+                                            className="w-full sm:flex-1 min-w-0 bg-slate-800 hover:bg-slate-700 border border-gray-600 text-amber-300 font-bold py-2.5 md:py-3 px-4 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm text-center disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                            <RefreshCw size={14}/> {language === 'en' ? 'Generate' : 'አመንጭ'}
+                                        </button>
+                                        <button 
+                                            onClick={handleSaveSecretKey}
+                                            className="w-full sm:flex-1 min-w-0 bg-amber-600 hover:bg-amber-500 text-black font-bold py-2.5 md:py-3 px-4 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm text-center"
+                                        >
+                                            <Save size={14}/> {language === 'en' ? 'Save Key' : 'ቁልፉን አስቀምጥ'}
+                                        </button>
+                                    </div>
+
+                                    <div className="pt-3 border-t border-military-700/50 space-y-2">
+                                        <label className="text-xs text-gray-400 uppercase font-bold block">
+                                            {t('viewOnlyControlLabel')}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            className="w-full bg-slate-950 border border-gray-600 rounded p-2.5 text-white font-mono text-xs focus:border-amber-500 outline-none transition"
+                                            value={viewOnlyKey}
+                                            onChange={e => setViewOnlyKey(e.target.value)}
+                                            placeholder={t('viewOnlyInputPlaceholder')}
+                                        />
+                                        <div className="flex flex-col sm:flex-row gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={handleApplyViewOnly}
+                                                className="w-full sm:flex-1 min-w-0 bg-slate-800 hover:bg-slate-700 border border-gray-600 text-amber-300 font-bold py-2 px-3 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs text-center cursor-pointer"
+                                            >
+                                                <Eye size={14}/> {t('viewOnlyBtn')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleStopViewing}
+                                                className="w-full sm:flex-1 min-w-0 bg-slate-800 hover:bg-slate-700 border border-gray-600 text-gray-300 hover:text-white font-bold py-2 px-3 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs text-center cursor-pointer"
+                                            >
+                                                <X size={14}/> {t('stopViewingBtn')}
+                                            </button>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1216,7 +1621,7 @@ const DbAdministration: React.FC = () => {
                         <p className="text-xs text-gray-500 uppercase font-bold border-t border-gray-700 pt-2">{t('irreversibleWarning')}</p>
                     </div>
                 }
-                onConfirm={handleWipe}
+                onConfirm={() => openDangerAuthModal('wipe')}
                 onCancel={() => setShowWipeConfirm(false)}
                 isDanger={true}
                 confirmText={t('delete')}
@@ -1239,7 +1644,7 @@ const DbAdministration: React.FC = () => {
                         </p>
                     </div>
                 }
-                onConfirm={executeFreshStart}
+                onConfirm={() => openDangerAuthModal('freshStart')}
                 onCancel={() => setShowFreshStartConfirm(false)}
                 isDanger={false}
                 confirmText={language === 'en' ? "Fresh Start" : "አዲስ ጅምር"}
@@ -1263,12 +1668,97 @@ const DbAdministration: React.FC = () => {
                         </p>
                     </div>
                 }
-                onConfirm={executeFactoryReset}
+                onConfirm={() => openDangerAuthModal('factoryReset')}
                 onCancel={() => setShowFactoryResetConfirm(false)}
                 isDanger={true}
                 confirmText={language === 'en' ? "Reset Database" : "ዳታቤዝ አጥፋ"}
                 cancelText={language === 'en' ? "Cancel" : "ሰርዝ"}
             />
+
+            {/* Danger Zone Credential Confirmation Popup Modal */}
+            {dangerAuthAction && (
+              <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
+                <div className="bg-slate-950 border border-red-500/40 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(220,38,38,0.2)] relative">
+                  <button
+                    type="button"
+                    onClick={closeDangerAuthModal}
+                    className="absolute top-4 right-4 text-gray-500 hover:text-white transition cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+
+                  <div className="flex flex-col items-center text-center space-y-4 mb-6">
+                    <div className="p-3 bg-red-500/10 rounded-full border border-red-500/30 text-red-400">
+                      <Lock size={28} />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-gold-400 tracking-wider uppercase">
+                        {t('dangerZoneAuthTitle')}
+                      </h3>
+                      <p className="text-[11px] text-gray-400 mt-1 leading-normal">
+                        {t('dangerZoneAuthDesc')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleDangerAuthSubmit} className="space-y-4">
+                    <div>
+                      <label className="text-[10px] text-gray-400 uppercase font-bold block mb-1">
+                        {t('username')}
+                      </label>
+                      <input
+                        type="text"
+                        className="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-gold-500/80 transition font-mono"
+                        value={dangerAuthUsername}
+                        onChange={e => setDangerAuthUsername(e.target.value)}
+                        placeholder={t('username')}
+                        required
+                        autoFocus
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] text-gray-400 uppercase font-bold block mb-1">
+                        {t('password')}
+                      </label>
+                      <input
+                        type="password"
+                        className="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-gold-500/80 transition font-mono"
+                        value={dangerAuthPassword}
+                        onChange={e => setDangerAuthPassword(e.target.value)}
+                        placeholder="••••••••"
+                        required
+                      />
+                    </div>
+
+                    {dangerAuthError && (
+                      <div className="text-xs text-red-400 bg-red-950/30 border border-red-500/30 p-3 rounded-xl flex items-center gap-2">
+                        <AlertTriangle size={14} className="shrink-0" />
+                        <span>{dangerAuthError}</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={closeDangerAuthModal}
+                        className="py-2.5 bg-slate-900 hover:bg-slate-800 text-gray-300 hover:text-white rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer uppercase tracking-wider"
+                      >
+                        {t('cancel')}
+                      </button>
+
+                      <button
+                        type="submit"
+                        disabled={dangerAuthLoading}
+                        className="py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 uppercase tracking-wider border border-red-500"
+                      >
+                        {dangerAuthLoading ? <RefreshCw className="animate-spin" size={14} /> : t('confirm')}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
 
             {/* Credential Proving Popup Modal */}
             {showProvingModal && (

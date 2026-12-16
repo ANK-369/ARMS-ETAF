@@ -96,3 +96,85 @@ export const getDaysInEthiopianMonth = (year: number | string, month: number | s
   }
   return 30;
 };
+
+export const ethiopianDateToDayNumber = (dateString: string): number | null => {
+  if (!dateString) return null;
+  const parts = dateString.trim().split('-');
+  if (parts.length !== 3) return null;
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10);
+  const day = parseInt(parts[2], 10);
+  if (isNaN(year) || isNaN(month) || isNaN(day) || month < 1 || month > 13 || day < 1) {
+    return null;
+  }
+  const maxDays = getDaysInEthiopianMonth(year, month);
+  if (day > maxDays) return null;
+  return Math.floor((1461 * year) / 4) + (month - 1) * 30 + (day - 1);
+};
+
+export const calculateEthiopianAbsentDays = (stopDate: string, returnDate: string): number | null => {
+  const startNum = ethiopianDateToDayNumber(stopDate);
+  const endNum = ethiopianDateToDayNumber(returnDate);
+  if (startNum === null || endNum === null) return null;
+  if (endNum <= startNum) return null;
+  return endNum - startNum - 1;
+};
+
+export const addDaysToEthiopianDate = (dateString: string, daysToAdd: number): string => {
+  const parts = dateString.trim().split('-');
+  if (parts.length !== 3) return dateString;
+  let year = parseInt(parts[0], 10);
+  let month = parseInt(parts[1], 10);
+  let day = parseInt(parts[2], 10);
+  if (isNaN(year) || isNaN(month) || isNaN(day)) return dateString;
+  let remaining = daysToAdd;
+  while (remaining > 0) {
+    const maxDays = getDaysInEthiopianMonth(year, month);
+    if (day + remaining <= maxDays) {
+      day += remaining;
+      remaining = 0;
+    } else {
+      remaining -= (maxDays - day + 1);
+      day = 1;
+      month += 1;
+      if (month > 13) {
+        month = 1;
+        year += 1;
+      }
+    }
+  }
+  return `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+};
+
+export const addMonthsToEthiopianDate = (dateString: string, monthsToAdd: number): string => {
+  if (!dateString || !monthsToAdd || monthsToAdd <= 0) return dateString;
+  const parts = dateString.trim().split('-');
+  if (parts.length !== 3) return dateString;
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10);
+  const day = parseInt(parts[2], 10);
+  if (isNaN(year) || isNaN(month) || isNaN(day) || month < 1 || month > 13) return dateString;
+
+  if (month === 13) {
+    return addDaysToEthiopianDate(dateString, monthsToAdd * 30);
+  }
+
+  const totalMonths = year * 12 + (month - 1) + monthsToAdd;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (totalMonths % 12) + 1;
+  const maxDays = getDaysInEthiopianMonth(targetYear, targetMonth);
+  const targetDay = Math.min(day, maxDays);
+
+  return `${targetYear}-${targetMonth.toString().padStart(2, '0')}-${targetDay.toString().padStart(2, '0')}`;
+};
+
+export const getRemainingEthiopianDays = (
+  endDate: string,
+  referenceDate: string = getCurrentEthiopianDate()
+): number | null => {
+  const endNum = ethiopianDateToDayNumber(endDate);
+  const refNum = ethiopianDateToDayNumber(referenceDate);
+  if (endNum === null || refNum === null) return null;
+  return Math.max(0, endNum - refNum);
+};
+

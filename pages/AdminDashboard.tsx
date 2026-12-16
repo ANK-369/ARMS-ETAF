@@ -11,7 +11,7 @@ import {
 import { 
   getDB, saveDB, getStoredUsername, getStoredAdminUsername, verifyPassword, resetPasswordDirectly,
   getStoredSecurityQuestion, updateStoredCredentials, updateSecurityQuestion, updateAdminCredentialsDirectly,
-  sha256, clearDatabaseDataForFreshStart
+  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence
 } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, listUserBackups, getFolderName, getLegacyFolderName, autoDetectGitHubPath, listAllRepositoryBackups, RepoFileDetail } from '../services/githubService';
 import { analyzeData, chatWithAI, stripMarkdown } from '../services/geminiService';
@@ -229,7 +229,9 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
         },
         foodProgramArchive: [],
         mealIngredients: {},
-        rationHistory: []
+        rationHistory: [],
+        committeeMembers: [],
+        committeeRoleMode: 'mixed'
       };
 
       for (const backup of detectedBackups) {
@@ -264,6 +266,20 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
           }
           if (Array.isArray(data.rationHistory)) {
             mergedDb.rationHistory.push(...data.rationHistory);
+          }
+          if (Array.isArray(data.committeeMembers)) {
+            data.committeeMembers.forEach(cm => {
+              if (!cm || !cm.fullName) return;
+              const exists = mergedDb.committeeMembers!.some(
+                existing =>
+                  (cm.id && existing.id === cm.id) ||
+                  (existing.fullName.trim().toLowerCase() === cm.fullName.trim().toLowerCase() &&
+                    existing.role.trim().toLowerCase() === (cm.role || '').trim().toLowerCase())
+              );
+              if (!exists) {
+                mergedDb.committeeMembers!.push({ ...cm });
+              }
+            });
           }
         }
       }
@@ -841,7 +857,10 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
   const storeOrdersList = liveDb?.storeOrders || [];
 
   // Active headcounts
-  const activeManpower = manpowerList.filter(m => !m.endDate || m.endDate >= getCurrentEthiopianDate());
+  const todayEthDate = getCurrentEthiopianDate();
+  const activeManpower = manpowerList.filter(
+    m => (!m.endDate || m.endDate >= todayEthDate) && !isManpowerOnAbsence(m, todayEthDate, refundsList)
+  );
   const totalActivePersonnel = activeManpower.length;
 
   // Financial outputs

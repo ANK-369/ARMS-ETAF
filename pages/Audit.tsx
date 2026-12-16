@@ -2,8 +2,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { getDB } from '../services/db';
-import { AppData, ManpowerType, Command, GitHubConfig, Manpower } from '../types';
+import { getDB, formatExpenseBuyer, isManpowerOnAbsence, isRefundForManpower, getCurrentCommitteeMemberByRole } from '../services/db';
+import { AppData, ManpowerType, Command, GitHubConfig, Manpower, CommitteeMember } from '../types';
 import { 
   Printer, Trash2, Settings, FileText,
   Bold, Italic, Underline, List, ListOrdered, 
@@ -16,6 +16,7 @@ import {
 import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getCurrentEthiopianDate, isActiveDate, formatEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
 import { downloadFile, generateHTMLDoc, parseImportFile } from '../services/dataTransfer';
 import CustomSelect from '../components/CustomSelect';
+import { formatRankDisplay } from '../components/GroupedRankSelect';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
@@ -40,19 +41,54 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
   const [showPrintModal, setShowPrintModal] = useState(false);
   const auditRef = useRef<HTMLDivElement>(null);
 
+  const DEFAULT_LEADER_NAME = "ሻ/ል ጌታሰው";
+  const DEFAULT_AUDITOR_NAME = "፲/አለቃ አንዱዓለም ኮሪያ";
+
+  const formatCommitteeSignatory = (member: CommitteeMember | null, fallback: string): string => {
+    if (!member) return fallback;
+    const rankText = member.rank ? formatRankDisplay(member.rank, member.command, t) : '';
+    const hasValidRank = Boolean(rankText && rankText !== '--' && rankText !== '-');
+    return hasValidRank ? `${rankText} ${member.fullName}` : member.fullName;
+  };
+
+  const todayEthDate = getCurrentEthiopianDate();
+  const committeeMembers = Array.isArray(data.committeeMembers) ? data.committeeMembers : [];
+  const derivedLeaderName = formatCommitteeSignatory(
+    getCurrentCommitteeMemberByRole(committeeMembers, "ኮምቴ ሰብሳቢ", todayEthDate).member,
+    DEFAULT_LEADER_NAME
+  );
+  const derivedAuditorName = formatCommitteeSignatory(
+    getCurrentCommitteeMemberByRole(committeeMembers, "ኦዲተር", todayEthDate).member,
+    DEFAULT_AUDITOR_NAME
+  );
+
   // Editable Letter Head Fields
   const [date, setDate] = useState("");
   const [recipient, setRecipient] = useState("ለ4ኛ አ/ም/ም/አዛዥ ለኤር ሎጀስቲክ");
   const [city, setCity] = useState("ባህር ዳር");
   const [subjectPrefix, setSubjectPrefix] = useState("ጉዳዩ");
   const [pageCount, setPageCount] = useState("");
-  const [leaderName, setLeaderName] = useState("ሻ/ል ጌታሰው");
+  const [leaderName, setLeaderName] = useState(derivedLeaderName);
+  const [leaderManuallyEdited, setLeaderManuallyEdited] = useState(false);
   const [diningName, setDiningName] = useState("የሜድሮክ ግብር ቤት ኮምቴ ሰብሳቢ");
-  const [auditorName, setAuditorName] = useState("፲/አለቃ አንዱዓለም ኮሪያ");
+  const [auditorName, setAuditorName] = useState(derivedAuditorName);
+  const [auditorManuallyEdited, setAuditorManuallyEdited] = useState(false);
   
   // Settings: Standard Monthly Rate (Allow string for empty input)
   const [monthlyRate, setMonthlyRate] = useState<string | number>(3000);
   const [useStandardRate, setUseStandardRate] = useState(false); // Default OFF
+
+  useEffect(() => {
+    if (!leaderManuallyEdited) {
+      setLeaderName(derivedLeaderName);
+    }
+  }, [derivedLeaderName, leaderManuallyEdited]);
+
+  useEffect(() => {
+    if (!auditorManuallyEdited) {
+      setAuditorName(derivedAuditorName);
+    }
+  }, [derivedAuditorName, auditorManuallyEdited]);
 
   useEffect(() => {
     const mName = language === 'am' 
@@ -147,8 +183,10 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
       return { startDay, endDay };
   };
 
+  const targetDate = `${filterYear}-${filterMonth}-${currentDay.toString().padStart(2, '0')}`;
   const isManpowerActive = (m: Manpower) => {
       if (isFutureMonth) return true; // Everyone is considered active in future months (until proven otherwise)
+      if (isManpowerOnAbsence(m, targetDate, data.refunds || [])) return false;
       const { startDay, endDay } = getEffectiveRange(m);
       // Active if current day is within the EFFECTIVE range for this month
       return currentDay >= startDay && currentDay <= endDay;
@@ -222,6 +260,7 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
   
   const subsidyInMonth = getMonthData(data.subsidies, 'date');
   const subsidyFinancial = subsidyInMonth.filter(s => s.type === 'Financial').reduce((acc, s) => Number(acc) + Number(s.amount), 0);
+  const foodSubsidies = subsidyInMonth.filter(s => s.type === 'Food');
   
   // Transfers: Strictly logic -> Transfers registered IN this month (moving to next)
   // We use storeItems with category 'transfer' filtered by selected month
@@ -256,7 +295,14 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
   
   const refundsInMonth = getMonthData(data.refunds, 'stopDate');
   const refundTotal = refundsInMonth.reduce((acc, r) => Number(acc) + Number(r.amount), 0);
-  const refundCount = refundsInMonth.length;
+  const refundCount = new Set(
+    refundsInMonth.map((r) => {
+      if (r.manpowerId && r.manpowerId.trim() !== '') return `id:${r.manpowerId}`;
+      const matched = data.manpower.find((m) => isRefundForManpower(r, m));
+      if (matched) return `id:${matched.id}`;
+      return `name:${(r.firstName || '').toLowerCase().trim()}|${(r.lastName || '').toLowerCase().trim()}`;
+    })
+  ).size;
 
   const totalIncomeCalc = payrollTotal + gfTotal + navyTotal + sfTotal + commandoTotal + civilTotal + fullCashTotal + (useStandardRate ? totalOverpaid : 0) + halfCashTotal + transientTotal + itemsTotal + subsidyFinancial + transferTotal;
   const totalExpenseCalc = marketTotal + wageTotal + refundTotal + otherTotal;
@@ -319,6 +365,37 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
     const marketChunks = chunkArray(aggregatedMarketExpenses, 15);
     const transferChunks = chunkArray(transferredItems, 14);
     const manpowerChunks = chunkArray(sortedManpower, 20);
+    const foodSubsidyChunks = chunkArray(foodSubsidies, 18);
+
+    const lastTransferCount = transferChunks[transferChunks.length - 1]?.length || 0;
+    const transferRowsHeight = transferredItems.length === 0 ? 84 : (lastTransferCount + 1) * 38;
+    const maxFoodRowsOnTransferPage = Math.floor((840 - (312 + transferRowsHeight)) / 32);
+    const fitFoodOnLastTransferPage = foodSubsidies.length > 0 && foodSubsidies.length <= maxFoodRowsOnTransferPage;
+
+    const renderFoodSubsidyTable = (rows: any[], startIdx: number) => (
+      <table className="w-full text-xs text-black border border-black">
+        <thead className="bg-gray-200 font-bold uppercase">
+          <tr>
+            <th className="border border-black p-1.5 text-center w-12">{t('sno')}</th>
+            <th className="border border-black p-1.5 text-left">{t('source')}</th>
+            <th className="border border-black p-1.5 text-left">{t('itemName')}</th>
+            <th className="border border-black p-1.5 text-center">{t('quantity')}</th>
+            <th className="border border-black p-1.5 text-center">{t('measurement')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((item: any, idx) => (
+            <tr key={item.id || `${startIdx}-${idx}`} className="border-b border-black/50">
+              <td className="border-r border-black/50 p-1.5 text-center">{startIdx + idx + 1}</td>
+              <td className="border-r border-black/50 p-1.5 break-words">{item.source || '-'}</td>
+              <td className="border-r border-black/50 p-1.5 font-bold break-words">{item.itemName || '-'}</td>
+              <td className="border-r border-black/50 p-1.5 text-center font-mono">{Number(item.amount || 0).toLocaleString()}</td>
+              <td className="p-1.5 text-center">{item.measurement ? t(item.measurement) : '-'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
 
     const sectionsToRender: Array<{ id: string; render: () => React.ReactNode }> = [
       // 1. Cover Letter
@@ -545,11 +622,41 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
                   </div>
                 </div>
               )}
+
+              {/* In-Kind Ration Support (fits below financial summary on last transfer page) */}
+              {isLast && fitFoodOnLastTransferPage && (
+                <div className="mt-5">
+                  <h3 className="text-sm font-bold text-center underline mb-2 text-black uppercase">
+                    {t('inKindRationSupportTitle')}
+                  </h3>
+                  {renderFoodSubsidyTable(foodSubsidies, 0)}
+                </div>
+              )}
             </div>
           </div>
         )
       });
     });
+
+    // 4B. In-Kind Ration Support (Dedicated Paginated Page(s) when unable to fit below transfers)
+    if (foodSubsidies.length > 0 && !fitFoodOnLastTransferPage) {
+      foodSubsidyChunks.forEach((chunk, chunkIdx) => {
+        const startIdx = chunkIdx * 18;
+        sectionsToRender.push({
+          id: `food-subsidies-${chunkIdx}`,
+          render: () => (
+            <div id={chunkIdx === 0 ? "food-subsidies-section" : undefined}>
+              <h2 className="text-xl font-bold text-center underline mb-6 text-black uppercase">
+                {t('inKindRationSupportTitle')}{foodSubsidyChunks.length > 1 ? ` (${chunkIdx + 1}/${foodSubsidyChunks.length})` : ''}
+              </h2>
+              <div>
+                {renderFoodSubsidyTable(chunk, startIdx)}
+              </div>
+            </div>
+          )
+        });
+      });
+    }
 
     // 5. Manpower Roster (Paginated)
     manpowerChunks.forEach((chunk, chunkIdx) => {
@@ -693,9 +800,9 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
                 <div><label className="text-xs text-gray-400 block mb-1">{t('city')}</label><input type="text" value={city} onChange={e => setCity(e.target.value)} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none" placeholder={t('city')}/></div>
                 <div><label className="text-xs text-gray-400 block mb-1">{t('subjectPrefix')}</label><input type="text" value={subjectPrefix} onChange={e => setSubjectPrefix(e.target.value)} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none" placeholder={t('subjectPlaceholder')}/></div>
                 <div><label className="text-xs text-gray-400 block mb-1">{t('pageCount')}</label><input type="text" value={pageCount} onChange={e => setPageCount(e.target.value)} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none" placeholder={t('pageCountPlaceholder')}/></div>
-                <div><label className="text-xs text-gray-400 block mb-1">{t('chairmanName')}</label><input type="text" value={leaderName} onChange={e => setLeaderName(e.target.value)} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none"/></div>
+                <div><label className="text-xs text-gray-400 block mb-1">{t('chairmanName')}</label><input type="text" value={leaderName} onChange={e => { setLeaderName(e.target.value); setLeaderManuallyEdited(true); }} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none"/></div>
                 <div><label className="text-xs text-gray-400 block mb-1">{t('chairmanTitle')}</label><input type="text" value={diningName} onChange={e => setDiningName(e.target.value)} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none" placeholder={t('chairmanTitlePlaceholder')}/></div>
-                <div><label className="text-xs text-gray-400 block mb-1">{t('auditorName')}</label><input type="text" value={auditorName} onChange={e => setAuditorName(e.target.value)} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none"/></div>
+                <div><label className="text-xs text-gray-400 block mb-1">{t('auditorName')}</label><input type="text" value={auditorName} onChange={e => { setAuditorName(e.target.value); setAuditorManuallyEdited(true); }} className="w-full bg-black/40 border border-gray-600 rounded p-2 text-sm focus:border-gold-500 outline-none"/></div>
                 
                 {/* Standard Monthly Rate Input & Toggle */}
                 <div className="flex items-center justify-between border-t border-gray-700 pt-4 mt-2">
@@ -1692,7 +1799,17 @@ const MarketHistoryAudit = ({ data }: { data: AppData }) => {
                     return (
                       <tr key={item.id || idx} className="border-b border-black/50">
                         <td className="border-r border-black/50 p-2 text-center">{rowNum}</td>
-                        <td className="border-r border-black/50 p-2 font-bold">{item.itemName || item.name || '-'}</td>
+                        <td className="border-r border-black/50 p-2 font-bold">
+                          <div>{item.itemName || item.name || '-'}</div>
+                          {Array.isArray(item.buyers) && item.buyers.length > 0 && (() => {
+                            const buyersText = item.buyers.map(formatExpenseBuyer).filter(Boolean).join(', ');
+                            return buyersText ? (
+                              <div className="text-[10px] font-normal text-gray-700 leading-tight mt-0.5 break-words whitespace-normal">
+                                {buyersText}
+                              </div>
+                            ) : null;
+                          })()}
+                        </td>
                         <td className="border-r border-black/50 p-2 text-center">{item.amount || 0}</td>
                         <td className="border-r border-black/50 p-2 text-center">{item.measurement ? t(item.measurement) : '-'}</td>
                         <td className="border-r border-black/50 p-2 text-right font-mono">{Number(item.singlePrice || 0).toFixed(2)}</td>
@@ -1982,7 +2099,16 @@ const Audit: React.FC = () => {
   }, [location.search]);
 
   useEffect(() => {
-    setData(getDB());
+    const refreshAuditDB = () => setData(getDB());
+    refreshAuditDB();
+    window.addEventListener('arms_readonly_update', refreshAuditDB);
+    window.addEventListener('storage', refreshAuditDB);
+    window.addEventListener('focus', refreshAuditDB);
+    return () => {
+      window.removeEventListener('arms_readonly_update', refreshAuditDB);
+      window.removeEventListener('storage', refreshAuditDB);
+      window.removeEventListener('focus', refreshAuditDB);
+    };
   }, [activeTab]); 
 
   if (!data) return <div className="p-8 text-center text-gold-500 animate-pulse">{t('initializing')}</div>;

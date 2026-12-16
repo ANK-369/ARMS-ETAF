@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
-import { getDB, deleteItem, updateItem } from '../services/db';
-import { AppData, Command, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
+import { getDB, deleteItem, updateItem, formatExpenseBuyer } from '../services/db';
+import { AppData, Command, COMMITTEE_ROLES, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
     Trash2, Edit, Save, X, Search, CheckCircle, Users, TrendingUp, Gift, 
     ArrowRightLeft, ShoppingCart, RotateCcw, Package, ShoppingBag, Book, 
@@ -14,7 +14,7 @@ import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankS
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
-import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth } from '../services/ethiopianDate';
+import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addDaysToEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
 
 const DataEditor: React.FC = () => {
   const [data, setData] = useState<AppData | null>(null);
@@ -61,6 +61,7 @@ const DataEditor: React.FC = () => {
     { key: 'storeItems', label: t('db_storeItems'), icon: Package, category: t('cat_Logistics') },
     { key: 'storeOrders', label: t('db_storeOrders'), icon: ShoppingBag, category: t('cat_Logistics') },
     { key: 'foodProgramArchive', label: t('db_foodProgramArchive'), icon: Archive, category: t('cat_Logistics') },
+    { key: 'committeeMembers', label: t('db_committeeMembers'), icon: Users, category: t('cat_HR') },
     { key: 'notes', label: t('db_notes'), icon: Book, category: t('cat_System') },
   ];
 
@@ -72,7 +73,13 @@ const DataEditor: React.FC = () => {
 
   const handleEdit = (item: any) => {
     setEditingId(item.id);
-    setEditForm(JSON.parse(JSON.stringify(item)));
+    const cloned = JSON.parse(JSON.stringify(item));
+    if (activeCollection === 'refunds') {
+      if (!('returnDate' in cloned)) cloned.returnDate = '';
+      if (!('manpowerId' in cloned)) cloned.manpowerId = '';
+      if (!('originalEndDate' in cloned)) cloned.originalEndDate = '';
+    }
+    setEditForm(cloned);
   };
 
   const handleSave = () => {
@@ -85,6 +92,11 @@ const DataEditor: React.FC = () => {
           sanitizedForm[key] = (val === '' || val === null || val === undefined || isNaN(Number(val))) ? 0 : Number(val);
         }
       });
+      if (activeCollection === 'refunds') {
+        if (!sanitizedForm.manpowerId || String(sanitizedForm.manpowerId).trim() === '') {
+          delete sanitizedForm.manpowerId;
+        }
+      }
       updateItem(activeCollection, editingId, sanitizedForm);
       setEditingId(null);
       setEditForm({});
@@ -161,6 +173,9 @@ const DataEditor: React.FC = () => {
           case 'startDate': return t('startDate');
           case 'endDate': return t('endDate');
           case 'stopDate': return t('refundDate') || t('stopDate');
+          case 'returnDate': return t('returnDateLabel');
+          case 'manpowerId': return t('manpowerIdLabel');
+          case 'originalEndDate': return t('originalEndDateLabel');
           case 'archivedDate': return t('date');
           case 'description': return t('description');
           case 'amount':
@@ -189,6 +204,13 @@ const DataEditor: React.FC = () => {
           case 'title': return t('subject');
           case 'content': return t('details');
           case 'program': return t('program');
+          case 'fullName': return t('fullName');
+          case 'role': return t('role');
+          case 'department': return t('departmentLabel');
+          case 'termType': return t('termTypeLabel');
+          case 'termMonths': return t('termMonthsFieldLabel');
+          case 'expired': return t('expiredStatusLabel');
+          case 'buyers': return t('whoWentToBuyLabel');
           default: {
               const translated = t(key);
               return translated !== key ? translated : key;
@@ -198,6 +220,7 @@ const DataEditor: React.FC = () => {
 
   const getFieldValue = (key: string, val: any, item: any, collection: string): string => {
       if (val === null || val === undefined) return '';
+      if (key === 'buyers' && Array.isArray(val)) return val.map(formatExpenseBuyer).filter(Boolean).join(', ');
       if (typeof val === 'object') return `[${t('complexData')}]`;
 
       const strVal = String(val);
@@ -262,6 +285,15 @@ const DataEditor: React.FC = () => {
           }
       }
 
+      if (key === 'termType') {
+          if (strVal === 'permanent') return t('permanentTerm');
+          if (strVal === 'months') return t('monthsTermOption');
+      }
+
+      if (key === 'expired') {
+          return val ? t('expiredBadge') : t('activeLabel');
+      }
+
       return strVal;
   };
 
@@ -269,6 +301,8 @@ const DataEditor: React.FC = () => {
   const isRecordInMonth = (item: any) => {
       const targetPrefix = `${selectedYear}-${selectedMonth}`;
       
+      if (activeCollection === 'committeeMembers') return true;
+
       // MANPOWER: Check Overlap regardless of status
       // Show if ANY part of their service falls within the selected month
       if (activeCollection === 'manpower') {
@@ -303,7 +337,7 @@ const DataEditor: React.FC = () => {
   const activeCollectionLabel = COLLECTIONS.find(c => c.key === activeCollection)?.label || activeCollection;
 
   // List of fields that MUST be numbers to prevent calculation errors
-  const NUMERIC_FIELDS = ['amount', 'singlePrice', 'quantity', 'cost', 'baseManpower', 'totalAmount', 'price', 'unitPrice', 'totalPrice'];
+  const NUMERIC_FIELDS = ['amount', 'singlePrice', 'quantity', 'cost', 'baseManpower', 'totalAmount', 'price', 'unitPrice', 'totalPrice', 'termMonths'];
 
   const renderEditControl = (key: string) => {
       const isNumericField = NUMERIC_FIELDS.includes(key) || typeof editForm[key] === 'number';
@@ -335,25 +369,72 @@ const DataEditor: React.FC = () => {
           );
       }
 
-      // Command dropdown (manpower, refunds)
-      if (key === 'command' && (activeCollection === 'manpower' || activeCollection === 'refunds')) {
+      // Command dropdown (manpower, refunds, committeeMembers)
+      if (key === 'command' && (activeCollection === 'manpower' || activeCollection === 'refunds' || activeCollection === 'committeeMembers')) {
           return (
               <CustomSelect
                   value={editForm[key] || ''}
-                  onChange={val => handleInputChange(key, val, false)}
+                  onChange={val => {
+                      handleInputChange(key, val, false);
+                      if (activeCollection === 'committeeMembers') {
+                          handleInputChange('rank', '', false);
+                      }
+                  }}
                   options={Object.values(Command).map(c => ({ value: c, label: t(c) }))}
                   placeholder={t('select')}
               />
           );
       }
 
-      // Rank dropdown (manpower, refunds)
-      if (key === 'rank' && (activeCollection === 'manpower' || activeCollection === 'refunds')) {
+      // Rank dropdown (manpower, refunds, committeeMembers)
+      if (key === 'rank' && (activeCollection === 'manpower' || activeCollection === 'refunds' || activeCollection === 'committeeMembers')) {
           return (
               <GroupedRankSelect
                   value={editForm[key] || ''}
                   onChange={val => handleInputChange(key, val, false)}
                   command={editForm.command}
+              />
+          );
+      }
+
+      // Committee role dropdown
+      if (key === 'role' && activeCollection === 'committeeMembers') {
+          return (
+              <CustomSelect
+                  value={editForm[key] || ''}
+                  onChange={val => handleInputChange(key, val, false)}
+                  options={COMMITTEE_ROLES.map(r => ({ value: r, label: r }))}
+                  placeholder={t('select')}
+              />
+          );
+      }
+
+      // Committee term type dropdown
+      if (key === 'termType' && activeCollection === 'committeeMembers') {
+          return (
+              <CustomSelect
+                  value={editForm[key] || ''}
+                  onChange={val => handleInputChange(key, val, false)}
+                  options={[
+                      { value: 'permanent', label: t('permanentTerm') },
+                      { value: 'months', label: t('monthsTermOption') }
+                  ]}
+                  placeholder={t('select')}
+              />
+          );
+      }
+
+      // Committee expired boolean dropdown
+      if (key === 'expired' && activeCollection === 'committeeMembers') {
+          return (
+              <CustomSelect
+                  value={editForm[key] ? 'true' : 'false'}
+                  onChange={val => handleInputChange(key, val === 'true', false)}
+                  options={[
+                      { value: 'false', label: t('activeLabel') },
+                      { value: 'true', label: t('expiredBadge') }
+                  ]}
+                  placeholder={t('select')}
               />
           );
       }
@@ -411,6 +492,44 @@ const DataEditor: React.FC = () => {
                   }))}
                   placeholder={t('select')}
               />
+          );
+      }
+
+      // Optional Ethiopian Date Pickers (returnDate, originalEndDate, or committeeMembers endDate)
+      if (key === 'returnDate' || key === 'originalEndDate' || (key === 'endDate' && activeCollection === 'committeeMembers')) {
+          if (editForm[key]) {
+              return (
+                  <div className="flex items-start gap-2">
+                      <div className="flex-1 min-w-0">
+                          <EthiopianDatePicker
+                              value={editForm[key]}
+                              onChange={val => handleInputChange(key, val, false)}
+                          />
+                      </div>
+                      <button
+                          type="button"
+                          onClick={() => handleInputChange(key, '', false)}
+                          title={t('clearReturnDate')}
+                          className="mt-1 p-3 bg-slate-800 hover:bg-red-900/40 border border-gray-600 hover:border-red-500/50 text-gray-300 hover:text-red-300 rounded transition shrink-0"
+                      >
+                          <X size={16} />
+                      </button>
+                  </div>
+              );
+          }
+          return (
+              <button
+                  type="button"
+                  onClick={() => {
+                      const fallbackDate = key === 'returnDate'
+                          ? addDaysToEthiopianDate(editForm.stopDate || getCurrentEthiopianDate(), 1)
+                          : (editForm.stopDate || editForm.startDate || getCurrentEthiopianDate());
+                      handleInputChange(key, fallbackDate, false);
+                  }}
+                  className="w-full bg-slate-800 hover:bg-slate-700 border border-dashed border-gray-600 hover:border-gold-500 rounded p-3 text-sm text-gold-400 font-bold transition text-left"
+              >
+                  {key === 'returnDate' ? t('addReturnDateOptional') : `+ ${t(key === 'endDate' ? 'endDate' : 'originalEndDateLabel')}`}
+              </button>
           );
       }
 
@@ -639,7 +758,7 @@ const DataEditor: React.FC = () => {
                   </div>
               </div>
 
-              <div className="relative group w-full sm:w-48 md:w-64 sm:ml-auto">
+              <div data-arms-allow="true" className="relative group w-full sm:w-48 md:w-64 sm:ml-auto">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-gold-500" size={16} />
                   <input 
                     className="w-full bg-black/20 border border-gray-600 rounded-full py-2 pl-10 pr-4 text-sm text-white focus:border-gold-500 outline-none transition"

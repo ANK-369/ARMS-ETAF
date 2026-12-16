@@ -21,13 +21,22 @@ export const downloadFile = (content: string, filename: string, type: 'csv' | 'j
 
 export const generateCSV = (data: any[]) => {
   if (!data || !data.length) return '';
-  const headers = Object.keys(data[0]);
+  const headers: string[] = [];
+  const seen = new Set<string>();
+  data.forEach(row => {
+    Object.keys(row || {}).forEach(k => {
+      if (!seen.has(k)) {
+        seen.add(k);
+        headers.push(k);
+      }
+    });
+  });
   return [
     headers.join(','),
     ...data.map(row => headers.map(fieldName => {
         // @ts-ignore
         let val = row[fieldName];
-        if (val === null || undefined) val = '';
+        if (val === null || val === undefined) val = '';
         return `"${String(val).replace(/"/g, '""')}"`;
       }).join(','))
   ].join('\r\n');
@@ -38,10 +47,19 @@ export const generateHTMLDoc = (title: string, data: any[], customHtml?: string)
   if (customHtml) {
     bodyContent = customHtml;
   } else if (data && data.length > 0) {
-    const headers = Object.keys(data[0]);
+    const headers: string[] = [];
+    const seen = new Set<string>();
+    data.forEach(row => {
+      Object.keys(row || {}).forEach(k => {
+        if (!seen.has(k)) {
+          seen.add(k);
+          headers.push(k);
+        }
+      });
+    });
     const rows = data.map(row => 
         `<tr>${headers.map(h => `<td style="border:1px solid #000; padding:5px;">${// @ts-ignore
-        row[h]}</td>`).join('')}</tr>`
+        row[h] ?? ''}</td>`).join('')}</tr>`
     ).join('');
     bodyContent = `<table border="1" cellpadding="5" cellspacing="0" width="100%"><thead><tr>${headers.map(h => `<th>${h.toUpperCase()}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
   } else {
@@ -91,8 +109,11 @@ const VALIDATION_SCHEMAS: Record<keyof AppData, string[]> = {
   programSettings: ['title', 'subtitle'],
   mealIngredients: [],
   rationHistory: ['dateExecuted', 'day'],
+  committeeMembers: ['fullName', 'role'],
+  committeeRoleMode: [],
   securityCredentials: [],
-  secretKey: []
+  secretKey: [],
+  apiKeyId: []
 };
 
 export const mergeData = (section: keyof AppData, newData: any[], onSuccess: (count: number) => void, onError: (msg: string) => void) => {

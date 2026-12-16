@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch } from '../services/db';
+import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch, isManpowerOnAbsence } from '../services/db';
 import { getCurrentEthiopianDate, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, isActiveDate, formatEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
 import { Package, ShoppingBag, ArrowRightLeft, List, CheckCircle, Plus, Archive, Edit, Save, Trash2, ShoppingCart, Printer, History, ChevronDown, ChevronUp, ChevronRight, AlertCircle, CheckSquare, X, Download, Cpu, Zap, ShoppingBasket, BarChart3, RefreshCw, ChefHat, Info, Utensils, ClipboardCheck, ArrowRight, Eye, Sparkles, AlertTriangle, Calendar } from 'lucide-react';
 import DataTools from '../components/DataTools';
@@ -234,6 +234,7 @@ const Store: React.FC = () => {
     
     const daysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
     const currentDay = parseInt(currD) || daysInMonth;
+    const targetDate = `${selectedYear}-${selectedMonth}-${currentDay.toString().padStart(2, '0')}`;
     
     // Count active manpower
     const activeManpower = db.manpower.filter(m => {
@@ -246,6 +247,8 @@ const Store: React.FC = () => {
         // 2. FUTURE MONTH: If we are planning for the future, count EVERYONE who overlaps.
         // Do NOT clamp by "Today's" date number, because today's date doesn't apply to future months.
         if (isFutureMonth) return true;
+
+        if (isManpowerOnAbsence(m, targetDate, db.refunds || [])) return false;
 
         // 3. CURRENT/PAST MONTH: Clamp by effective day range to show precise status.
         const [sY, sM, sD] = m.startDate.split('-');
@@ -1084,7 +1087,7 @@ const Store: React.FC = () => {
           )}
 
           {activeTab === 'logistics' && (
-              <div className="p-6 md:p-8 animate-in fade-in slide-in-from-right h-full overflow-y-auto">
+              <div data-arms-allow="true" className="p-6 md:p-8 animate-in fade-in slide-in-from-right h-full overflow-y-auto">
                   <div className="max-w-4xl mx-auto space-y-6">
                       <div className="bg-gradient-to-r from-blue-900/40 to-purple-900/40 border border-blue-500/30 p-6 rounded-2xl shadow-xl flex items-center justify-between">
                           <div><h3 className="text-2xl font-bold text-white mb-2 flex items-center gap-2"><Cpu size={24} className="text-blue-400"/> {t('logisticsTitle')}</h3><p className="text-gray-300">{t('logisticsSubtitle')}</p></div>
