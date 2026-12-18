@@ -1,11 +1,150 @@
 
-import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord } from '../types';
+import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord, CostOfLivingLevel, MealPlannerData, MealPlannerLevelThresholds } from '../types';
 import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addMonthsToEthiopianDate, getRemainingEthiopianDays } from './ethiopianDate';
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
 
 const DB_KEY = 'arms_database';
 const LEGACY_COMMITTEE_KEY = 'arms_committee_members';
 const LEGACY_ROLE_MODE_KEY = 'arms_committee_role_mode';
+
+export const DEFAULT_COST_OF_LIVING_LEVELS: CostOfLivingLevel[] = [
+  { level: 1, name: 'መደበኛ', description: '', reductionPercent: 0 },
+  { level: 2, name: 'ትንሽ ከባድ', description: '', reductionPercent: 0 },
+  { level: 3, name: 'ከባድ', description: '', reductionPercent: 0 },
+  { level: 4, name: 'በጣም ከባድ', description: '', reductionPercent: 0 },
+  { level: 5, name: 'እጅግ አስቸጋሪ', description: '', reductionPercent: 0 }
+];
+
+export const createDefaultMealPlanner = (): MealPlannerData => ({
+  levels: DEFAULT_COST_OF_LIVING_LEVELS.map(l => ({ ...l })),
+  working: {
+    selectedLevel: 1,
+    items: [],
+    substitutions: [],
+    levelThresholds: {}
+  },
+  savedPlans: []
+});
+
+export const normalizeMealPlanner = (raw?: any): MealPlannerData => {
+  const defaults = createDefaultMealPlanner();
+  if (!raw || typeof raw !== 'object') return defaults;
+
+  const rawLevels = Array.isArray(raw.levels) ? raw.levels : [];
+  const levels: CostOfLivingLevel[] = DEFAULT_COST_OF_LIVING_LEVELS.map(def => {
+    const found = rawLevels.find((l: any) => Number(l?.level) === def.level);
+    const pct = Number(found?.reductionPercent);
+    return {
+      level: def.level,
+      name: typeof found?.name === 'string' && found.name.trim() !== '' ? found.name : def.name,
+      description: typeof found?.description === 'string' ? found.description : def.description,
+      reductionPercent: Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0
+    };
+  });
+
+  const normalizeWorking = (w: any) => {
+    const rawLevel = Number(w?.selectedLevel);
+    const selectedLevel = ([1, 2, 3, 4, 5].includes(rawLevel) ? rawLevel : 1) as 1 | 2 | 3 | 4 | 5;
+    const rawHeadcount = w?.headcount;
+    const headcount =
+      rawHeadcount !== undefined && rawHeadcount !== null && Number.isFinite(Number(rawHeadcount))
+        ? Math.max(0, Number(rawHeadcount))
+        : undefined;
+    const items = Array.isArray(w?.items)
+      ? w.items
+          .filter((it: any) => it && typeof it.itemName === 'string' && it.itemName.trim() !== '')
+          .map((it: any) => ({
+            key:
+              typeof it.key === 'string' && it.key.trim() !== ''
+                ? it.key
+                : `${String(it.itemName).trim().toLowerCase()}|${String(it.unit || '').trim().toLowerCase()}`,
+            itemName: String(it.itemName).trim(),
+            unit: typeof it.unit === 'string' ? it.unit.trim() : '',
+            source: it.source === 'inventory' ? ('inventory' as const) : ('recipe' as const),
+            ...(it.perPersonPerDay !== undefined && it.perPersonPerDay !== null && Number.isFinite(Number(it.perPersonPerDay))
+              ? { perPersonPerDay: Math.max(0, Number(it.perPersonPerDay)) }
+              : {}),
+            ...(it.doNotReduce ? { doNotReduce: true } : {})
+          }))
+      : [];
+
+    const rawSubs = Array.isArray(w?.substitutions) ? w.substitutions : [];
+    const subMap = new Map<string, any>();
+    rawSubs.forEach((s: any) => {
+      if (!s || typeof s.day !== 'string' || s.day.trim() === '') return;
+      const day = s.day.trim();
+      const meal = (['all', 'breakfast', 'lunch', 'dinner'].includes(s.meal) ? s.meal : 'all') as 'all' | 'breakfast' | 'lunch' | 'dinner';
+      const subItems = Array.isArray(s.items)
+        ? s.items
+            .filter((si: any) => si && typeof si.itemName === 'string' && si.itemName.trim() !== '')
+            .map((si: any) => {
+              const cleanName = String(si.itemName).trim();
+              const cleanUnit = typeof si.unit === 'string' ? si.unit.trim() : '';
+              const perPerson = Number(si.perPersonPerDay);
+              return {
+                id: typeof si.id === 'string' && si.id.trim() !== '' ? si.id : Math.random().toString(36).substr(2, 9),
+                ...(typeof si.originalIngredientId === 'string' && si.originalIngredientId ? { originalIngredientId: si.originalIngredientId } : {}),
+                ...(typeof si.replacesItemName === 'string' && si.replacesItemName ? { replacesItemName: si.replacesItemName } : {}),
+                key: typeof si.key === 'string' && si.key.trim() !== ''
+                  ? si.key
+                  : `${cleanName.toLowerCase()}|${cleanUnit.toLowerCase()}`,
+                itemName: cleanName,
+                unit: cleanUnit,
+                source: si.source === 'inventory' ? ('inventory' as const) : ('recipe' as const),
+                perPersonPerDay: Number.isFinite(perPerson) ? Math.max(0, perPerson) : 0,
+                ...(si.doNotReduce !== undefined ? { doNotReduce: Boolean(si.doNotReduce) } : {})
+              };
+            })
+        : [];
+      const mapKey = `${day.toLowerCase()}|${meal}`;
+      if (subMap.has(mapKey)) subMap.delete(mapKey);
+      subMap.set(mapKey, {
+        id: typeof s.id === 'string' && s.id.trim() !== '' ? s.id : Math.random().toString(36).substr(2, 9),
+        day,
+        meal,
+        items: subItems
+      });
+    });
+
+    const levelThresholds: MealPlannerLevelThresholds = {};
+    if (w?.levelThresholds && typeof w.levelThresholds === 'object') {
+      ([1, 2, 3, 4, 5] as const).forEach(lvl => {
+        const rawVal = w.levelThresholds[lvl] ?? w.levelThresholds[String(lvl)];
+        if (rawVal !== undefined && rawVal !== null && rawVal !== '') {
+          const parsed = Number(rawVal);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            levelThresholds[lvl] = parsed;
+          }
+        }
+      });
+    }
+
+    return {
+      ...(headcount !== undefined ? { headcount } : {}),
+      selectedLevel,
+      items,
+      substitutions: Array.from(subMap.values()),
+      levelThresholds
+    };
+  };
+
+  const savedPlans = Array.isArray(raw.savedPlans)
+    ? raw.savedPlans
+        .filter((p: any) => p && typeof p.name === 'string' && p.name.trim() !== '')
+        .map((p: any) => ({
+          id: typeof p.id === 'string' && p.id.trim() !== '' ? p.id : Math.random().toString(36).substr(2, 9),
+          name: p.name.trim(),
+          savedDate: typeof p.savedDate === 'string' ? p.savedDate : getCurrentEthiopianDate(),
+          state: normalizeWorking(p.state)
+        }))
+    : [];
+
+  return {
+    levels,
+    working: normalizeWorking(raw.working),
+    savedPlans
+  };
+};
 
 const initialData: AppData = {
   manpower: [],
@@ -35,6 +174,7 @@ const initialData: AppData = {
   foodProgramArchive: [],
   mealIngredients: {}, // CRITICAL: Ensures recipes are saved
   rationHistory: [],   // CRITICAL: Ensures deduction logs are saved
+  mealPlanner: createDefaultMealPlanner(),
   committeeMembers: [],
   committeeRoleMode: 'mixed'
 };
@@ -106,6 +246,7 @@ const normalizeAppData = (parsed: any): AppData => {
     foodProgramArchive: Array.isArray(parsed.foodProgramArchive) ? parsed.foodProgramArchive : [],
     mealIngredients: parsed.mealIngredients || {},
     rationHistory: Array.isArray(parsed.rationHistory) ? parsed.rationHistory : [],
+    mealPlanner: normalizeMealPlanner(parsed.mealPlanner),
     committeeMembers: Array.isArray(parsed.committeeMembers) ? parsed.committeeMembers : [],
     committeeRoleMode: parsed.committeeRoleMode === 'strict' ? 'strict' : 'mixed'
   };
@@ -399,6 +540,7 @@ export const getDB = (): AppData => {
         foodProgramArchive: Array.isArray(parsed.foodProgramArchive) ? parsed.foodProgramArchive : [],
         mealIngredients: parsed.mealIngredients || {},
         rationHistory: Array.isArray(parsed.rationHistory) ? parsed.rationHistory : [],
+        mealPlanner: normalizeMealPlanner(parsed.mealPlanner),
         committeeMembers: resolvedMembers,
         committeeRoleMode: resolvedRoleMode
       };
@@ -577,10 +719,18 @@ export const prepareIncomingMasterDB = (
     ? incomingData.committeeRoleMode!
     : (currentMaster.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
 
+  const hasIncomingMealPlanner = incomingData.mealPlanner && typeof incomingData.mealPlanner === 'object';
+  const resolvedMealPlanner: MealPlannerData = hasIncomingMealPlanner
+    ? normalizeMealPlanner(incomingData.mealPlanner)
+    : (preserveWhenIncomingEmpty && currentMaster.mealPlanner
+        ? normalizeMealPlanner(currentMaster.mealPlanner)
+        : createDefaultMealPlanner());
+
   return {
     ...incomingData,
     committeeMembers: resolvedMembers,
-    committeeRoleMode: resolvedRoleMode
+    committeeRoleMode: resolvedRoleMode,
+    mealPlanner: resolvedMealPlanner
   };
 };
 
@@ -629,10 +779,15 @@ export const saveDB = (data: AppData, skipSync: boolean = false, forceMaster: bo
 
           const membersChanged = JSON.stringify(incomingMembers) !== JSON.stringify(masterDb.committeeMembers || []);
           const roleModeChanged = incomingRoleMode !== (masterDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
+          const incomingPlanner = data.mealPlanner ? normalizeMealPlanner(data.mealPlanner) : normalizeMealPlanner(masterDb.mealPlanner);
+          const plannerChanged = Boolean(data.mealPlanner) && JSON.stringify(incomingPlanner) !== JSON.stringify(normalizeMealPlanner(masterDb.mealPlanner));
 
-          if (membersChanged || roleModeChanged) {
+          if (membersChanged || roleModeChanged || plannerChanged) {
             masterDb.committeeMembers = incomingMembers;
             masterDb.committeeRoleMode = incomingRoleMode;
+            if (plannerChanged) {
+              masterDb.mealPlanner = incomingPlanner;
+            }
             syncCredentialsWithDb(masterDb);
             localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
             if (!skipSync) {
@@ -646,6 +801,7 @@ export const saveDB = (data: AppData, skipSync: boolean = false, forceMaster: bo
       syncCredentialsWithDb(data);
       data.committeeMembers = Array.isArray(data.committeeMembers) ? data.committeeMembers : [];
       data.committeeRoleMode = data.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
+      data.mealPlanner = normalizeMealPlanner(data.mealPlanner);
 
       // 1. Save to Local Storage (Instant)
       localStorage.setItem(DB_KEY, JSON.stringify(data));
@@ -705,6 +861,31 @@ export const saveCommitteeRoleMode = (mode: 'mixed' | 'strict', skipSync: boolea
     }
   } catch (e) {
     console.error("Failed to save committee role mode", e);
+  }
+  return masterDb;
+};
+
+export const saveMealPlanner = (mealPlanner: MealPlannerData, skipSync: boolean = false): AppData | null => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') return null;
+  const masterDb = readMasterDBFromStorage() || createEmptyDatabase();
+  const normalizedPlanner = normalizeMealPlanner(mealPlanner);
+  masterDb.mealPlanner = normalizedPlanner;
+  syncCredentialsWithDb(masterDb);
+  try {
+    localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
+    const sharedRaw = localStorage.getItem('arms_shared_database');
+    if (sharedRaw) {
+      try {
+        const sharedParsed = JSON.parse(sharedRaw);
+        sharedParsed.mealPlanner = normalizedPlanner;
+        localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(sharedParsed)));
+      } catch {}
+    }
+    if (!skipSync) {
+      pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
+    }
+  } catch (e) {
+    console.error("Failed to save meal planner", e);
   }
   return masterDb;
 };

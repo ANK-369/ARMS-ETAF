@@ -566,6 +566,7 @@ export const dictionary: Translations = {
   db_storeOrders: { en: "Store Orders", am: "የትዕዛዝ መዝገብ" },
   db_foodProgramArchive: { en: "Food Prog. Archives", am: "የምግብ ፕሮግራም አርካይቭ" },
   db_notes: { en: "Notes", am: "ማስታወሻዎች" },
+  db_mealPlanner: { en: "Meal Planner", am: "የምግብ እቅድ ማስያ" },
   db_committeeMembers: { en: "Committee Members", am: "የኮሚቴ አባላት" },
 
   // --- DATA EDITOR ---
@@ -1282,6 +1283,395 @@ export const dictionary: Translations = {
     en: "Need",
     am: "ፍላጎት"
   },
+  // --- MEAL PLANNER & RECIPE MEAL SELECTOR ---
+  mealAllDay: {
+    en: "All day",
+    am: "ሙሉ ቀን"
+  },
+  mealTypeLabel: {
+    en: "Meal",
+    am: "ምግብ"
+  },
+  mealPlannerBtn: {
+    en: "Meal Planner",
+    am: "የምግብ እቅድ ማስያ"
+  },
+  mealPlannerTitle: {
+    en: "Meal Planner Calculator",
+    am: "የምግብ እቅድ ማስያ"
+  },
+  plannedHeadcountLabel: {
+    en: "Planned headcount",
+    am: "የታቀደ የሰው ብዛት"
+  },
+  useCurrentHeadcountBtn: {
+    en: "Use current",
+    am: "የአሁኑን ተጠቀም"
+  },
+  costOfLivingLevelLabel: {
+    en: "Cost-of-living level (1–5)",
+    am: "የኑሮ ውድነት ደረጃ (1–5)"
+  },
+  costOfLivingExplain: {
+    en: "Each level reduces the daily amount of ingredients by that percentage (except items marked 'Do not reduce'). Percentages are decided by you.",
+    am: "እያንዳንዱ ደረጃ የዕለታዊ የንጥረ ነገሮችን መጠን በተመረጠው መቶኛ ይቀንሳል ('አትቀንስ' ከተባሉት በስተቀር)። መቶኛውን እርስዎ ይወስናሉ።"
+  },
+  levelNameLabel: {
+    en: "Level name",
+    am: "የደረጃ ስም"
+  },
+  levelDescLabel: {
+    en: "Short description",
+    am: "አጭር መግለጫ"
+  },
+  reductionPercentLabel: {
+    en: "Reduction % (0–100)",
+    am: "ቅናሽ % (0–100)"
+  },
+  editLevelsToggle: {
+    en: "Edit all 5 levels",
+    am: "ሁሉንም 5 ደረጃዎች አስተካክል"
+  },
+  hideLevelsToggle: {
+    en: "Hide level editor",
+    am: "የደረጃ ማስተካከያ ደብቅ"
+  },
+  searchItemsPlannerPlaceholder: {
+    en: "Search items from recipes or store inventory...",
+    am: "ከሬሲፒ ወይም ከስቶር ዕቃዎች ይፈልጉ..."
+  },
+  tapItemToAddHint: {
+    en: "Tap an item to add it to the plan",
+    am: "ወደ እቅዱ ለመጨመር ዕቃውን ይንኩ"
+  },
+  recipeSourceTag: {
+    en: "Recipe",
+    am: "ሬሲፒ"
+  },
+  inventorySourceTag: {
+    en: "Store",
+    am: "ስቶር"
+  },
+  alreadySelectedTag: {
+    en: "Added",
+    am: "ተመርጧል"
+  },
+  noMatchingItemsFound: {
+    en: "No matching items found",
+    am: "የሚዛመድ ዕቃ አልተገኘም"
+  },
+  doNotReduceLabel: {
+    en: "Do not reduce",
+    am: "አትቀንስ"
+  },
+  perPersonPerDayLabel: {
+    en: "Per person / day",
+    am: "በሰው በቀን"
+  },
+  dailyAvgColLabel: {
+    en: "Daily avg",
+    am: "ዕለታዊ አማካይ"
+  },
+  weeklyColLabel: {
+    en: "Weekly",
+    am: "ሳምንታዊ"
+  },
+  monthlyColLabel: {
+    en: "Monthly",
+    am: "ወርሃዊ"
+  },
+  unitPriceColLabel: {
+    en: "Unit price",
+    am: "የአንዱ ዋጋ"
+  },
+  noPriceLabel: {
+    en: "No price",
+    am: "ዋጋ የለም"
+  },
+  plannerTotalsTitle: {
+    en: "Estimated Totals (Priced items)",
+    am: "ጠቅላላ ግምታዊ ወጪ (ዋጋ ያላቸው)"
+  },
+  unpricedItemsCountLine: {
+    en: "{count} selected item(s) have no price",
+    am: "{count} የተመረጡ ዕቃዎች ዋጋ የላቸውም"
+  },
+  mealDailyAvgBreakdownTitle: {
+    en: "Average daily cost by meal",
+    am: "የእያንዳንዱ ምግብ ዕለታዊ አማካይ ወጪ"
+  },
+  monthlyCostComparisonTitle: {
+    en: "Monthly cost comparison",
+    am: "የወር ወጪ ንጽጽር"
+  },
+  plannedMonthlyCostLabel: {
+    en: "Planned monthly cost",
+    am: "የታቀደ ወርሃዊ ወጪ"
+  },
+  moneyInHandLabel: {
+    en: "Money in hand",
+    am: "በእጅ ያለ ገንዘብ"
+  },
+  totalIncomeLabel: {
+    en: "Total income",
+    am: "ጠቅላላ ገቢ"
+  },
+  differenceLabel: {
+    en: "Difference",
+    am: "ልዩነት"
+  },
+  savedPlansTitle: {
+    en: "Saved Plans",
+    am: "የተቀመጡ እቅዶች"
+  },
+  savePlanAsPlaceholder: {
+    en: "Plan name...",
+    am: "የእቅድ ስም..."
+  },
+  saveAsBtn: {
+    en: "Save As",
+    am: "በስም አስቀምጥ"
+  },
+  loadPlanBtn: {
+    en: "Load",
+    am: "ጫን"
+  },
+  renamePlanBtn: {
+    en: "Rename",
+    am: "ስም ቀይር"
+  },
+  clearWorkingStateBtn: {
+    en: "Clear current plan",
+    am: "የአሁኑን እቅድ አጽዳ"
+  },
+  clearWorkingStateConfirm: {
+    en: "Clear all selected items and reset the current working plan?",
+    am: "የተመረጡ ዕቃዎችን በሙሉ አጥፍተው የአሁኑን እቅድ ባዶ ማድረግ ይፈልጋሉ?"
+  },
+  deletePlanConfirm: {
+    en: "Delete saved plan \"{name}\"?",
+    am: "\"{name}\" የተባለውን የተቀመጠ እቅድ መሰረዝ ይፈልጋሉ?"
+  },
+  noSavedPlansMsg: {
+    en: "No saved plans yet",
+    am: "እስካሁን የተቀመጠ እቅድ የለም"
+  },
+  noSelectedPlannerItemsMsg: {
+    en: "Search above and tap items to add them to the meal plan table.",
+    am: "ከላይ ይፈልጉ እና ወደ እቅዱ ሰንጠረዥ ለመጨመር ዕቃዎችን ይንኩ።"
+  },
+  readOnlyModePlannerNotice: {
+    en: "View-only mode: you can calculate freely, but changes are not saved.",
+    am: "የንባብ-ብቻ ሁኔታ፦ ማስላት ይችላሉ፣ ነገር ግን ለውጦች አይቀመጡም።"
+  },
+  autoSavedLabel: {
+    en: "Auto-saved",
+    am: "በራስ-ሰር ይቀመጣል"
+  },
+  plannerMainTabLabel: {
+    en: "Plan Calculator",
+    am: "እቅድ ማስያ"
+  },
+  substituteTabLabel: {
+    en: "Substitute",
+    am: "ምትክ"
+  },
+  fairComparisonNote: {
+    en: "Calculated using the same planned headcount ({headcount}) and level (#{level}, -{pct}%) on both sides.",
+    am: "ሁለቱም ወገኖች በተመሳሳይ የታቀደ የሰው ብዛት ({headcount}) እና የኑሮ ውድነት ደረጃ (#{level}, -{pct}%) ተሰልተዋል።"
+  },
+  currentProgramTextLabel: {
+    en: "Current food program text",
+    am: "የአሁኑ የምግብ ፕሮግራም ጽሑፍ"
+  },
+  noProgramTextMsg: {
+    en: "No program text entered",
+    am: "የተጻፈ የምግብ ፕሮግራም የለም"
+  },
+  noRecipeForDayMealMsg: {
+    en: "No original recipe for this day and meal. You can still build a substitute list below.",
+    am: "ለዚህ ቀን እና ምግብ የተቀመጠ ሬሲፒ የለም። ከታች የምትክ ዝርዝር መሥራት ይችላሉ።"
+  },
+  originalRecipeTitle: {
+    en: "Original Recipe",
+    am: "ዋናው ሬሲፒ"
+  },
+  substituteVersionTitle: {
+    en: "Substitute Version",
+    am: "ምትክ"
+  },
+  replaceItemBtn: {
+    en: "Replace",
+    am: "ቀይር"
+  },
+  replacingTargetHint: {
+    en: "Replacing: {item}",
+    am: "በመቀየር ላይ፦ {item}"
+  },
+  replacedFromLabel: {
+    en: "Replaces: {item}",
+    am: "ምትክ ለ፦ {item}"
+  },
+  addSubstituteItemPlaceholder: {
+    en: "Search item to add or replace (recipes & store)...",
+    am: "ለመጨመር ወይም ለመቀየር ዕቃ ይፈልጉ (ከሬሲፒ እና ስቶር)..."
+  },
+  resetDayMealSubBtn: {
+    en: "Reset this meal",
+    am: "ይህን ምግብ መልስ"
+  },
+  partialTotalBadge: {
+    en: "Partial",
+    am: "ከፊል"
+  },
+  excludedUnpricedLine: {
+    en: "Excluded (no price): {items}",
+    am: "ዋጋ ስለሌላቸው ያልተካተቱ፦ {items}"
+  },
+  sideTotalLabel: {
+    en: "Total",
+    am: "ጠቅላላ"
+  },
+  substituteDiffLabel: {
+    en: "Difference (Substitute − Original)",
+    am: "ልዩነት (ምትክ − ዋናው)"
+  },
+  thisSubEffectTitle: {
+    en: "Effect of this substitution",
+    am: "የዚህ ምትክ ውጤት"
+  },
+  weeklyDiffLabel: {
+    en: "Weekly difference (1×/week)",
+    am: "ሳምንታዊ ልዩነት (በሳምንት 1 ጊዜ)"
+  },
+  monthlyDiffLabel: {
+    en: "Monthly difference",
+    am: "ወርሃዊ ልዩነት"
+  },
+  currentPlanDailyLabel: {
+    en: "Current plan daily avg",
+    am: "የአሁኑ እቅድ ዕለታዊ አማካይ"
+  },
+  newPlanDailyLabel: {
+    en: "New plan daily avg",
+    am: "አዲሱ የእቅድ ዕለታዊ አማካይ"
+  },
+  activeSubstitutionsTitle: {
+    en: "Active substitutions",
+    am: "ንቁ ምትኮች"
+  },
+  noActiveSubstitutionsMsg: {
+    en: "No substitutions added yet. Edit any item above or add a new item to save a substitution.",
+    am: "እስካሁን የተጨመረ ምትክ የለም። ምትክ ለመያዝ ከላይ ያለውን ዕቃ ይቀይሩ ወይም አዲስ ይጨምሩ።"
+  },
+  combinedEffectTitle: {
+    en: "Combined effect of all substitutions",
+    am: "የሁሉም ምትኮች ጥምር ውጤት"
+  },
+  currentPlanWeeklyLabel: {
+    en: "Current plan weekly total",
+    am: "የአሁኑ እቅድ ሳምንታዊ ድምር"
+  },
+  newPlanWeeklyLabel: {
+    en: "New plan weekly total",
+    am: "አዲሱ እቅድ ሳምንታዊ ድምር"
+  },
+  currentPlanMonthlyLabel: {
+    en: "Current plan monthly total",
+    am: "የአሁኑ እቅድ ወርሃዊ ድምር"
+  },
+  newPlanMonthlyLabel: {
+    en: "New plan monthly total",
+    am: "አዲሱ እቅድ ወርሃዊ ድምር"
+  },
+  substituteOnlyCostTitle: {
+    en: "Substitute cost (no original recipe)",
+    am: "የምትክ ወጪ (ዋና ሬሲፒ የለም)"
+  },
+  substitutionsCountTag: {
+    en: "{count} sub(s)",
+    am: "{count} ምትክ"
+  },
+  priceChangeSectionTitle: {
+    en: "Price Change",
+    am: "የዋጋ ለውጥ"
+  },
+  overallPlanPriceChangeLabel: {
+    en: "Overall plan monthly cost change",
+    am: "የእቅዱ ጠቅላላ ወርሃዊ የዋጋ ለውጥ"
+  },
+  previousPricesCostLabel: {
+    en: "At previous prices",
+    am: "በቀድሞ ዋጋ"
+  },
+  latestPricesCostLabel: {
+    en: "At latest prices",
+    am: "በአዲሱ ዋጋ"
+  },
+  onlyHistoryIncludedNote: {
+    en: "Only items with at least 2 compatible Market purchases are included.",
+    am: "ቢያንስ 2 ተመሳሳይ መለኪያ ያላቸው የገበያ ግዢዎች ያላቸው ዕቃዎች ብቻ ተካተዋል።"
+  },
+  priceChangeExcludedLine: {
+    en: "Left out (fewer than 2 purchases or unit mismatch): {count}",
+    am: "ያልተካተቱ (ከ2 ያነሰ ግዢ ወይም የተለያየ መለኪያ): {count}"
+  },
+  topPriceMoversTitle: {
+    en: "Top 5 items by price change (%)",
+    am: "ከፍተኛ የዋጋ ለውጥ ያሳዩ 5 ዕቃዎች (%)"
+  },
+  noPriceChangeMoversMsg: {
+    en: "No price change among compared items.",
+    am: "በተነጻጸሩ ዕቃዎች መካከል የዋጋ ለውጥ የለም።"
+  },
+  noPriceHistoryForChangeMsg: {
+    en: "No items have 2 matching Market purchases yet.",
+    am: "እስካሁን 2 ተመሳሳይ የገበያ ግዢ ያለው ዕቃ የለም።"
+  },
+  previousPriceShortLabel: {
+    en: "Prev",
+    am: "ቀድሞ"
+  },
+  latestPriceShortLabel: {
+    en: "Latest",
+    am: "አዲስ"
+  },
+  levelSuggestionTitle: {
+    en: "Level suggestion",
+    am: "የደረጃ ጥቆማ"
+  },
+  thresholdRowPrefix: {
+    en: "If overall increase is at least",
+    am: "ጠቅላላ ጭማሪው ቢያንስ"
+  },
+  thresholdRowSuffix: {
+    en: "% suggest level",
+    am: "% ከሆነ ደረጃ"
+  },
+  suggestedLevelResultLine: {
+    en: "Suggested level: {level} ({name})",
+    am: "የተጠቆመ ደረጃ: {level} ({name})"
+  },
+  useSuggestedLevelBtn: {
+    en: "Use this level",
+    am: "ይህን ደረጃ ተጠቀም"
+  },
+  thresholdsEmptyNotice: {
+    en: "Set thresholds first to see a level suggestion.",
+    am: "የደረጃ ጥቆማ ለማየት መጀመሪያ የመቶኛ መነሻዎችን ያስገቡ።"
+  },
+  noThresholdReachedNotice: {
+    en: "Current overall change ({pct}) has not reached any configured threshold.",
+    am: "የአሁኑ ጠቅላላ ለውጥ ({pct}) የተቀመጠውን መነሻ አልደረሰም።"
+  },
+  notEnoughHistoryForSuggestionNotice: {
+    en: "Not enough price history to calculate a level suggestion.",
+    am: "ደረጃ ለመጠቆም በቂ የዋጋ ታሪክ የለም።"
+  },
+  levelSuggestionDisclaimerNote: {
+    en: "This suggestion comes only from recipe item price changes and ignores supply, season, or anything else.",
+    am: "ይህ ጥቆማ ከሬሲፒ ዕቃዎች የዋጋ ለውጥ ብቻ የተገኘ ሲሆን አቅርቦትን፣ ወቅትን ወይም ሌላ ነገር አያካትትም።"
+  }
 };
 
 type LanguageContextType = {

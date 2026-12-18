@@ -2,6 +2,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDB, sanitizeSharedData, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
+import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
 import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
@@ -539,7 +540,25 @@ const Home: React.FC = () => {
   const filterYM = `${selectedYear.toString().padStart(4, '0')}-${selectedMonth.toString().padStart(2, '0')}`;
   const daysInSelMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
 
-  const monthlyManpower = data.manpower.filter(m => isManpowerInMonth(m, selectedYear, selectedMonth));
+  const {
+    monthlyManpower,
+    thisMonthIncomeItems,
+    thisMonthExpenses,
+    thisMonthRefunds,
+    thisMonthSubsidies,
+    thisMonthTransfers,
+    manpowerMonthlyTotal,
+    incomeItemsMonthlyTotal,
+    subsidiesMonthlyTotal,
+    transfersMonthlyTotal,
+    totalIncome,
+    marketCost,
+    wageCost,
+    otherCost,
+    refundCost,
+    totalExpense,
+    moneyInHand
+  } = calculateMonthlyFinanceSummary(data, selectedYear, selectedMonth);
 
   // --- ACTIVE MANPOWER (REAL-TIME SNAPSHOT) ---
   // Calculates specific active count for the dashboard display
@@ -564,54 +583,6 @@ const Home: React.FC = () => {
       
       return currentDayInt >= startDay && currentDayInt <= endDay;
   });
-
-  // 2. Income Items (Sales): Matches Month/Year
-  const thisMonthIncomeItems = data.incomeItems.filter(i => isSameMonth(i.date, `${filterDatePrefix}-01`));
-  
-  // 3. Expenses: Matches Month/Year
-  const thisMonthExpenses = data.expenses.filter(e => isSameMonth(e.date, `${filterDatePrefix}-01`));
-  
-  // 4. Refunds: Matches Month/Year (using stopDate)
-  const thisMonthRefunds = data.refunds.filter(r => isSameMonth(r.stopDate, `${filterDatePrefix}-01`));
-
-  // 5. Subsidies: Matches Month/Year
-  const thisMonthSubsidies = data.subsidies.filter(s => isSameMonth(s.date, `${filterDatePrefix}-01`));
-
-  // 6. Transfers: Matches DateTo (Month Name)
-  const selectedMonthIndex = parseInt(selectedMonth) - 1;
-  const selectedMonthName = ETHIOPIAN_MONTHS[selectedMonthIndex];
-  const thisMonthTransfers = data.transfers.filter(t => t.dateTo === selectedMonthName);
-
-  // --- MONTHLY FINANCIAL TOTALS ---
-  
-  // Manpower Income (Monthly Count * Amount)
-  const manpowerMonthlyTotal = monthlyManpower.reduce((acc, m) => {
-      let amt = Number(m.amount);
-      if (!amt) {
-          // Default rates matching Audit defaults
-          if (m.type === ManpowerType.PAYROLL || m.type === ManpowerType.FULL_CASH) amt = 3000;
-          else if (m.type === ManpowerType.HALF_CASH) amt = 1500;
-          else amt = 3000; // Fallback for others to standard rate
-      }
-      return acc + amt;
-  }, 0);
-
-  const incomeItemsMonthlyTotal = thisMonthIncomeItems.reduce((acc, i) => acc + (Number(i.amount || 0) * Number(i.singlePrice || 0)), 0);
-  const subsidiesMonthlyTotal = thisMonthSubsidies.filter(s => s.type === 'Financial').reduce((acc, s) => acc + (Number(s.amount) || 0), 0);
-  const transfersMonthlyTotal = thisMonthTransfers.reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
-
-  const totalIncome = manpowerMonthlyTotal + incomeItemsMonthlyTotal + subsidiesMonthlyTotal + transfersMonthlyTotal;
-
-  // Expense Totals
-  const marketCost = thisMonthExpenses.reduce((acc, e) => e.category === 'Market' ? Number(acc) + (Number(e.amount) * Number(e.singlePrice || 0)) : Number(acc), 0);
-  const wageCost = thisMonthExpenses.reduce((acc, e) => e.category === 'Wage' ? Number(acc) + Number(e.amount) : Number(acc), 0);
-  const otherCost = thisMonthExpenses.reduce((acc, e) => e.category === 'Other' ? Number(acc) + Number(e.amount) : Number(acc), 0);
-  const refundCost = thisMonthRefunds.reduce((acc, r) => Number(acc) + Number(r.amount), 0);
-  
-  const totalExpense = marketCost + wageCost + otherCost + refundCost;
-  
-  // --- NET FINANCIAL POSITION (MONTHLY) ---
-  const moneyInHand = totalIncome - totalExpense;
 
   // Store Stats (Monthly Inventory Value)
   const inventoryItems = data.storeItems.filter(i => i.category === 'inventory' && isSameMonth(i.date, `${filterDatePrefix}-01`));
@@ -2162,7 +2133,7 @@ const Home: React.FC = () => {
                                    <p className="text-[10px] text-gray-500">
                                      {i.entryCount > 1
                                        ? t('entriesCount').replace('{count}', String(i.entryCount))
-                                       : `${i.amount} ${t(i.measurement || '')}`}
+                                       : `${i.amount} ${t(('measurement' in i ? i.measurement : '') || '')}`}
                                    </p>
                                </div>
                            </div>

@@ -11,7 +11,7 @@ import {
 import { 
   getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyPassword, resetPasswordDirectly,
   getStoredSecurityQuestion, updateStoredCredentials, updateSecurityQuestion, updateAdminCredentialsDirectly,
-  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence, isManpowerInMonth
+  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence, isManpowerInMonth, createDefaultMealPlanner, normalizeMealPlanner
 } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, listUserBackups, getFolderName, getLegacyFolderName, autoDetectGitHubPath, listAllRepositoryBackups, RepoFileDetail } from '../services/githubService';
 import { analyzeData, chatWithAI, stripMarkdown } from '../services/geminiService';
@@ -230,6 +230,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
         foodProgramArchive: [],
         mealIngredients: {},
         rationHistory: [],
+        mealPlanner: createDefaultMealPlanner(),
         committeeMembers: [],
         committeeRoleMode: 'mixed'
       };
@@ -287,6 +288,37 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
           }
           if (data.committeeRoleMode === 'strict') {
             mergedDb.committeeRoleMode = 'strict';
+          }
+          if (data.mealPlanner && typeof data.mealPlanner === 'object') {
+            const incomingPlanner = normalizeMealPlanner(data.mealPlanner);
+            if (Array.isArray(incomingPlanner.savedPlans) && incomingPlanner.savedPlans.length > 0) {
+              incomingPlanner.savedPlans.forEach(plan => {
+                const exists = mergedDb.mealPlanner!.savedPlans.some(
+                  existing =>
+                    (plan.id && existing.id === plan.id) ||
+                    existing.name.trim().toLowerCase() === plan.name.trim().toLowerCase()
+                );
+                if (!exists) {
+                  mergedDb.mealPlanner!.savedPlans.push(plan);
+                }
+              });
+            }
+            const mergedHasWorking =
+              mergedDb.mealPlanner!.working.items.length > 0 ||
+              (mergedDb.mealPlanner!.working.substitutions && mergedDb.mealPlanner!.working.substitutions.length > 0) ||
+              Object.keys(mergedDb.mealPlanner!.working.levelThresholds || {}).length > 0;
+            const incomingHasWorking =
+              incomingPlanner.working.items.length > 0 ||
+              (incomingPlanner.working.substitutions && incomingPlanner.working.substitutions.length > 0) ||
+              Object.keys(incomingPlanner.working.levelThresholds || {}).length > 0;
+            if (!mergedHasWorking && incomingHasWorking) {
+              mergedDb.mealPlanner!.working = incomingPlanner.working;
+            }
+            const hasCustomIncomingLevel = incomingPlanner.levels.some(l => l.reductionPercent > 0 || l.description.trim() !== '');
+            const mergedLevelsStillDefault = mergedDb.mealPlanner!.levels.every(l => l.reductionPercent === 0 && l.description.trim() === '');
+            if (hasCustomIncomingLevel && mergedLevelsStillDefault) {
+              mergedDb.mealPlanner!.levels = incomingPlanner.levels;
+            }
           }
         }
       }

@@ -2,15 +2,16 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString } from '../services/db';
+import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, normalizeMealPlanner, saveMealPlanner } from '../services/db';
 import { getCurrentEthiopianDate, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, isActiveDate, formatEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
-import { Package, ShoppingBag, ArrowRightLeft, List, CheckCircle, Plus, Archive, Edit, Save, Trash2, ShoppingCart, Printer, History, ChevronDown, ChevronUp, ChevronRight, AlertCircle, CheckSquare, X, Download, Cpu, Zap, ShoppingBasket, BarChart3, RefreshCw, ChefHat, Info, Utensils, ClipboardCheck, ArrowRight, Eye, Sparkles, AlertTriangle, Calendar } from 'lucide-react';
+import { Package, ShoppingBag, ArrowRightLeft, List, CheckCircle, Plus, Archive, Edit, Save, Trash2, ShoppingCart, Printer, History, ChevronDown, ChevronUp, ChevronRight, AlertCircle, CheckSquare, X, Download, Cpu, Zap, ShoppingBasket, BarChart3, RefreshCw, ChefHat, Info, Utensils, ClipboardCheck, ArrowRight, Eye, Sparkles, AlertTriangle, Calendar, Calculator } from 'lucide-react';
 import DataTools from '../components/DataTools';
-import { AppData, FoodProgramEntry, ProgramSettings, StoreItem, StoreOrder, LogisticsAnalysis, MealIngredient, MealIngredientsMap, RationLog, MEASUREMENT_OPTIONS } from '../types';
+import { AppData, FoodProgramEntry, ProgramSettings, StoreItem, StoreOrder, LogisticsAnalysis, MealIngredient, MealIngredientsMap, MealPlannerData, RationLog, MEASUREMENT_OPTIONS } from '../types';
 import CustomSelect from '../components/CustomSelect';
 import SmartInput from '../components/SmartInput';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DuplicateResolutionModal from '../components/DuplicateResolutionModal';
+import MealPlannerModal from '../components/MealPlannerModal';
 import { performLogisticsAnalysis } from '../services/geminiService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
@@ -155,7 +156,16 @@ const Store: React.FC = () => {
       ingredients: MealIngredient[];
   }>({ isOpen: false, day: '', baseManpower: 0, ingredients: [] });
 
-  const [newIngredient, setNewIngredient] = useState({ itemName: '', totalAmount: '', unit: '' });
+  const [newIngredient, setNewIngredient] = useState<{
+      itemName: string;
+      totalAmount: string;
+      unit: string;
+      meal: 'all' | 'breakfast' | 'lunch' | 'dinner';
+  }>({ itemName: '', totalAmount: '', unit: '', meal: 'all' });
+
+  const [showMealPlannerModal, setShowMealPlannerModal] = useState(false);
+  const [mealPlanner, setMealPlanner] = useState<MealPlannerData>(() => normalizeMealPlanner(dbData.mealPlanner));
+  const [isReadOnly, setIsReadOnly] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
 
   const [rationModal, setRationModal] = useState<{
       isOpen: boolean;
@@ -214,8 +224,22 @@ const Store: React.FC = () => {
   };
 
   useEffect(() => {
+    const syncReadOnly = () => {
+      setIsReadOnly(localStorage.getItem('arms_readonly_mode') === 'true');
+    };
+    window.addEventListener('arms_readonly_update', syncReadOnly);
+    window.addEventListener('storage', syncReadOnly);
+    return () => {
+      window.removeEventListener('arms_readonly_update', syncReadOnly);
+      window.removeEventListener('storage', syncReadOnly);
+    };
+  }, []);
+
+  useEffect(() => {
     const db = getDB();
     setDbData(db);
+    setMealPlanner(normalizeMealPlanner(db.mealPlanner));
+    setIsReadOnly(localStorage.getItem('arms_readonly_mode') === 'true');
     if (db.programSettings) setProgramSettings(db.programSettings);
     if (db.mealIngredients) setMealIngredients(db.mealIngredients);
     
@@ -460,15 +484,22 @@ const Store: React.FC = () => {
 
   const addIngredientToRecipe = () => {
       if (!newIngredient.itemName || !newIngredient.totalAmount) return;
-      const ing: MealIngredient = { id: Math.random().toString(36).substr(2, 9), itemName: newIngredient.itemName, totalAmount: Number(newIngredient.totalAmount), baseManpower: recipeModal.baseManpower, unit: newIngredient.unit };
+      const ing: MealIngredient = {
+          id: Math.random().toString(36).substr(2, 9),
+          itemName: newIngredient.itemName,
+          totalAmount: Number(newIngredient.totalAmount),
+          baseManpower: recipeModal.baseManpower,
+          unit: newIngredient.unit,
+          meal: newIngredient.meal || 'all'
+      };
       setRecipeModal(prev => ({ ...prev, ingredients: [...prev.ingredients, ing] }));
-      setNewIngredient({ itemName: '', totalAmount: '', unit: '' });
+      setNewIngredient({ itemName: '', totalAmount: '', unit: '', meal: 'all' });
   };
 
   const removeIngredientFromRecipe = (id: string) => { setRecipeModal(prev => ({ ...prev, ingredients: prev.ingredients.filter(i => i.id !== id) })); };
 
   const saveRecipe = () => {
-      const finalIngredients = recipeModal.ingredients.map(i => ({...i, baseManpower: recipeModal.baseManpower}));
+      const finalIngredients = recipeModal.ingredients.map(i => ({...i, baseManpower: recipeModal.baseManpower, meal: i.meal || 'all'}));
       
       const newMap = { ...mealIngredients, [recipeModal.day]: finalIngredients };
       setMealIngredients(newMap);
@@ -482,6 +513,14 @@ const Store: React.FC = () => {
       setMsg(t('recipeSavedMsg'));
       setForceUpdate(p => p + 1);
       setTimeout(() => setMsg(''), 3000);
+  };
+
+  const handleUpdateMealPlanner = (nextPlanner: MealPlannerData) => {
+      setMealPlanner(nextPlanner);
+      setDbData(prev => ({ ...prev, mealPlanner: nextPlanner }));
+      if (!isReadOnly && localStorage.getItem('arms_readonly_mode') !== 'true') {
+          saveMealPlanner(nextPlanner);
+      }
   };
 
   const openRationModal = (day: string) => {
@@ -756,8 +795,8 @@ const Store: React.FC = () => {
                     <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-blue-900/10"><div><h3 className="text-blue-400 font-bold text-lg flex items-center gap-2"><ChefHat size={20}/> {t('dailyRecipe')}: {t(recipeModal.day)}</h3></div><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
                    <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
                        <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('baseManpowerRecipe')}</label><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={recipeModal.baseManpower || ''} onChange={e => setRecipeModal({...recipeModal, baseManpower: Number(e.target.value)})} /></div>
-                       <div className="bg-black/20 p-4 rounded-lg border border-gray-700 space-y-3"><h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t('addItem')}</h4><div className="grid grid-cols-1 md:grid-cols-3 gap-3"><div className="md:col-span-1"><SmartInput collection="storeItems" field="name" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('itemName')} value={newIngredient.itemName} onChange={e => setNewIngredient({...newIngredient, itemName: e.target.value})} /></div><div><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('amount')} value={newIngredient.totalAmount} onChange={e => setNewIngredient({...newIngredient, totalAmount: e.target.value})} /></div><div className="flex gap-2"><CustomSelect value={newIngredient.unit} onChange={val => setNewIngredient({...newIngredient, unit: val})} options={MEASUREMENT_OPTIONS.map(opt => ({ value: opt, label: opt === 'Others' ? t('otherMeasurement') : t(opt) }))} placeholder={t('unit')} className="flex-1 text-xs" /><button onClick={addIngredientToRecipe} className="bg-blue-600 text-white p-2 rounded hover:bg-blue-500"><Plus size={18}/></button></div></div></div>
-                       <div className="space-y-2">{recipeModal.ingredients.map((ing, idx) => (<div key={idx} className="flex justify-between items-center bg-military-800 p-3 rounded border border-gray-700"><div><span className="font-bold text-white">{ing.itemName}</span><div className="text-xs text-gray-400">{ing.totalAmount} {t(ing.unit)} (for {recipeModal.baseManpower} {t('people')})</div></div><button onClick={() => removeIngredientFromRecipe(ing.id)} className="text-red-400 hover:text-white"><Trash2 size={16}/></button></div>))}</div>
+                        <div className="bg-black/20 p-4 rounded-lg border border-gray-700 space-y-3"><h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t('addItem')}</h4><div className="grid grid-cols-1 md:grid-cols-4 gap-3"><div className="md:col-span-1"><SmartInput collection="storeItems" field="name" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('itemName')} value={newIngredient.itemName} onChange={e => setNewIngredient({...newIngredient, itemName: e.target.value})} /></div><div><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('amount')} value={newIngredient.totalAmount} onChange={e => setNewIngredient({...newIngredient, totalAmount: e.target.value})} /></div><div><CustomSelect value={newIngredient.unit} onChange={val => setNewIngredient({...newIngredient, unit: val})} options={MEASUREMENT_OPTIONS.map(opt => ({ value: opt, label: opt === 'Others' ? t('otherMeasurement') : t(opt) }))} placeholder={t('unit')} className="w-full text-xs" /></div><div className="flex gap-2"><select aria-label={t('mealTypeLabel')} className="flex-1 bg-slate-800 border border-gray-600 rounded p-2 text-white text-xs focus:border-blue-500 outline-none" value={newIngredient.meal} onChange={e => setNewIngredient({...newIngredient, meal: e.target.value as 'all' | 'breakfast' | 'lunch' | 'dinner'})}><option value="all">{t('mealAllDay')}</option><option value="breakfast">{t('breakfast')}</option><option value="lunch">{t('lunch')}</option><option value="dinner">{t('dinner')}</option></select><button onClick={addIngredientToRecipe} className="bg-blue-600 text-white p-2 rounded hover:bg-blue-500 shrink-0"><Plus size={18}/></button></div></div></div>
+                       <div className="space-y-2">{recipeModal.ingredients.map((ing, idx) => (<div key={ing.id || idx} className="flex flex-wrap justify-between items-center gap-2 bg-military-800 p-3 rounded border border-gray-700"><div className="min-w-0 flex-1"><span className="font-bold text-white">{ing.itemName}</span><div className="text-xs text-gray-400">{ing.totalAmount} {t(ing.unit)} (for {recipeModal.baseManpower} {t('people')})</div></div><div className="flex items-center gap-2 shrink-0"><select aria-label={t('mealTypeLabel')} className="bg-slate-800 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:border-blue-500 outline-none" value={ing.meal || 'all'} onChange={e => { const val = e.target.value as 'all' | 'breakfast' | 'lunch' | 'dinner'; setRecipeModal(prev => ({ ...prev, ingredients: prev.ingredients.map((item, iIdx) => iIdx === idx ? { ...item, meal: val } : item) })); }}><option value="all">{t('mealAllDay')}</option><option value="breakfast">{t('breakfast')}</option><option value="lunch">{t('lunch')}</option><option value="dinner">{t('dinner')}</option></select><button onClick={() => removeIngredientFromRecipe(ing.id)} className="text-red-400 hover:text-white"><Trash2 size={16}/></button></div></div>))}</div>
                    </div>
                    <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20"><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={saveRecipe} className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded font-bold shadow-lg">{t('save')}</button></div>
                </div>
@@ -778,6 +817,20 @@ const Store: React.FC = () => {
        )}
 
        <ConfirmDialog isOpen={confirmDialog.isOpen} title={confirmDialog.title} message={confirmDialog.message} onConfirm={confirmDialog.onConfirm} onCancel={() => setConfirmDialog(prev => ({...prev, isOpen: false}))} isDanger={confirmDialog.isDanger} />
+
+       <MealPlannerModal
+         isOpen={showMealPlannerModal}
+         onClose={() => setShowMealPlannerModal(false)}
+         dbData={dbData}
+         manpowerCount={manpowerCount}
+         selectedMonth={selectedMonth}
+         selectedYear={selectedYear}
+         mealIngredients={mealIngredients}
+         foodProgram={foodProgram}
+         plannerData={mealPlanner}
+         isReadOnly={isReadOnly}
+         onUpdatePlanner={handleUpdateMealPlanner}
+       />
 
        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-6 border-b border-military-700 pb-6 shrink-0">
           <div>
@@ -1044,6 +1097,7 @@ const Store: React.FC = () => {
                                <button onClick={() => setIsEditingProgram(true)} className="px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow flex items-center gap-2"><Edit size={14}/> {t('edit')}</button>
                            )}
                            <button onClick={() => setShowPrintModal(true)} className="px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-gold-500 hover:bg-gold-600 text-black font-bold rounded-lg shadow flex items-center gap-2"><Printer size={14}/> {t('print')}</button>
+                           <button onClick={() => setShowMealPlannerModal(true)} className="px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg shadow flex items-center gap-2"><Calculator size={14}/> {t('mealPlannerBtn')}</button>
                       </div>
                   </div>
                   {isEditingProgram && (

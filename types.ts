@@ -275,6 +275,7 @@ export interface MealIngredient {
   totalAmount: number; // e.g. 50 (Total for the base manpower)
   baseManpower: number; // e.g. 100 (At the time of creation)
   unit: string;
+  meal?: 'all' | 'breakfast' | 'lunch' | 'dinner';
 }
 
 // Key is "day" e.g. "Monday"
@@ -315,6 +316,66 @@ export interface LogisticsAnalysis {
     optimizedMenu?: FoodProgramEntry[];
 }
 
+export interface CostOfLivingLevel {
+  level: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  description: string;
+  reductionPercent: number;
+}
+
+export interface MealPlannerItemSelection {
+  key: string;
+  itemName: string;
+  unit: string;
+  source: 'recipe' | 'inventory';
+  perPersonPerDay?: number;
+  doNotReduce?: boolean;
+}
+
+export type MealPlannerMealTag = 'all' | 'breakfast' | 'lunch' | 'dinner';
+
+export interface MealPlannerSubstituteItem {
+  id: string;
+  originalIngredientId?: string;
+  replacesItemName?: string;
+  key: string;
+  itemName: string;
+  unit: string;
+  source: 'recipe' | 'inventory';
+  perPersonPerDay: number;
+  doNotReduce?: boolean;
+}
+
+export interface MealPlannerSubstitution {
+  id: string;
+  day: string;
+  meal: MealPlannerMealTag;
+  items: MealPlannerSubstituteItem[];
+}
+
+export type MealPlannerLevelThresholds = Partial<Record<1 | 2 | 3 | 4 | 5, number>>;
+
+export interface MealPlannerWorkingState {
+  headcount?: number;
+  selectedLevel: 1 | 2 | 3 | 4 | 5;
+  items: MealPlannerItemSelection[];
+  substitutions?: MealPlannerSubstitution[];
+  levelThresholds?: MealPlannerLevelThresholds;
+}
+
+export interface SavedMealPlan {
+  id: string;
+  name: string;
+  savedDate: string;
+  state: MealPlannerWorkingState;
+}
+
+export interface MealPlannerData {
+  levels: CostOfLivingLevel[];
+  working: MealPlannerWorkingState;
+  savedPlans: SavedMealPlan[];
+}
+
 export interface AppData {
   manpower: Manpower[];
   incomeItems: IncomeItem[];
@@ -330,6 +391,7 @@ export interface AppData {
   foodProgramArchive: FoodProgramArchive[];
   mealIngredients?: MealIngredientsMap; // Detailed Recipe Data
   rationHistory?: RationLog[]; // History of executed rations
+  mealPlanner?: MealPlannerData;
   committeeMembers?: CommitteeMember[];
   committeeRoleMode?: 'mixed' | 'strict';
   secretKey?: string; // Secret Key for read-only date filtering sharing

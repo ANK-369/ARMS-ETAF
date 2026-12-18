@@ -109,6 +109,7 @@ const VALIDATION_SCHEMAS: Record<keyof AppData, string[]> = {
   programSettings: ['title', 'subtitle'],
   mealIngredients: [],
   rationHistory: ['dateExecuted', 'day'],
+  mealPlanner: [],
   committeeMembers: ['fullName', 'role'],
   committeeRoleMode: [],
   securityCredentials: [],

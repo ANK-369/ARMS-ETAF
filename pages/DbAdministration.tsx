@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase } from '../services/db';
+import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, createDefaultMealPlanner } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub } from '../services/githubService';
 import { downloadFile, parseImportFile } from '../services/dataTransfer';
 import { generateAccessKey, decodeAccessKey, isAccessKey, getShareId } from '../services/accessKey';
@@ -30,6 +30,7 @@ const DbAdministration: React.FC = () => {
         { key: 'storeOrders', label: t('db_storeOrders') },
         { key: 'notes', label: t('db_notes') },
         { key: 'foodProgramArchive', label: t('db_foodProgramArchive') },
+        { key: 'mealPlanner', label: t('db_mealPlanner') },
         { key: 'committeeMembers', label: t('db_committeeMembers') }
     ];
 
@@ -980,8 +981,14 @@ const DbAdministration: React.FC = () => {
         if (selectedToDelete.length === 0) return;
         
         const db = getDB();
-        // @ts-ignore
-        selectedToDelete.forEach(key => db[key] = []);
+        selectedToDelete.forEach(key => {
+          if (key === 'mealPlanner') {
+            db.mealPlanner = createDefaultMealPlanner();
+          } else {
+            // @ts-ignore
+            db[key] = [];
+          }
+        });
         
         saveDB(db);
         setSelectedToDelete([]);
