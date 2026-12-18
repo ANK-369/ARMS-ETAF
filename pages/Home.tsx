@@ -599,12 +599,11 @@ const Home: React.FC = () => {
   const dailyIncomeAvg = totalIncome / incomeDaysDivisor;
   const dailyBurnRate = totalExpense / Math.max(1, dayDivisor); 
   const netDaily = dailyIncomeAvg - dailyBurnRate;
-  
-  const runwayDays = moneyInHand > 0 ? Math.floor(moneyInHand / (dailyBurnRate || 1)) : 0;
 
   // --- BUDGET & FOOD PROGRAM SUMMARY ---
   // Section 1: Budget-based (from totalIncome and moneyInHand)
-  const weeklyBudget = totalIncome / 4;
+  const budgetDaysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
+  const weeklyBudget = totalIncome / (budgetDaysInMonth / 7);
   const dailyBudget = weeklyBudget / 7;
   const budgetRunwayDays = (moneyInHand > 0 && dailyBudget > 0) ? Math.floor((moneyInHand / dailyBudget) * 1.01) : 0;
 
@@ -1188,9 +1187,9 @@ const Home: React.FC = () => {
       }
 
       return (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-              <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-[95%] md:w-full max-w-3xl max-h-[85vh] flex flex-col">
-                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-military-900/50 rounded-t-xl">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+              <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-[95%] md:w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden arms-modal-panel">
+                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-military-900/50 rounded-t-xl shrink-0">
                       <h3 className="text-lg md:text-xl font-bold text-gold-500 flex items-center gap-2">
                           <Activity size={20}/> {title}
                       </h3>
@@ -1198,12 +1197,12 @@ const Home: React.FC = () => {
                           <X size={20} />
                       </button>
                   </div>
-                  <div className="flex-1 overflow-auto p-2 md:p-4 custom-scrollbar">
+                  <div className="flex-1 min-h-0 overflow-auto p-2 md:p-4 custom-scrollbar">
                       <div className="overflow-x-auto">
                         {content}
                       </div>
                   </div>
-                  <div className="p-3 border-t border-gray-700 bg-black/20 text-right text-xs text-gray-500">
+                  <div className="p-3 border-t border-gray-700 bg-black/20 text-right text-xs text-gray-500 shrink-0">
                       {t('close')}
                   </div>
               </div>
@@ -1219,9 +1218,9 @@ const Home: React.FC = () => {
           : '';
 
       return (
-          <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-              <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-[95%] md:w-full max-w-xl max-h-[90vh] flex flex-col">
-                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-military-900/50 rounded-t-xl">
+          <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+              <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-[95%] md:w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden arms-modal-panel">
+                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-military-900/50 rounded-t-xl shrink-0">
                       <h3 className="text-base md:text-lg font-bold text-gold-500 flex items-center gap-2">
                           <UserPlus size={18} />
                           {editingMemberId ? t('editMember') : t('addMember')}
@@ -1234,7 +1233,7 @@ const Home: React.FC = () => {
                           <X size={18} />
                       </button>
                   </div>
-                  <form onSubmit={handleSaveMember} className="flex-1 overflow-y-auto p-4 md:p-5 space-y-4 custom-scrollbar">
+                  <form onSubmit={handleSaveMember} className="flex-1 min-h-0 overflow-y-auto p-4 md:p-5 space-y-4 custom-scrollbar">
                       <div className="bg-black/30 border border-gray-700/80 rounded-xl p-2.5 space-y-1.5">
                           <div className={`inline-flex items-center gap-1 bg-black/40 rounded-lg p-1 border border-gray-700 w-full ${isReadOnlyMode ? 'opacity-60' : ''}`}>
                               <button
@@ -1588,19 +1587,8 @@ const Home: React.FC = () => {
                           ></div>
                       </div>
                   </div>
-                  
-                  <div className="pt-3 border-t border-white/10">
-                      <h4 className="text-white font-bold text-xs uppercase mb-1">{t('surplusDuration')}</h4>
-                      <div className="flex justify-between items-center">
-                         <span className="text-[10px] text-gray-500">{t('daysUntilCash0')}</span>
-                         <span className={`text-xl font-black ${runwayDays < 10 ? 'text-red-500' : 'text-blue-400'}`}>
-                             {runwayDays} <span className="text-xs font-normal text-gray-400">{t('days')}</span>
-                         </span>
-                      </div>
-                  </div>
-
                   {/* COMPACT BUDGET & FOOD PROGRAM SUMMARY */}
-                  <div className="mt-3 pt-3 border-t border-white/10 space-y-2.5 text-[11px] min-w-0">
+                  <div className="pt-3 border-t border-white/10 space-y-2.5 text-[11px] min-w-0">
                       {/* Section 1: Budget-based */}
                       <div className="space-y-1">
                           <div className="flex items-baseline justify-between gap-2">

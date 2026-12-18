@@ -58,6 +58,26 @@ const formatMoney = (val: number): string => {
   return val.toLocaleString(undefined, { maximumFractionDigits: 0 });
 };
 
+const sanitizeIntegerInput = (raw: string): string => raw.replace(/[^\d]/g, '');
+
+const sanitizeDecimalInput = (raw: string): string => {
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  const firstDot = cleaned.indexOf('.');
+  if (firstDot === -1) return cleaned;
+  return cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+};
+
+const stripLeadingZerosOnBlur = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (trimmed === '') return '';
+  if (trimmed.includes('.')) {
+    const [intPart, decPart] = trimmed.split('.');
+    const cleanInt = intPart.replace(/^0+(?=\d)/, '') || '0';
+    return decPart === '' ? cleanInt : `${cleanInt}.${decPart}`;
+  }
+  return trimmed.replace(/^0+(?=\d)/, '') || '0';
+};
+
 const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   isOpen,
   onClose,
@@ -83,6 +103,8 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   const [isSubSearchOpen, setIsSubSearchOpen] = useState(false);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
   const [draftSubAmounts, setDraftSubAmounts] = useState<Record<string, string>>({});
+  const [draftPlanAmounts, setDraftPlanAmounts] = useState<Record<string, string>>({});
+  const [draftLevelPercents, setDraftLevelPercents] = useState<Record<number, string>>({});
 
   const [showPriceChangeSection, setShowPriceChangeSection] = useState(false);
   const [draftThresholds, setDraftThresholds] = useState<Record<number, string>>({});
@@ -99,6 +121,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const subSearchContainerRef = useRef<HTMLDivElement>(null);
   const subSearchInputRef = useRef<HTMLInputElement>(null);
+  const wasOpenRef = useRef(false);
 
   const safePlanner = useMemo(() => normalizeMealPlanner(plannerData), [plannerData]);
   const working = safePlanner.working;
@@ -110,7 +133,16 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   const [headcountText, setHeadcountText] = useState<string>(String(effectiveHeadcount));
 
   useEffect(() => {
-    setHeadcountText(String(working.headcount !== undefined ? working.headcount : manpowerCount));
+    if (isOpen && !wasOpenRef.current) {
+      setHeadcountText(String(working.headcount !== undefined ? working.headcount : manpowerCount));
+      setDraftPlanAmounts({});
+      setDraftLevelPercents({});
+      setDraftSubAmounts({});
+      setDraftThresholds({});
+    } else if (isOpen && working.headcount === undefined) {
+      setHeadcountText(String(manpowerCount));
+    }
+    wasOpenRef.current = isOpen;
   }, [working.headcount, manpowerCount, isOpen]);
 
   useEffect(() => {
@@ -599,12 +631,13 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   };
 
   const handleHeadcountChange = (raw: string) => {
-    setHeadcountText(raw);
-    if (raw.trim() === '') {
+    const cleaned = sanitizeIntegerInput(raw);
+    setHeadcountText(cleaned);
+    if (cleaned === '') {
       updateWorking(prev => ({ ...prev, headcount: 0 }));
       return;
     }
-    const parsed = Number(raw);
+    const parsed = Number(cleaned);
     if (Number.isFinite(parsed) && parsed >= 0) {
       updateWorking(prev => ({ ...prev, headcount: parsed }));
     }
@@ -634,6 +667,25 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
     });
   };
 
+  const handleLevelPercentInputChange = (levelNum: 1 | 2 | 3 | 4 | 5, raw: string) => {
+    const cleaned = sanitizeDecimalInput(raw);
+    setDraftLevelPercents(prev => ({ ...prev, [levelNum]: cleaned }));
+    handleUpdateLevelField(levelNum, 'reductionPercent', cleaned === '' ? '0' : cleaned);
+  };
+
+  const handleLevelPercentBlur = (levelNum: 1 | 2 | 3 | 4 | 5) => {
+    setDraftLevelPercents(prev => {
+      if (prev[levelNum] === undefined) return prev;
+      const normalized = stripLeadingZerosOnBlur(prev[levelNum]);
+      if (normalized === '') {
+        return { ...prev, [levelNum]: '' };
+      }
+      const num = Number(normalized);
+      const finalStr = Number.isFinite(num) ? (num > 100 ? '100' : num < 0 ? '0' : normalized) : '0';
+      return { ...prev, [levelNum]: finalStr };
+    });
+  };
+
   const handleAddItem = (item: CatalogItem) => {
     if (selectedKeySet.has(item.key)) return;
     const newSel: MealPlannerItemSelection = {
@@ -650,6 +702,12 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   };
 
   const handleRemoveItem = (key: string) => {
+    setDraftPlanAmounts(prev => {
+      if (prev[key] === undefined) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
     updateWorking(prev => ({
       ...prev,
       items: prev.items.filter(it => it.key !== key)
@@ -664,12 +722,21 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   };
 
   const handlePerPersonChange = (key: string, val: string) => {
-    const parsed = Number(val);
-    const clean = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    const cleaned = sanitizeDecimalInput(val);
+    setDraftPlanAmounts(prev => ({ ...prev, [key]: cleaned }));
+    const parsed = Number(cleaned);
+    const clean = cleaned === '' ? 0 : Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     updateWorking(prev => ({
       ...prev,
       items: prev.items.map(it => (it.key === key ? { ...it, perPersonPerDay: clean } : it))
     }));
+  };
+
+  const handlePerPersonBlur = (key: string) => {
+    setDraftPlanAmounts(prev => {
+      if (prev[key] === undefined) return prev;
+      return { ...prev, [key]: stripLeadingZerosOnBlur(prev[key]) };
+    });
   };
 
   const commitCurrentSubItems = (nextItems: MealPlannerSubstituteItem[]) => {
@@ -831,6 +898,8 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
         });
         setHeadcountText(String(manpowerCount));
         setReplaceTargetId(null);
+        setDraftPlanAmounts({});
+        setDraftLevelPercents({});
         setDraftSubAmounts({});
         setDraftThresholds({});
         setConfirmState({ isOpen: false, message: '', onConfirm: () => {} });
@@ -873,6 +942,8 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
     });
     setHeadcountText(String(clonedState.headcount !== undefined ? clonedState.headcount : manpowerCount));
     setReplaceTargetId(null);
+    setDraftPlanAmounts({});
+    setDraftLevelPercents({});
     setDraftSubAmounts({});
     setDraftThresholds({});
   };
@@ -920,8 +991,8 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   const diffTotalIncome = dashboardFinance.totalIncome - calculations.totalMonthlyCost;
 
   return createPortal(
-    <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-slate-900 border border-gold-500/70 rounded-xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 relative">
+    <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+      <div className="bg-slate-900 border border-gold-500/70 rounded-xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 relative arms-modal-panel">
         {/* Header */}
         <div className="p-3 sm:p-4 border-b border-gray-700 bg-military-900/90 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
@@ -980,7 +1051,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-5 custom-scrollbar">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-5 custom-scrollbar">
           {isReadOnly && (
             <div className="bg-amber-900/30 border border-amber-500/50 text-amber-300 rounded-lg p-3 text-xs flex items-center gap-2">
               <Lock size={16} className="shrink-0" />
@@ -1016,12 +1087,13 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                 )}
               </div>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={headcountText}
                 onChange={e => handleHeadcountChange(e.target.value)}
+                onBlur={() => setHeadcountText(prev => stripLeadingZerosOnBlur(prev))}
                 className="w-full bg-slate-900 border border-gray-600 focus:border-gold-500 rounded-lg p-2.5 text-white font-mono text-base outline-none"
-                placeholder={String(manpowerCount)}
+                placeholder="0"
               />
               <p className="text-[11px] text-gray-400">
                 {t('currentHeadcount')}: <span className="text-white font-mono font-bold">{manpowerCount}</span>
@@ -1094,11 +1166,16 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                 <div>
                   <label className="block text-[10px] text-gray-400 uppercase mb-1">{t('reductionPercentLabel')}</label>
                   <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={selectedLevelObj.reductionPercent}
-                    onChange={e => handleUpdateLevelField(selectedLevelObj.level, 'reductionPercent', e.target.value)}
+                    type="text"
+                    inputMode="decimal"
+                    value={
+                      draftLevelPercents[selectedLevelObj.level] !== undefined
+                        ? draftLevelPercents[selectedLevelObj.level]
+                        : String(selectedLevelObj.reductionPercent)
+                    }
+                    onChange={e => handleLevelPercentInputChange(selectedLevelObj.level, e.target.value)}
+                    onBlur={() => handleLevelPercentBlur(selectedLevelObj.level)}
+                    placeholder="0"
                     className="w-full bg-slate-900 border border-gray-600 focus:border-gold-500 rounded p-2 text-xs text-white font-mono outline-none"
                   />
                 </div>
@@ -1124,11 +1201,16 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                         placeholder={t('levelDescLabel')}
                       />
                       <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={lvl.reductionPercent}
-                        onChange={e => handleUpdateLevelField(lvl.level, 'reductionPercent', e.target.value)}
+                        type="text"
+                        inputMode="decimal"
+                        value={
+                          draftLevelPercents[lvl.level] !== undefined
+                            ? draftLevelPercents[lvl.level]
+                            : String(lvl.reductionPercent)
+                        }
+                        onChange={e => handleLevelPercentInputChange(lvl.level, e.target.value)}
+                        onBlur={() => handleLevelPercentBlur(lvl.level)}
+                        placeholder="0"
                         className="sm:col-span-2 bg-slate-900 border border-gray-700 rounded p-1.5 text-xs text-white font-mono outline-none"
                       />
                     </div>
@@ -1273,11 +1355,17 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                                   {t('perPersonPerDayLabel')} ({unitLabel})
                                 </label>
                                 <input
-                                  type="number"
-                                  min={0}
-                                  step="any"
-                                  value={row.sel.perPersonPerDay ?? ''}
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={
+                                    draftPlanAmounts[row.sel.key] !== undefined
+                                      ? draftPlanAmounts[row.sel.key]
+                                      : row.sel.perPersonPerDay !== undefined
+                                      ? String(row.sel.perPersonPerDay)
+                                      : ''
+                                  }
                                   onChange={e => handlePerPersonChange(row.sel.key, e.target.value)}
+                                  onBlur={() => handlePerPersonBlur(row.sel.key)}
                                   className="w-28 bg-slate-900 border border-gray-600 focus:border-gold-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
                                   placeholder="0"
                                 />
@@ -1624,16 +1712,20 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                         >
                           <span>{t('thresholdRowPrefix')}</span>
                           <input
-                            type="number"
-                            min={0}
-                            step="any"
+                            type="text"
+                            inputMode="decimal"
                             value={val}
-                            onChange={e => handleThresholdChange(lvl.level, e.target.value)}
+                            onChange={e => handleThresholdChange(lvl.level, sanitizeDecimalInput(e.target.value))}
                             onBlur={() =>
                               setDraftThresholds(prev => {
                                 if (prev[lvl.level] === undefined) return prev;
+                                const normalized = stripLeadingZerosOnBlur(prev[lvl.level]);
                                 const copy = { ...prev };
-                                delete copy[lvl.level];
+                                if (normalized === '') {
+                                  delete copy[lvl.level];
+                                } else {
+                                  copy[lvl.level] = normalized;
+                                }
                                 return copy;
                               })
                             }
@@ -2013,19 +2105,17 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <input
-                                      type="number"
-                                      min={0}
-                                      step="any"
-                                      value={draftSubAmounts[si.id] !== undefined ? draftSubAmounts[si.id] : si.perPersonPerDay}
-                                      onChange={e => handleSubAmountChange(si.id, e.target.value)}
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={draftSubAmounts[si.id] !== undefined ? draftSubAmounts[si.id] : String(si.perPersonPerDay)}
+                                      onChange={e => handleSubAmountChange(si.id, sanitizeDecimalInput(e.target.value))}
                                       onBlur={() =>
                                         setDraftSubAmounts(prev => {
                                           if (prev[si.id] === undefined) return prev;
-                                          const copy = { ...prev };
-                                          delete copy[si.id];
-                                          return copy;
+                                          return { ...prev, [si.id]: stripLeadingZerosOnBlur(prev[si.id]) };
                                         })
                                       }
+                                      placeholder="0"
                                       className="w-20 bg-slate-900 border border-gray-600 focus:border-gold-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
                                       aria-label={t('perPersonPerDayLabel')}
                                     />
@@ -2445,7 +2535,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
         {/* In-modal Confirmation Dialog */}
         {confirmState.isOpen && (
           <div className="absolute inset-0 z-[250] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm">
-            <div className="bg-slate-900 border border-red-500 rounded-xl shadow-2xl w-full max-w-sm p-5 space-y-4">
+            <div className="bg-slate-900 border border-red-500 rounded-xl shadow-2xl w-full max-w-sm max-h-full overflow-y-auto p-5 space-y-4">
               <div className="flex items-center gap-2 text-red-400 font-bold text-base">
                 <AlertTriangle size={20} />
                 <span>{t('confirm')}</span>

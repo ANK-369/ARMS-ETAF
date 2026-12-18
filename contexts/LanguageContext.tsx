@@ -1159,6 +1159,14 @@ export const dictionary: Translations = {
     en: "Crosses months",
     am: "ወር ያቋርጣል"
   },
+  crossMonthBadge: {
+    en: "Crosses months",
+    am: "ወር አቋርጧል"
+  },
+  duplicate: {
+    en: "Duplicate",
+    am: "ተመሳሳይ"
+  },
   endBeforeStartReason: {
     en: "End before start",
     am: "መጨረሻ ከመጀመሪያ በፊት"

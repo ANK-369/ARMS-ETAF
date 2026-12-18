@@ -155,6 +155,7 @@ const Store: React.FC = () => {
       baseManpower: number;
       ingredients: MealIngredient[];
   }>({ isOpen: false, day: '', baseManpower: 0, ingredients: [] });
+  const [recipeBaseManpowerText, setRecipeBaseManpowerText] = useState<string>('');
 
   const [newIngredient, setNewIngredient] = useState<{
       itemName: string;
@@ -475,10 +476,29 @@ const Store: React.FC = () => {
 
   const handlePrint = () => window.print();
 
+  const sanitizeRecipeDecimalInput = (raw: string): string => {
+      const cleaned = raw.replace(/[^\d.]/g, '');
+      const firstDot = cleaned.indexOf('.');
+      if (firstDot === -1) return cleaned;
+      return cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+  };
+
+  const stripLeadingZerosOnBlur = (raw: string): string => {
+      const trimmed = raw.trim();
+      if (trimmed === '') return '';
+      if (trimmed.includes('.')) {
+          const [intPart, decPart] = trimmed.split('.');
+          const cleanInt = intPart.replace(/^0+(?=\d)/, '') || '0';
+          return decPart === '' ? cleanInt : `${cleanInt}.${decPart}`;
+      }
+      return trimmed.replace(/^0+(?=\d)/, '') || '0';
+  };
+
   const openRecipeEditor = (day: string) => {
       const key = day;
       const existing = mealIngredients[key] || [];
       const baseM = existing.length > 0 ? existing[0].baseManpower : manpowerCount;
+      setRecipeBaseManpowerText(baseM ? String(baseM) : '');
       setRecipeModal({ isOpen: true, day: day, baseManpower: baseM, ingredients: JSON.parse(JSON.stringify(existing)) });
   };
 
@@ -709,7 +729,7 @@ const Store: React.FC = () => {
        )}
 
        {showPrintModal && createPortal(
-          <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-modal-content print-preview-modal animate-in zoom-in-95 duration-200">
+          <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-modal-content print-preview-modal animate-in zoom-in-95 duration-200 arms-modal-backdrop">
               <div className="w-full bg-military-900 border-b border-gold-500 p-4 flex justify-between items-center no-print shrink-0">
                   <h2 className="text-gold-500 font-bold text-xl flex items-center gap-2"><Printer size={24}/> {t('printMode')}</h2>
                   <div className="flex gap-3">
@@ -717,7 +737,7 @@ const Store: React.FC = () => {
                       <button onClick={handlePrint} className="px-6 py-2 bg-gold-500 hover:bg-gold-600 text-black font-bold rounded-lg shadow-lg transition flex items-center gap-2"><Printer size={18}/> {t('print')}</button>
                   </div>
               </div>
-              <div className="flex-1 w-full overflow-auto bg-gray-800 print-hide-scroll">
+              <div className="flex-1 min-h-0 w-full overflow-auto bg-gray-800 print-hide-scroll">
                   <div className="min-h-full min-w-full w-fit flex items-center justify-center p-4 md:p-8 print:p-0 print:min-h-0 print:w-full print:block">
                       <div id="printable-audit-report">
                           <ProgramPaper settings={programSettings} program={foodProgram} isEditing={false} onEdit={()=>{}} onRecipe={()=>{}} onRation={()=>{}} />
@@ -730,33 +750,35 @@ const Store: React.FC = () => {
 
        {/* --- NEW ARCHIVE MODAL --- */}
        {showArchiveModal && (
-          <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-               <div className="bg-slate-900 border border-green-500 rounded-xl shadow-2xl w-full max-w-md p-6 animate-in zoom-in-95">
-                   <h3 className="text-white font-bold text-xl mb-4 flex items-center gap-2 border-b border-gray-700 pb-2">
+          <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+               <div className="bg-slate-900 border border-green-500 rounded-xl shadow-2xl w-full max-w-md flex flex-col overflow-hidden p-6 animate-in zoom-in-95 arms-modal-panel">
+                   <h3 className="text-white font-bold text-xl mb-4 flex items-center gap-2 border-b border-gray-700 pb-2 shrink-0">
                        <Save size={24} className="text-green-500"/> {t('saveConfig')}
                    </h3>
                    
-                   <p className="text-gray-300 text-sm mb-6">{t('saveProgramConfirm')}</p> 
-                   
-                   <div className="bg-military-800 p-4 rounded-lg border border-gray-700 mb-6">
-                       <label className="flex items-center gap-3 cursor-pointer mb-4">
-                           <input type="checkbox" className="w-5 h-5 rounded accent-green-500" checked={doArchive} onChange={e => setDoArchive(e.target.checked)} />
-                           <span className="text-white font-bold text-sm">{t('archiveThisVersion')}</span>
-                       </label>
+                   <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+                       <p className="text-gray-300 text-sm mb-6">{t('saveProgramConfirm')}</p> 
                        
-                       {doArchive && (
-                           <input 
-                               type="text" 
-                               className="w-full bg-slate-900 border border-gray-600 rounded p-3 text-white text-sm focus:border-green-500 outline-none transition"
-                               placeholder={t('archiveNamePlaceholder')}
-                               value={archiveName}
-                               onChange={e => setArchiveName(e.target.value)}
-                               autoFocus
-                           />
-                       )}
+                       <div className="bg-military-800 p-4 rounded-lg border border-gray-700 mb-6">
+                           <label className="flex items-center gap-3 cursor-pointer mb-4">
+                               <input type="checkbox" className="w-5 h-5 rounded accent-green-500" checked={doArchive} onChange={e => setDoArchive(e.target.checked)} />
+                               <span className="text-white font-bold text-sm">{t('archiveThisVersion')}</span>
+                           </label>
+                           
+                           {doArchive && (
+                               <input 
+                                   type="text" 
+                                   className="w-full bg-slate-900 border border-gray-600 rounded p-3 text-white text-sm focus:border-green-500 outline-none transition"
+                                   placeholder={t('archiveNamePlaceholder')}
+                                   value={archiveName}
+                                   onChange={e => setArchiveName(e.target.value)}
+                                   autoFocus
+                               />
+                           )}
+                       </div>
                    </div>
 
-                   <div className="flex gap-3">
+                   <div className="flex gap-3 shrink-0 pt-2">
                        <button onClick={() => setShowArchiveModal(false)} className="flex-1 py-3 bg-gray-700 hover:bg-gray-600 text-white rounded-lg font-bold">{t('cancel')}</button>
                        <button onClick={handleProgramSave} className="flex-1 py-3 bg-green-600 hover:bg-green-500 text-white rounded-lg font-bold shadow-lg">{t('confirm')}</button>
                    </div>
@@ -767,21 +789,23 @@ const Store: React.FC = () => {
        {/* Modals: Receive, Recipe, Ration (Keep identical structure but use state) */}
        {/* ... Receive Modal ... */}
        {receiveModal.isOpen && receiveModal.order && (
-           <div className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-               <div className="bg-slate-900 border border-green-500 rounded-xl shadow-2xl w-full max-w-lg p-6 animate-in zoom-in-95">
-                   <div className="flex justify-between items-center mb-6 border-b border-gray-700 pb-2">
+           <div className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+               <div className="bg-slate-900 border border-green-500 rounded-xl shadow-2xl w-full max-w-lg flex flex-col overflow-hidden p-6 animate-in zoom-in-95 arms-modal-panel">
+                   <div className="flex justify-between items-center mb-6 border-b border-gray-700 pb-2 shrink-0">
                        <h3 className="text-green-400 font-bold text-xl flex items-center gap-2"><Download size={24}/> {t('receiveStock')}</h3>
                        <button onClick={() => setReceiveModal({...receiveModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button>
                    </div>
-                   <div className="bg-military-800 p-4 rounded-lg mb-6 border border-gray-700">
-                       <div className="flex justify-between items-center mb-2"><span className="text-gray-400 text-xs uppercase font-bold">{t('itemOrdered')}</span><span className="text-white font-bold">{receiveModal.order.itemName}</span></div>
-                       <div className="flex justify-between items-center"><span className="text-gray-400 text-xs uppercase font-bold">{t('reqAmount')}</span><span className="text-gold-500 font-bold">{receiveModal.order.amount} {t(receiveModal.order.measurement)}</span></div>
+                   <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+                       <div className="bg-military-800 p-4 rounded-lg mb-6 border border-gray-700">
+                           <div className="flex justify-between items-center mb-2"><span className="text-gray-400 text-xs uppercase font-bold">{t('itemOrdered')}</span><span className="text-white font-bold">{receiveModal.order.itemName}</span></div>
+                           <div className="flex justify-between items-center"><span className="text-gray-400 text-xs uppercase font-bold">{t('reqAmount')}</span><span className="text-gold-500 font-bold">{receiveModal.order.amount} {t(receiveModal.order.measurement)}</span></div>
+                       </div>
+                       <div className="space-y-4 mb-6">
+                           <div><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('actAmount')}</label><input type="number" className="w-full bg-slate-800 border-2 border-green-900/50 focus:border-green-500 rounded-lg p-3 text-white font-bold text-lg" value={receiveModal.receivedAmount} onChange={e => setReceiveModal({...receiveModal, receivedAmount: e.target.value})} autoFocus /></div>
+                           <div><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('unitPrice')}</label><input type="number" className="w-full bg-slate-800 border-2 border-gray-700 focus:border-gold-500 rounded-lg p-3 text-white" value={receiveModal.unitPrice} onChange={e => setReceiveModal({...receiveModal, unitPrice: e.target.value})} placeholder="0.00" /></div>
+                       </div>
                    </div>
-                   <div className="space-y-4 mb-8">
-                       <div><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('actAmount')}</label><input type="number" className="w-full bg-slate-800 border-2 border-green-900/50 focus:border-green-500 rounded-lg p-3 text-white font-bold text-lg" value={receiveModal.receivedAmount} onChange={e => setReceiveModal({...receiveModal, receivedAmount: e.target.value})} autoFocus /></div>
-                       <div><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('unitPrice')}</label><input type="number" className="w-full bg-slate-800 border-2 border-gray-700 focus:border-gold-500 rounded-lg p-3 text-white" value={receiveModal.unitPrice} onChange={e => setReceiveModal({...receiveModal, unitPrice: e.target.value})} placeholder="0.00" /></div>
-                   </div>
-                   <div className="flex gap-3">
+                   <div className="flex gap-3 shrink-0 pt-2">
                        <button onClick={() => setReceiveModal({...receiveModal, isOpen: false})} className="flex-1 py-3 bg-gray-700 hover:bg-gray-600 text-white rounded-lg font-bold">{t('cancel')}</button>
                        <button onClick={submitReceive} disabled={!receiveModal.receivedAmount || !receiveModal.unitPrice} className="flex-1 py-3 bg-green-600 hover:bg-green-500 text-white rounded-lg font-bold shadow-lg disabled:opacity-50 disabled:cursor-not-allowed">{t('confirm')}</button>
                    </div>
@@ -790,28 +814,28 @@ const Store: React.FC = () => {
        )}
        {/* ... Recipe Modal ... */}
        {recipeModal.isOpen && (
-           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-               <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col animate-in zoom-in-95">
-                    <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-blue-900/10"><div><h3 className="text-blue-400 font-bold text-lg flex items-center gap-2"><ChefHat size={20}/> {t('dailyRecipe')}: {t(recipeModal.day)}</h3></div><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
-                   <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
-                       <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('baseManpowerRecipe')}</label><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={recipeModal.baseManpower || ''} onChange={e => setRecipeModal({...recipeModal, baseManpower: Number(e.target.value)})} /></div>
-                        <div className="bg-black/20 p-4 rounded-lg border border-gray-700 space-y-3"><h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t('addItem')}</h4><div className="grid grid-cols-1 md:grid-cols-4 gap-3"><div className="md:col-span-1"><SmartInput collection="storeItems" field="name" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('itemName')} value={newIngredient.itemName} onChange={e => setNewIngredient({...newIngredient, itemName: e.target.value})} /></div><div><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('amount')} value={newIngredient.totalAmount} onChange={e => setNewIngredient({...newIngredient, totalAmount: e.target.value})} /></div><div><CustomSelect value={newIngredient.unit} onChange={val => setNewIngredient({...newIngredient, unit: val})} options={MEASUREMENT_OPTIONS.map(opt => ({ value: opt, label: opt === 'Others' ? t('otherMeasurement') : t(opt) }))} placeholder={t('unit')} className="w-full text-xs" /></div><div className="flex gap-2"><select aria-label={t('mealTypeLabel')} className="flex-1 bg-slate-800 border border-gray-600 rounded p-2 text-white text-xs focus:border-blue-500 outline-none" value={newIngredient.meal} onChange={e => setNewIngredient({...newIngredient, meal: e.target.value as 'all' | 'breakfast' | 'lunch' | 'dinner'})}><option value="all">{t('mealAllDay')}</option><option value="breakfast">{t('breakfast')}</option><option value="lunch">{t('lunch')}</option><option value="dinner">{t('dinner')}</option></select><button onClick={addIngredientToRecipe} className="bg-blue-600 text-white p-2 rounded hover:bg-blue-500 shrink-0"><Plus size={18}/></button></div></div></div>
+           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+               <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 arms-modal-panel">
+                    <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-blue-900/10 shrink-0"><div><h3 className="text-blue-400 font-bold text-lg flex items-center gap-2"><ChefHat size={20}/> {t('dailyRecipe')}: {t(recipeModal.day)}</h3></div><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
+                   <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
+                       <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('baseManpowerRecipe')}</label><input type="text" inputMode="numeric" placeholder="0" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={recipeBaseManpowerText} onChange={e => { const cleaned = e.target.value.replace(/[^\d]/g, ''); setRecipeBaseManpowerText(cleaned); setRecipeModal(prev => ({...prev, baseManpower: cleaned === '' ? 0 : Number(cleaned)})); }} onBlur={() => setRecipeBaseManpowerText(prev => stripLeadingZerosOnBlur(prev))} /></div>
+                        <div className="bg-black/20 p-4 rounded-lg border border-gray-700 space-y-3"><h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t('addItem')}</h4><div className="grid grid-cols-1 md:grid-cols-4 gap-3"><div className="md:col-span-1"><SmartInput collection="storeItems" field="name" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('itemName')} value={newIngredient.itemName} onChange={e => setNewIngredient({...newIngredient, itemName: e.target.value})} /></div><div><input type="text" inputMode="decimal" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('amount')} value={newIngredient.totalAmount} onChange={e => setNewIngredient({...newIngredient, totalAmount: sanitizeRecipeDecimalInput(e.target.value)})} onBlur={() => setNewIngredient(prev => ({...prev, totalAmount: stripLeadingZerosOnBlur(prev.totalAmount)}))} /></div><div><CustomSelect value={newIngredient.unit} onChange={val => setNewIngredient({...newIngredient, unit: val})} options={MEASUREMENT_OPTIONS.map(opt => ({ value: opt, label: opt === 'Others' ? t('otherMeasurement') : t(opt) }))} placeholder={t('unit')} className="w-full text-xs" /></div><div className="flex gap-2"><select aria-label={t('mealTypeLabel')} className="flex-1 bg-slate-800 border border-gray-600 rounded p-2 text-white text-xs focus:border-blue-500 outline-none" value={newIngredient.meal} onChange={e => setNewIngredient({...newIngredient, meal: e.target.value as 'all' | 'breakfast' | 'lunch' | 'dinner'})}><option value="all">{t('mealAllDay')}</option><option value="breakfast">{t('breakfast')}</option><option value="lunch">{t('lunch')}</option><option value="dinner">{t('dinner')}</option></select><button onClick={addIngredientToRecipe} className="bg-blue-600 text-white p-2 rounded hover:bg-blue-500 shrink-0"><Plus size={18}/></button></div></div></div>
                        <div className="space-y-2">{recipeModal.ingredients.map((ing, idx) => (<div key={ing.id || idx} className="flex flex-wrap justify-between items-center gap-2 bg-military-800 p-3 rounded border border-gray-700"><div className="min-w-0 flex-1"><span className="font-bold text-white">{ing.itemName}</span><div className="text-xs text-gray-400">{ing.totalAmount} {t(ing.unit)} (for {recipeModal.baseManpower} {t('people')})</div></div><div className="flex items-center gap-2 shrink-0"><select aria-label={t('mealTypeLabel')} className="bg-slate-800 border border-gray-600 rounded px-2 py-1 text-xs text-white focus:border-blue-500 outline-none" value={ing.meal || 'all'} onChange={e => { const val = e.target.value as 'all' | 'breakfast' | 'lunch' | 'dinner'; setRecipeModal(prev => ({ ...prev, ingredients: prev.ingredients.map((item, iIdx) => iIdx === idx ? { ...item, meal: val } : item) })); }}><option value="all">{t('mealAllDay')}</option><option value="breakfast">{t('breakfast')}</option><option value="lunch">{t('lunch')}</option><option value="dinner">{t('dinner')}</option></select><button onClick={() => removeIngredientFromRecipe(ing.id)} className="text-red-400 hover:text-white"><Trash2 size={16}/></button></div></div>))}</div>
                    </div>
-                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20"><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={saveRecipe} className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded font-bold shadow-lg">{t('save')}</button></div>
+                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20 shrink-0"><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={saveRecipe} className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded font-bold shadow-lg">{t('save')}</button></div>
                </div>
            </div>
        )}
        {/* ... Ration Modal ... */}
        {rationModal.isOpen && (
-           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-               <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col animate-in zoom-in-95">
-                    <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-gold-900/10"><div><h3 className="text-gold-500 font-bold text-lg flex items-center gap-2"><Utensils size={20}/> {t('issueRation')}: {t(rationModal.day)}</h3></div><button onClick={() => setRationModal({...rationModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
-                   <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
+           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+               <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 arms-modal-panel">
+                    <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-gold-900/10 shrink-0"><div><h3 className="text-gold-500 font-bold text-lg flex items-center gap-2"><Utensils size={20}/> {t('issueRation')}: {t(rationModal.day)}</h3></div><button onClick={() => setRationModal({...rationModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
+                   <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
                        <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('currentHeadcount')}</label><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={rationModal.manpower || ''} readOnly /><p className="text-xs text-gray-500 mt-1 italic">{t('calcRecipeMsg')}</p></div>
                        <div className="space-y-4"><h4 className="text-sm font-bold text-gray-400 uppercase tracking-widest border-b border-gray-700 pb-2">{t('deductList')}</h4>{rationModal.calculatedItems.map((item, idx) => (<div key={idx} className="flex justify-between items-center bg-black/20 p-3 rounded border border-gray-700"><div><span className="font-bold text-white block">{item.name}</span><span className="text-xs text-gray-500">{t(item.unit)}</span></div><div className="w-1/3"><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-right font-mono" value={item.amount} onChange={e => updateRationAmount(idx, Number(e.target.value))} /></div></div>))}</div>
                    </div>
-                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20"><button onClick={() => setRationModal({...rationModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={confirmRationDeduction} className="bg-gold-500 hover:bg-gold-600 text-black px-6 py-2 rounded font-bold shadow-lg flex items-center gap-2"><ClipboardCheck size={18}/> {t('confirmDeduct')}</button></div>
+                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20 shrink-0"><button onClick={() => setRationModal({...rationModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={confirmRationDeduction} className="bg-gold-500 hover:bg-gold-600 text-black px-6 py-2 rounded font-bold shadow-lg flex items-center gap-2"><ClipboardCheck size={18}/> {t('confirmDeduct')}</button></div>
                </div>
            </div>
        )}

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>ARMS - Auditing and Ration Management System</title>
         <!-- Favicon configurations -->
     <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png" />
@@ -62,6 +62,33 @@
         display: none;
       }
 
+      /* Shared mobile-safe popup framing (< 768px) */
+      :root {
+        --arms-modal-top-safe: calc(3.5rem + env(safe-area-inset-top, 0px));
+        --arms-modal-bottom-safe: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+      }
+      .arms-modal-backdrop {
+        height: 100vh;
+        height: 100dvh;
+        box-sizing: border-box;
+      }
+      .arms-modal-panel {
+        max-height: 100%;
+        min-height: 0;
+      }
+      @media (max-width: 767px) {
+        .arms-modal-backdrop {
+          padding-top: var(--arms-modal-top-safe) !important;
+          padding-bottom: var(--arms-modal-bottom-safe) !important;
+          padding-left: 0.5rem !important;
+          padding-right: 0.5rem !important;
+        }
+        .arms-modal-panel {
+          max-height: 100% !important;
+          min-height: 0 !important;
+        }
+      }
+
       /* --- PRINT STYLES --- */
       @media print {
         @page {
@@ -93,12 +120,14 @@
            .print-hide-scroll stayed `overflow: auto`, which together clipped
            the printed output to a single viewport's worth of content (only
            the first ~2 pages), cutting off everything after it. */
-        .print-preview-modal {
+        .print-preview-modal,
+        .arms-modal-backdrop {
           display: block !important;
           position: static !important;
           inset: auto !important;
           height: auto !important;
           min-height: 0 !important;
+          padding: 0 !important;
           overflow: visible !important;
           background: none !important;
           z-index: auto !important;

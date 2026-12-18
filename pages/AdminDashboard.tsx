@@ -3009,8 +3009,8 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
 
       {/* Credential Proving Popup Modal */}
       {showProvingModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in">
-          <div className="bg-slate-950 border border-gold-500/30 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(218,165,32,0.15)] relative">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in arms-modal-backdrop">
+          <div className="bg-slate-950 border border-gold-500/30 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(218,165,32,0.15)] relative arms-modal-panel overflow-y-auto">
             <button 
               type="button"
               onClick={() => setShowProvingModal(false)}
@@ -3092,7 +3092,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
 
       {/* State-of-the-art A4 Print Preview and Export Portal */}
       {showPrintModal && createPortal(
-        <div className="fixed inset-0 z-[100] bg-black/95 flex flex-col items-center justify-start overflow-y-auto p-4 no-print">
+        <div className="fixed inset-0 z-[100] bg-black/95 flex flex-col items-center justify-start overflow-y-auto p-4 no-print arms-modal-backdrop">
           <div className="w-full max-w-[210mm] bg-slate-900 border-b border-gold-500/30 p-4 rounded-t-2xl flex justify-between items-center shrink-0 text-white font-sans">
             <div className="flex items-center gap-2">
               <Printer size={18} className="text-gold-500 animate-pulse" />

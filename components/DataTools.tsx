@@ -96,8 +96,8 @@ const DataTools: React.FC<Props> = ({ data, sectionName, dbKey, onImportSuccess 
     <div className="flex flex-row flex-nowrap items-center gap-1 md:gap-2 bg-military-900 p-1 md:p-2 rounded-lg border border-military-700 relative z-[60] w-full md:w-auto justify-between md:justify-start overflow-visible">
       {/* CENTERED MESSAGE MODAL */}
       {msg && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-            <div className={`bg-slate-900 border-2 p-6 rounded-xl shadow-2xl max-w-md w-full flex flex-col items-center text-center ${error ? 'border-red-500' : 'border-green-500'}`}>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+            <div className={`bg-slate-900 border-2 p-6 rounded-xl shadow-2xl max-w-md w-full flex flex-col items-center text-center arms-modal-panel overflow-y-auto ${error ? 'border-red-500' : 'border-green-500'}`}>
                 <div className={`p-4 rounded-full mb-4 ${error ? 'bg-red-900/30 text-red-500' : 'bg-green-900/30 text-green-500'}`}>
                     {error ? <AlertTriangle size={48} /> : <CheckCircle size={48} />}
                 </div>

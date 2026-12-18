@@ -794,8 +794,8 @@ const Search: React.FC = () => {
 
       {/* --- GEMINI API KEY MODAL --- */}
       {showKeyModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-              <div className="bg-slate-900 border border-gold-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-white">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in arms-modal-backdrop">
+              <div className="bg-slate-900 border border-gold-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-white arms-modal-panel overflow-y-auto">
                   <div className="flex items-center gap-3 mb-4 text-gold-400 border-b border-gold-500/20 pb-3">
                       <Key size={24} className="text-gold-500" />
                       <h3 className="text-lg font-bold">

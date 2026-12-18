@@ -842,7 +842,7 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
       )}
 
       {showPrintModal && createPortal(
-          <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-preview-modal animate-in zoom-in-95 duration-200">
+          <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-preview-modal animate-in zoom-in-95 duration-200 arms-modal-backdrop">
               <div className="w-full bg-military-900 border-b border-gold-500 p-4 flex flex-col sm:flex-row justify-between items-center no-print shrink-0 gap-3">
                   <h2 className="text-gold-500 font-bold text-lg sm:text-xl flex items-center gap-2">
                       <Printer size={20} className="sm:w-[24px] sm:h-[24px]"/> {t('printPreview')}
@@ -854,7 +854,7 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
                       </button>
                   </div>
               </div>
-              <div className="flex-1 w-full overflow-auto bg-gray-800 print-hide-scroll">
+              <div className="flex-1 min-h-0 w-full overflow-auto bg-gray-800 print-hide-scroll">
                   <PrintableContent isPrintTarget={true} />
               </div>
           </div>,
@@ -1286,7 +1286,7 @@ const ManualAudit = () => {
             </div>
 
             {showPrintModal && createPortal(
-                <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-preview-modal animate-in zoom-in-95 duration-200">
+                <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-preview-modal animate-in zoom-in-95 duration-200 arms-modal-backdrop">
                     <div className="w-full bg-military-900 border-b border-gold-500 p-4 flex flex-col sm:flex-row justify-between items-center no-print shrink-0 gap-3">
                         <h2 className="text-gold-500 font-bold text-lg sm:text-xl flex items-center gap-2">
                             <Printer size={20} className="sm:w-[24px] sm:h-[24px]"/> {t('printPreview')} (Manual Audit)
@@ -1298,7 +1298,7 @@ const ManualAudit = () => {
                             </button>
                         </div>
                     </div>
-                    <div className="flex-1 w-full overflow-auto bg-gray-800 print-hide-scroll">
+                    <div className="flex-1 min-h-0 w-full overflow-auto bg-gray-800 print-hide-scroll">
                         <div id={showPrintModal ? "printable-audit-report" : undefined} className="print-modal-content text-black relative w-fit min-w-full flex flex-col items-center p-8 print:p-0 print:m-0 print:block print:w-full bg-transparent shadow-none mx-auto">
                             {(() => {
                                 const pages = (() => {
@@ -1390,8 +1390,8 @@ const ManualAudit = () => {
 
             {/* Custom Table Dialog Modal */}
             {showTableModal && (
-              <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-                <div className="bg-slate-900 border-2 border-gold-500 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-md w-full flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+              <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+                <div className="bg-slate-900 border-2 border-gold-500 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-md w-full flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 arms-modal-panel">
                   <div className="p-4 bg-military-800 border-b border-gray-700 flex items-center justify-between">
                     <h3 className="text-xl font-bold font-serif tracking-wide text-gold-100 flex items-center gap-2">
                       <TableIcon size={20} className="text-gold-500" />
@@ -1601,8 +1601,8 @@ const Calculation = () => {
                 </div>
 
                 {standardCalcOpen && (
-                    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-                        <div className="w-full max-w-sm bg-slate-900 border-2 border-gold-500 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[500px] md:h-auto max-h-[90vh]">
+                    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+                        <div className="w-full max-w-sm bg-slate-900 border-2 border-gold-500 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[500px] md:h-auto max-h-[90vh] arms-modal-panel">
                             <div className="p-4 bg-military-900 flex justify-between items-center border-b border-gray-700 shrink-0">
                                 <span className="text-gold-500 font-bold uppercase tracking-widest text-sm">{t('standardCalcTitle')}</span>
                                 <button onClick={() => setStandardCalcOpen(false)} className="text-gray-400 hover:text-white bg-white/10 rounded-full p-2"><X size={20}/></button>
@@ -2040,7 +2040,7 @@ const MarketHistoryAudit = ({ data }: { data: AppData }) => {
 
       {/* Print Modal Portal */}
       {showPrintModal && createPortal(
-        <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-preview-modal animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center print-preview-modal animate-in zoom-in-95 duration-200 arms-modal-backdrop">
           <div className="w-full bg-military-900 border-b border-gold-500 p-4 flex flex-col sm:flex-row justify-between items-center no-print shrink-0 gap-3">
             <h2 className="text-gold-500 font-bold text-lg sm:text-xl flex items-center gap-2">
               <Printer size={20} className="sm:w-[24px] sm:h-[24px]" /> {t('printPreview')} - {selectedDate}
@@ -2060,7 +2060,7 @@ const MarketHistoryAudit = ({ data }: { data: AppData }) => {
               </button>
             </div>
           </div>
-          <div className="flex-1 w-full overflow-auto bg-gray-800 print-hide-scroll">
+          <div className="flex-1 min-h-0 w-full overflow-auto bg-gray-800 print-hide-scroll">
             <PrintableContent isPrintTarget={true} />
           </div>
         </div>,

@@ -25,8 +25,8 @@ const DuplicateResolutionModal: React.FC<DuplicateResolutionModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[400] flex items-center justify-center bg-black/90 backdrop-blur-sm p-4 animate-in fade-in">
-      <div className="bg-slate-900 border-2 border-orange-500 rounded-2xl shadow-2xl max-w-md w-full flex flex-col overflow-hidden animate-in zoom-in-95">
+    <div className="fixed inset-0 z-[400] flex items-center justify-center bg-black/90 backdrop-blur-sm p-4 animate-in fade-in arms-modal-backdrop">
+      <div className="bg-slate-900 border-2 border-orange-500 rounded-2xl shadow-2xl max-w-md w-full flex flex-col overflow-y-auto animate-in zoom-in-95 arms-modal-panel">
         
         <div className="p-6 bg-orange-900/20 border-b border-orange-500/50 flex flex-col items-center text-center">
             <div className="p-4 rounded-full bg-orange-500/20 text-orange-500 mb-4 shadow-[0_0_15px_rgba(249,115,22,0.3)]">

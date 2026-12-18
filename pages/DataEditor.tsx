@@ -729,13 +729,13 @@ const DataEditor: React.FC = () => {
       )}
 
       {complexEditField && (
-          <div className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-              <div className="bg-slate-900 border border-gold-500 rounded-lg shadow-2xl w-full max-w-3xl h-[80vh] flex flex-col">
-                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-black/20">
-                      <h3 className="text-gold-500 font-bold flex items-center gap-2"><Code size={18}/> {t('jsonEditor')}: <span className="text-white">{complexEditField.key}</span></h3>
-                      <button onClick={() => setComplexEditField(null)} className="text-gray-400 hover:text-white"><X size={20}/></button>
+          <div className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+              <div className="bg-slate-900 border border-gold-500 rounded-lg shadow-2xl w-full max-w-3xl h-[80vh] flex flex-col overflow-hidden arms-modal-panel">
+                  <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-black/20 shrink-0">
+                      <h3 className="text-gold-500 font-bold flex items-center gap-2 min-w-0 truncate"><Code size={18} className="shrink-0"/> {t('jsonEditor')}: <span className="text-white truncate">{complexEditField.key}</span></h3>
+                      <button onClick={() => setComplexEditField(null)} className="text-gray-400 hover:text-white shrink-0"><X size={20}/></button>
                   </div>
-                  <div className="flex-1 p-0 overflow-hidden relative">
+                  <div className="flex-1 min-h-0 p-0 overflow-hidden relative">
                       <textarea
                         className="w-full h-full bg-slate-950 text-green-400 font-mono text-sm p-4 outline-none resize-none"
                         value={complexEditField.value}
@@ -743,8 +743,9 @@ const DataEditor: React.FC = () => {
                         spellCheck={false}
                       />
                   </div>
-                  <div className="p-4 border-t border-gray-700 flex justify-end bg-black/20">
-                      <button onClick={saveComplexEditor} className="bg-gold-500 hover:bg-gold-600 text-black font-bold py-2 px-6 rounded shadow-lg transition">{t('applyJsonChanges')}</button>
+                  <div className="px-4 py-2.5 border-t border-gray-700 flex items-center justify-end gap-2 bg-black/20 shrink-0">
+                      <button type="button" onClick={() => setComplexEditField(null)} className="px-3 py-2 text-sm text-gray-300 hover:text-white bg-slate-800/80 hover:bg-white/10 border border-gray-600 rounded font-bold whitespace-nowrap transition">{t('cancel')}</button>
+                      <button type="button" onClick={saveComplexEditor} className="bg-gold-500 hover:bg-gold-600 text-black font-bold py-2 px-4 text-sm rounded shadow-lg transition whitespace-nowrap shrink-0">{t('applyJsonChanges')}</button>
                   </div>
               </div>
           </div>
@@ -822,7 +823,7 @@ const DataEditor: React.FC = () => {
                        <AlertTriangle size={18} className="text-amber-400 shrink-0" />
                        <span className="font-bold text-sm text-white">{t('manpowerDataCheckTitle')}</span>
                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-900/50 border border-red-500/40 text-red-200 font-bold">
-                         {t('crossMonthReason')}: {manpowerIssues.crossMonthRecords.length}
+                         {t('crossMonthBadge')}: {manpowerIssues.crossMonthRecords.length}
                        </span>
                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-900/50 border border-amber-500/40 text-amber-200 font-bold">
                          {t('duplicate')}: {manpowerIssues.duplicateGroups.length}
@@ -943,14 +944,14 @@ const DataEditor: React.FC = () => {
       </main>
 
       {editingId && (
-          <div className="fixed inset-0 z-[150] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
-               <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[85vh] flex flex-col">
-                   <div className="p-5 border-b border-gray-700 flex justify-between items-center bg-military-800 rounded-t-xl">
-                       <h3 className="text-white font-bold text-lg flex items-center gap-2"><Edit size={20} className="text-blue-500"/> {t('editRecord')}</h3>
-                       <button onClick={() => { setEditingId(null); setEditForm({}); }} className="text-gray-400 hover:text-white"><X size={24}/></button>
+          <div className="fixed inset-0 z-[150] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+               <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[85vh] flex flex-col overflow-hidden arms-modal-panel">
+                   <div className="p-4 sm:p-5 border-b border-gray-700 flex justify-between items-center bg-military-800 rounded-t-xl shrink-0">
+                       <h3 className="text-white font-bold text-lg flex items-center gap-2"><Edit size={20} className="text-blue-500 shrink-0"/> {t('editRecord')}</h3>
+                       <button onClick={() => { setEditingId(null); setEditForm({}); }} className="text-gray-400 hover:text-white shrink-0"><X size={24}/></button>
                    </div>
                    
-                   <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar bg-slate-900">
+                   <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4 custom-scrollbar bg-slate-900">
                        <div className="bg-blue-900/20 border border-blue-500/30 p-3 rounded text-blue-300 text-xs flex gap-2 items-center mb-4">
                            <AlertTriangle size={16}/> {t('dbEditCaution')}
                        </div>
@@ -967,17 +968,17 @@ const DataEditor: React.FC = () => {
                        ))}
                    </div>
 
-                   <div className="p-4 border-t border-gray-700 bg-military-800 rounded-b-xl space-y-3">
+                   <div className="px-4 py-2.5 border-t border-gray-700 bg-military-800 rounded-b-xl space-y-2 shrink-0">
                        {editError && (
                            <div className="bg-red-950/70 border border-red-500/60 text-red-200 px-3 py-2 rounded text-xs font-bold flex items-center gap-2">
                                <AlertTriangle size={16} className="text-red-400 shrink-0" />
                                <span>{editError}</span>
                            </div>
                        )}
-                       <div className="flex justify-end gap-3">
-                           <button onClick={() => { setEditingId(null); setEditForm({}); setEditError(''); }} className="px-5 py-2.5 text-gray-400 hover:text-white font-bold">{t('cancel')}</button>
-                           <button onClick={handleSave} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2.5 px-8 rounded shadow-lg transition flex items-center gap-2">
-                               <Save size={18}/> {t('saveChanges')}
+                       <div className="flex items-center justify-end gap-2">
+                           <button type="button" onClick={() => { setEditingId(null); setEditForm({}); setEditError(''); }} className="px-3 py-2 text-sm text-gray-300 hover:text-white bg-slate-900/60 hover:bg-white/10 border border-gray-600 rounded font-bold whitespace-nowrap transition">{t('cancel')}</button>
+                           <button type="button" onClick={handleSave} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 text-sm rounded shadow-lg transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                               <Save size={16} className="shrink-0"/> {t('saveChanges')}
                            </button>
                        </div>
                    </div>

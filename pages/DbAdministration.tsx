@@ -1663,8 +1663,8 @@ const DbAdministration: React.FC = () => {
 
             {/* Danger Zone Credential Confirmation Popup Modal */}
             {dangerAuthAction && (
-              <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-                <div className="bg-slate-950 border border-red-500/40 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(220,38,38,0.2)] relative">
+              <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+                <div className="bg-slate-950 border border-red-500/40 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(220,38,38,0.2)] relative arms-modal-panel overflow-y-auto">
                   <button
                     type="button"
                     onClick={closeDangerAuthModal}
@@ -1748,8 +1748,8 @@ const DbAdministration: React.FC = () => {
 
             {/* Credential Proving Popup Modal */}
             {showProvingModal && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in">
-                <div className="bg-slate-950 border border-gold-500/30 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(218,165,32,0.15)] relative">
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in arms-modal-backdrop">
+                <div className="bg-slate-950 border border-gold-500/30 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(218,165,32,0.15)] relative arms-modal-panel overflow-y-auto">
                   <button 
                     type="button"
                     onClick={() => setShowProvingModal(false)}
