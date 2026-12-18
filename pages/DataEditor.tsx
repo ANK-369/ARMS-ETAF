@@ -1,11 +1,11 @@
 
 import React, { useState, useEffect } from 'react';
-import { getDB, deleteItem, updateItem, formatExpenseBuyer } from '../services/db';
+import { getDB, deleteItem, updateItem, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues } from '../services/db';
 import { AppData, Command, COMMITTEE_ROLES, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
     Trash2, Edit, Save, X, Search, CheckCircle, Users, TrendingUp, Gift, 
     ArrowRightLeft, ShoppingCart, RotateCcw, Package, ShoppingBag, Book, 
-    Database, Filter, ChevronRight, PanelLeftClose, PanelLeftOpen, Archive, Code,
+    Database, Filter, ChevronRight, ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Archive, Code,
     FileText, AlertTriangle
 } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -14,7 +14,7 @@ import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankS
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
-import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addDaysToEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
+import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, addDaysToEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
 
 const DataEditor: React.FC = () => {
   const [data, setData] = useState<AppData | null>(null);
@@ -28,6 +28,8 @@ const DataEditor: React.FC = () => {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<any>({});
+  const [editError, setEditError] = useState('');
+  const [showManpowerDiagnostics, setShowManpowerDiagnostics] = useState(true);
   const [complexEditField, setComplexEditField] = useState<{key: string, value: string} | null>(null);
 
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -73,11 +75,10 @@ const DataEditor: React.FC = () => {
 
   const handleEdit = (item: any) => {
     setEditingId(item.id);
+    setEditError('');
     const cloned = JSON.parse(JSON.stringify(item));
     if (activeCollection === 'refunds') {
       if (!('returnDate' in cloned)) cloned.returnDate = '';
-      if (!('manpowerId' in cloned)) cloned.manpowerId = '';
-      if (!('originalEndDate' in cloned)) cloned.originalEndDate = '';
     }
     setEditForm(cloned);
   };
@@ -92,11 +93,29 @@ const DataEditor: React.FC = () => {
           sanitizedForm[key] = (val === '' || val === null || val === undefined || isNaN(Number(val))) ? 0 : Number(val);
         }
       });
+      if (activeCollection === 'manpower') {
+        const err = validateManpowerDateRange(sanitizedForm.startDate, sanitizedForm.endDate);
+        if (err === 'cross_month') {
+          setEditError(t('manpowerSameMonthError'));
+          return;
+        }
+        if (err === 'end_before_start') {
+          setEditError(t('manpowerEndBeforeStartError'));
+          return;
+        }
+        if (err === 'invalid') {
+          setEditError(t('manpowerInvalidDateError'));
+          return;
+        }
+        sanitizedForm.startDate = normalizeEthiopianDateString(sanitizedForm.startDate) || sanitizedForm.startDate;
+        sanitizedForm.endDate = normalizeEthiopianDateString(sanitizedForm.endDate) || sanitizedForm.endDate;
+      }
       if (activeCollection === 'refunds') {
         if (!sanitizedForm.manpowerId || String(sanitizedForm.manpowerId).trim() === '') {
           delete sanitizedForm.manpowerId;
         }
       }
+      setEditError('');
       updateItem(activeCollection, editingId, sanitizedForm);
       setEditingId(null);
       setEditForm({});
@@ -128,7 +147,17 @@ const DataEditor: React.FC = () => {
 
   const handleInputChange = (key: string, value: any, isNumeric: boolean) => {
       // Store raw input as-is while typing so numeric inputs can be emptied without snapping back to 0 immediately
-      setEditForm((prev: any) => ({ ...prev, [key]: value }));
+      setEditForm((prev: any) => {
+        const next = { ...prev, [key]: value };
+        if (activeCollection === 'manpower' && (key === 'startDate' || key === 'endDate')) {
+          const err = validateManpowerDateRange(next.startDate, next.endDate);
+          if (err === 'cross_month') setEditError(t('manpowerSameMonthError'));
+          else if (err === 'end_before_start') setEditError(t('manpowerEndBeforeStartError'));
+          else if (err === 'invalid') setEditError(t('manpowerInvalidDateError'));
+          else setEditError('');
+        }
+        return next;
+      });
   };
 
   const openComplexEditor = (key: string) => {
@@ -303,14 +332,9 @@ const DataEditor: React.FC = () => {
       
       if (activeCollection === 'committeeMembers') return true;
 
-      // MANPOWER: Check Overlap regardless of status
-      // Show if ANY part of their service falls within the selected month
+      // MANPOWER: Single-month ownership
       if (activeCollection === 'manpower') {
-          const monthStart = `${targetPrefix}-01`;
-          const daysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
-          const monthEnd = `${targetPrefix}-${daysInMonth.toString().padStart(2, '0')}`;
-          // Overlap Logic: (StartA <= EndB) and (EndA >= StartB)
-          return item.startDate <= monthEnd && item.endDate >= monthStart;
+          return isManpowerInMonth(item, selectedYear, selectedMonth);
       }
 
       // TRANSFERS (Financial): Check Month Name Match
@@ -333,6 +357,24 @@ const DataEditor: React.FC = () => {
   const filteredItems = items.filter(item => 
     JSON.stringify(item).toLowerCase().includes(query.toLowerCase())
   );
+
+  const manpowerIssues = activeCollection === 'manpower'
+    ? analyzeManpowerIssues(data.manpower || [])
+    : { crossMonthRecords: [], duplicateGroups: [] };
+
+  const formatMonthKeyLabel = (ym: string) => {
+    const parts = ym.split('-');
+    if (parts.length !== 2) return ym;
+    const mIdx = parseInt(parts[1], 10) - 1;
+    const mLabel = language === 'am' ? ETHIOPIAN_MONTHS_AMHARIC[mIdx] : ETHIOPIAN_MONTHS[mIdx];
+    return mLabel ? `${mLabel} ${parts[0]}` : ym;
+  };
+
+  const getIssueReasonLabel = (reason: 'cross_month' | 'end_before_start' | 'invalid') => {
+    if (reason === 'cross_month') return t('crossMonthReason');
+    if (reason === 'end_before_start') return t('endBeforeStartReason');
+    return t('invalidDateReason');
+  };
 
   const activeCollectionLabel = COLLECTIONS.find(c => c.key === activeCollection)?.label || activeCollection;
 
@@ -499,20 +541,19 @@ const DataEditor: React.FC = () => {
       if (key === 'returnDate' || key === 'originalEndDate' || (key === 'endDate' && activeCollection === 'committeeMembers')) {
           if (editForm[key]) {
               return (
-                  <div className="flex items-start gap-2">
-                      <div className="flex-1 min-w-0">
-                          <EthiopianDatePicker
-                              value={editForm[key]}
-                              onChange={val => handleInputChange(key, val, false)}
-                          />
-                      </div>
+                  <div className="space-y-2">
+                      <EthiopianDatePicker
+                          value={editForm[key]}
+                          onChange={val => handleInputChange(key, val, false)}
+                      />
                       <button
                           type="button"
                           onClick={() => handleInputChange(key, '', false)}
-                          title={t('clearReturnDate')}
-                          className="mt-1 p-3 bg-slate-800 hover:bg-red-900/40 border border-gray-600 hover:border-red-500/50 text-gray-300 hover:text-red-300 rounded transition shrink-0"
+                          title={key === 'returnDate' ? t('clearReturnDate') : t('clearDate')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-red-900/40 border border-gray-600 hover:border-red-500/50 text-gray-300 hover:text-red-300 rounded text-xs font-bold transition"
                       >
-                          <X size={16} />
+                          <X size={14} />
+                          <span>{key === 'returnDate' ? t('clearReturnDate') : t('clearDate')}</span>
                       </button>
                   </div>
               );
@@ -770,6 +811,100 @@ const DataEditor: React.FC = () => {
           </header>
 
           <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar">
+               {activeCollection === 'manpower' && (
+                 <div className="mb-6 bg-military-900 border border-amber-500/40 rounded-xl overflow-hidden shadow-lg">
+                   <button
+                     type="button"
+                     onClick={() => setShowManpowerDiagnostics(prev => !prev)}
+                     className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-amber-950/30 hover:bg-amber-950/50 transition text-left"
+                   >
+                     <div className="flex items-center gap-2 flex-wrap">
+                       <AlertTriangle size={18} className="text-amber-400 shrink-0" />
+                       <span className="font-bold text-sm text-white">{t('manpowerDataCheckTitle')}</span>
+                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-900/50 border border-red-500/40 text-red-200 font-bold">
+                         {t('crossMonthReason')}: {manpowerIssues.crossMonthRecords.length}
+                       </span>
+                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-900/50 border border-amber-500/40 text-amber-200 font-bold">
+                         {t('duplicate')}: {manpowerIssues.duplicateGroups.length}
+                       </span>
+                     </div>
+                     {showManpowerDiagnostics ? <ChevronUp size={18} className="text-gray-400 shrink-0" /> : <ChevronDown size={18} className="text-gray-400 shrink-0" />}
+                   </button>
+
+                   {showManpowerDiagnostics && (
+                     <div className="p-4 space-y-4 border-t border-white/10">
+                       <div>
+                         <h4 className="text-xs font-bold uppercase tracking-wider text-red-300 mb-2">
+                           {t('crossMonthRecordsTitle')} ({manpowerIssues.crossMonthRecords.length})
+                         </h4>
+                         {manpowerIssues.crossMonthRecords.length === 0 ? (
+                           <p className="text-xs text-green-400/90">{t('noCrossMonthFound')}</p>
+                         ) : (
+                           <div className="space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
+                             {manpowerIssues.crossMonthRecords.map(({ member, reason }) => (
+                               <div key={`cross-${member.id}`} className="bg-slate-900/80 border border-red-500/30 rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                 <div className="min-w-0">
+                                   <div className="flex items-center gap-2 flex-wrap">
+                                     <span className="font-bold text-white">{member.firstName} {member.lastName}</span>
+                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-900/60 text-red-200 font-bold">{getIssueReasonLabel(reason)}</span>
+                                   </div>
+                                   <div className="text-gray-400 font-mono text-[11px] mt-0.5">
+                                     {member.startDate || '--'} → {member.endDate || '--'} • {Number(member.amount || 0).toLocaleString()} {t('birr')} • ID: {member.id}
+                                   </div>
+                                 </div>
+                                 <div className="flex items-center gap-1.5 shrink-0">
+                                   <button type="button" onClick={() => handleEdit(member)} className="px-2.5 py-1 bg-blue-900/40 hover:bg-blue-700 text-blue-200 rounded font-bold flex items-center gap-1 transition">
+                                     <Edit size={12} /> {t('edit')}
+                                   </button>
+                                   <button type="button" onClick={() => requestDelete(member.id)} className="px-2.5 py-1 bg-red-900/40 hover:bg-red-700 text-red-200 rounded font-bold flex items-center gap-1 transition">
+                                     <Trash2 size={12} /> {t('delete')}
+                                   </button>
+                                 </div>
+                               </div>
+                             ))}
+                           </div>
+                         )}
+                       </div>
+
+                       <div className="border-t border-white/10 pt-3">
+                         <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">
+                           {t('possibleDuplicatesTitle')} ({manpowerIssues.duplicateGroups.length})
+                         </h4>
+                         {manpowerIssues.duplicateGroups.length === 0 ? (
+                           <p className="text-xs text-green-400/90">{t('noDuplicatesFound')}</p>
+                         ) : (
+                           <div className="space-y-3 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
+                             {manpowerIssues.duplicateGroups.map((group, gIdx) => (
+                               <div key={`dup-${group.monthKey}-${gIdx}`} className="bg-slate-900/80 border border-amber-500/30 rounded-lg p-2.5 space-y-1.5">
+                                 <div className="flex items-center justify-between text-xs border-b border-white/5 pb-1">
+                                   <span className="font-bold text-amber-300">{group.fullName}</span>
+                                   <span className="font-mono text-[11px] text-gray-400">{formatMonthKeyLabel(group.monthKey)} ({group.members.length})</span>
+                                 </div>
+                                 {group.members.map((member) => (
+                                   <div key={`dup-item-${member.id}`} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs py-1">
+                                     <div className="text-gray-300 font-mono text-[11px]">
+                                       {member.startDate || '--'} → {member.endDate || '--'} • {t(member.type)} • {Number(member.amount || 0).toLocaleString()} {t('birr')} • ID: {member.id}
+                                     </div>
+                                     <div className="flex items-center gap-1.5 shrink-0">
+                                       <button type="button" onClick={() => handleEdit(member)} className="px-2 py-1 bg-blue-900/40 hover:bg-blue-700 text-blue-200 rounded font-bold flex items-center gap-1 transition">
+                                         <Edit size={12} /> {t('edit')}
+                                       </button>
+                                       <button type="button" onClick={() => requestDelete(member.id)} className="px-2 py-1 bg-red-900/40 hover:bg-red-700 text-red-200 rounded font-bold flex items-center gap-1 transition">
+                                         <Trash2 size={12} /> {t('delete')}
+                                       </button>
+                                     </div>
+                                   </div>
+                                 ))}
+                               </div>
+                             ))}
+                           </div>
+                         )}
+                       </div>
+                     </div>
+                   )}
+                 </div>
+               )}
+
                {filteredItems.length === 0 ? (
                    <div className="h-full flex flex-col items-center justify-center text-gray-500 opacity-60">
                        <Filter size={64} className="mb-4"/>
@@ -820,7 +955,9 @@ const DataEditor: React.FC = () => {
                            <AlertTriangle size={16}/> {t('dbEditCaution')}
                        </div>
 
-                       {Object.keys(editForm).map((key) => (
+                       {Object.keys(editForm)
+                           .filter((key) => !(activeCollection === 'refunds' && (key === 'manpowerId' || key === 'originalEndDate')))
+                           .map((key) => (
                            <div key={key} className="space-y-1">
                                <label className="text-xs text-gray-400 font-bold uppercase ml-1 block">
                                    {getFieldLabel(key, activeCollection)}
@@ -830,11 +967,19 @@ const DataEditor: React.FC = () => {
                        ))}
                    </div>
 
-                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-military-800 rounded-b-xl">
-                       <button onClick={() => { setEditingId(null); setEditForm({}); }} className="px-5 py-2.5 text-gray-400 hover:text-white font-bold">{t('cancel')}</button>
-                       <button onClick={handleSave} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2.5 px-8 rounded shadow-lg transition flex items-center gap-2">
-                           <Save size={18}/> {t('saveChanges')}
-                       </button>
+                   <div className="p-4 border-t border-gray-700 bg-military-800 rounded-b-xl space-y-3">
+                       {editError && (
+                           <div className="bg-red-950/70 border border-red-500/60 text-red-200 px-3 py-2 rounded text-xs font-bold flex items-center gap-2">
+                               <AlertTriangle size={16} className="text-red-400 shrink-0" />
+                               <span>{editError}</span>
+                           </div>
+                       )}
+                       <div className="flex justify-end gap-3">
+                           <button onClick={() => { setEditingId(null); setEditForm({}); setEditError(''); }} className="px-5 py-2.5 text-gray-400 hover:text-white font-bold">{t('cancel')}</button>
+                           <button onClick={handleSave} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2.5 px-8 rounded shadow-lg transition flex items-center gap-2">
+                               <Save size={18}/> {t('saveChanges')}
+                           </button>
+                       </div>
                    </div>
                </div>
           </div>

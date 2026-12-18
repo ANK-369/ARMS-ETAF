@@ -1122,6 +1122,166 @@ export const dictionary: Translations = {
     en: "No matching members found.",
     am: "ተዛማጅ አባል አልተገኘም።"
   },
+  manpowerSameMonthError: {
+    en: "Start date and end date must be in the same month and year.",
+    am: "የመጀመሪያ ቀን እና የሚያበቃበት ቀን በአንድ ወር እና ዓመት ውስጥ መሆን አለባቸው።"
+  },
+  manpowerEndBeforeStartError: {
+    en: "End date cannot be before start date.",
+    am: "የሚያበቃበት ቀን ከመጀመሪያው ቀን በፊት መሆን አይችልም።"
+  },
+  manpowerInvalidDateError: {
+    en: "Please enter valid Ethiopian start and end dates.",
+    am: "እባክዎ ትክክለኛ የመጀመሪያ እና የሚያበቃበት ቀን ያስገቡ።"
+  },
+  manpowerDataCheckTitle: {
+    en: "Manpower Date & Duplicate Check",
+    am: "የሰው ኃይል ቀን እና ድግግሞሽ ማረጋገጫ"
+  },
+  crossMonthRecordsTitle: {
+    en: "Records crossing two months or invalid dates",
+    am: "ሁለት ወራትን የሚያቋርጡ ወይም የተሳሳተ ቀን ያላቸው መዝገቦች"
+  },
+  possibleDuplicatesTitle: {
+    en: "Possible duplicate manpower records (same name in same month)",
+    am: "ሊደጋገሙ የሚችሉ የሰው ኃይል መዝገቦች (በአንድ ወር ውስጥ ተመሳሳይ ስም)"
+  },
+  noCrossMonthFound: {
+    en: "No records crossing two months.",
+    am: "ሁለት ወራትን የሚያቋርጥ መዝገብ የለም።"
+  },
+  noDuplicatesFound: {
+    en: "No duplicate manpower records in the same month.",
+    am: "በአንድ ወር ውስጥ የተደጋገመ የሰው ኃይል መዝገብ የለም።"
+  },
+  crossMonthReason: {
+    en: "Crosses months",
+    am: "ወር ያቋርጣል"
+  },
+  endBeforeStartReason: {
+    en: "End before start",
+    am: "መጨረሻ ከመጀመሪያ በፊት"
+  },
+  invalidDateReason: {
+    en: "Invalid/missing date",
+    am: "ያልተስተካከለ ቀን"
+  },
+  reviewInDataEditor: {
+    en: "Review & Fix in Data Editor",
+    am: "በመረጃ አርታዒ ውስጥ ይመልከቱና ያስተካክሉ"
+  },
+  manpowerIssuesFoundBanner: {
+    en: "Detected {cross} cross-month record(s) and {dup} possible duplicate(s) in existing data. Review and correct them manually.",
+    am: "በነባር መረጃ ውስጥ {cross} ወር የሚያቋርጡ እና {dup} ሊደጋገሙ የሚችሉ መዝገቦች ተገኝተዋል። እባክዎ እራስዎ ይመልከቱና ያስተካክሉ።"
+  },
+  clearDate: {
+    en: "Clear date",
+    am: "ቀኑን አጥፋ"
+  },
+  entriesCount: {
+    en: "{count} entries",
+    am: "{count} መዝገቦች"
+  },
+  priceChangePercentAxis: {
+    en: "Price change (%)",
+    am: "የዋጋ ለውጥ (%)"
+  },
+  dateMonthDayAxis: {
+    en: "Date (month/day)",
+    am: "ቀን (ወር/ቀን)"
+  },
+  expenseCategoryAxis: {
+    en: "Expense category",
+    am: "የወጪ አይነት"
+  },
+  incomeSourceAxis: {
+    en: "Income source",
+    am: "የገቢ ምንጭ"
+  },
+  budgetBasedTitle: {
+    en: "Budget-based",
+    am: "ከበጀት አንጻር"
+  },
+  calculatedFromFunds: {
+    en: "Calculated from funds",
+    am: "ከገንዘብ የተሰላ"
+  },
+  weeklyBudgetLabel: {
+    en: "Weekly budget",
+    am: "ሳምንታዊ በጀት"
+  },
+  dailyBudgetLabel: {
+    en: "Daily budget",
+    am: "ዕለታዊ በጀት"
+  },
+  daysAtDailyBudgetLabel: {
+    en: "Days the cash in hand lasts",
+    am: "በእጅ ያለ ገንዘብ የሚቆይበት ቀን"
+  },
+  programBasedTitle: {
+    en: "Food program-based",
+    am: "ከምግብ ፕሮግራም አንጻር"
+  },
+  calculatedFromProgram: {
+    en: "Calculated from food program",
+    am: "ከምግብ ፕሮግራም የተሰላ"
+  },
+  weeklyProgramCostLabel: {
+    en: "Weekly program cost",
+    am: "ሳምንታዊ የፕሮግራም ወጪ"
+  },
+  dailyProgramAvgLabel: {
+    en: "Daily program avg",
+    am: "ዕለታዊ ፕሮግራም"
+  },
+  daysCoveredByStockLabel: {
+    en: "Days covered by stock",
+    am: "በስቶር የሚሸፈን ቀን"
+  },
+  daysFedCashPlusStockLabel: {
+    en: "Days fed (cash + stock)",
+    am: "በገንዘብ + ስቶር የሚያስመግብ ቀን"
+  },
+  untilEndOfMonthLabel: {
+    en: "Until end of month",
+    am: "እስከ ወሩ መጨረሻ"
+  },
+  missingIngredientPricesNote: {
+    en: "{count} ingredients have no price",
+    am: "{count} ንጥረ ነገሮች ዋጋ የላቸውም"
+  },
+  noRecipesEnteredMsg: {
+    en: "No food recipes entered",
+    am: "የምግብ ሬሲፒ አልተሞላም"
+  },
+  comparisonSectionTitle: {
+    en: "Comparison",
+    am: "ንጽጽር"
+  },
+  fullMonthComparisonLabel: {
+    en: "Full month",
+    am: "ለሙሉ ወር"
+  },
+  remainingDaysComparisonLabel: {
+    en: "Remaining days",
+    am: "ለቀሩት ቀናት"
+  },
+  incomeShortLabel: {
+    en: "Income",
+    am: "ገቢ"
+  },
+  programShortLabel: {
+    en: "Program",
+    am: "ፕሮግራም"
+  },
+  resourcesShortLabel: {
+    en: "Resources",
+    am: "ሀብት"
+  },
+  needShortLabel: {
+    en: "Need",
+    am: "ፍላጎት"
+  },
 };
 
 type LanguageContextType = {

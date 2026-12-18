@@ -4,7 +4,7 @@ import {
   CheckCircle, Info, KeyRound
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { saveDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, verifyPassword, getStoredSecurityQuestion, verifySecurityAnswer, resetPasswordDirectly, sanitizeSharedData } from '../services/db';
+import { saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, verifyPassword, getStoredSecurityQuestion, verifySecurityAnswer, resetPasswordDirectly, sanitizeSharedData } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, findFilesBySecretKey, isSameMonthFolder } from '../services/githubService';
 import { getCurrentEthiopianDate } from '../services/ethiopianDate';
 import { decodeAccessKey, isAccessKey } from '../services/accessKey';
@@ -64,7 +64,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
           const { data } = await fetchFromGitHub();
           if (data) {
             // Save fetched data to local DB, skip triggering another push to avoid redundancy
-            saveDB(data, true); 
+            saveDB(prepareIncomingMasterDB(data, false), true, true); 
             console.log("Fresh Start: Synced from GitHub");
           }
         } catch (err) {
@@ -225,7 +225,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         saveGitHubConfig({ ...tempConfig, enabled: false });
       } else if (data) {
         // Successfully pulled database! Override local state
-        saveDB(data, true);
+        saveDB(prepareIncomingMasterDB(data, false), true, true);
         
         // Save GitHub configuration as enabled
         saveGitHubConfig(tempConfig);

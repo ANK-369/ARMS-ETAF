@@ -9,9 +9,9 @@ import {
   Printer, ArrowDownLeft, ArrowUpRight, Ban, Check, ShieldAlert, Menu, X, Settings, Trash2, Clock, FileDown
 } from 'lucide-react';
 import { 
-  getDB, saveDB, getStoredUsername, getStoredAdminUsername, verifyPassword, resetPasswordDirectly,
+  getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyPassword, resetPasswordDirectly,
   getStoredSecurityQuestion, updateStoredCredentials, updateSecurityQuestion, updateAdminCredentialsDirectly,
-  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence
+  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence, isManpowerInMonth
 } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, listUserBackups, getFolderName, getLegacyFolderName, autoDetectGitHubPath, listAllRepositoryBackups, RepoFileDetail } from '../services/githubService';
 import { analyzeData, chatWithAI, stripMarkdown } from '../services/geminiService';
@@ -240,7 +240,11 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
           const sourceTag = backup.filename.replace('.json', '').toUpperCase();
           
           if (Array.isArray(data.manpower)) {
-            mergedDb.manpower.push(...data.manpower.map(m => ({ ...m, description: m.description ? `${m.description} (${sourceTag})` : `(${sourceTag})` })));
+            mergedDb.manpower.push(
+              ...data.manpower
+                .filter(m => isManpowerInMonth(m, year, month))
+                .map(m => ({ ...m, description: m.description ? `${m.description} (${sourceTag})` : `(${sourceTag})` }))
+            );
           }
           if (Array.isArray(data.incomeItems)) {
             mergedDb.incomeItems.push(...data.incomeItems.map(i => ({ ...i, description: i.description ? `${i.description} (${sourceTag})` : `(${sourceTag})` })));
@@ -280,6 +284,9 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
                 mergedDb.committeeMembers!.push({ ...cm });
               }
             });
+          }
+          if (data.committeeRoleMode === 'strict') {
+            mergedDb.committeeRoleMode = 'strict';
           }
         }
       }
@@ -501,7 +508,8 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
         saveGitHubConfig(updated);
         setGhConfig(updated);
         
-        saveDB(remoteDbData, true);
+        const isDifferentPath = provingPath !== ghConfig.path;
+        saveDB(prepareIncomingMasterDB(remoteDbData, isDifferentPath), true, true);
         
         setGithubMessage(language === 'en' 
           ? "Credentials successfully verified! Loaded remote database." 
@@ -552,8 +560,9 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
       }
       const { data, error } = await fetchFromGitHub();
       if (data) {
-        saveDB(data, true);
-        setLiveDb(data);
+        const dbToSave = prepareIncomingMasterDB(data, false);
+        saveDB(dbToSave, true, true);
+        setLiveDb(dbToSave);
         setGithubMessage(language === 'en' ? "Ledger downloaded and synchronized successfully!" : "የክላውድ መዝገብ በተሳካ ሁኔታ ወርዷል!");
       } else if (error) {
         setGithubMessage(`${language === 'en' ? 'Sync Failed' : 'ማመሳሰል አልተሳካም'}: ${error}`);

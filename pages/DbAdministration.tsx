@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getDB, saveDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, readPersistentCommitteeMembers, readPersistentCommitteeRoleMode } from '../services/db';
+import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub } from '../services/githubService';
 import { downloadFile, parseImportFile } from '../services/dataTransfer';
 import { generateAccessKey, decodeAccessKey, isAccessKey, getShareId } from '../services/accessKey';
@@ -103,15 +103,10 @@ const DbAdministration: React.FC = () => {
         setMsg(language === 'en' ? "Creating new custom path on GitHub..." : "አዲስ የፋይል መንገድ GitHub ላይ በመፍጠር ላይ...");
         
         try {
+            const existingDb = getDB();
             const freshDb = createEmptyDatabase();
-            const existingMembers = readPersistentCommitteeMembers();
-            if (existingMembers && existingMembers.length > 0) {
-                freshDb.committeeMembers = existingMembers;
-            }
-            const existingRoleMode = readPersistentCommitteeRoleMode();
-            if (existingRoleMode) {
-                freshDb.committeeRoleMode = existingRoleMode;
-            }
+            freshDb.committeeMembers = Array.isArray(existingDb.committeeMembers) ? existingDb.committeeMembers : [];
+            freshDb.committeeRoleMode = existingDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
 
             // Force save config locally to this new path
             const updated = { ...ghConfig, path: tPath, enabled: true };
@@ -120,7 +115,7 @@ const DbAdministration: React.FC = () => {
             setInitialConfig(updated);
             
             // Save empty database state locally
-            saveDB(freshDb, true);
+            saveDB(freshDb, true, true);
 
             // Push empty database to this path
             const res = await pushToGitHub(freshDb, tPath, true);
@@ -155,14 +150,9 @@ const DbAdministration: React.FC = () => {
         setGhConfig(updated);
         setInitialConfig(updated);
         
-        const dbToSave = { ...remoteData };
-        if (!Array.isArray(dbToSave.committeeMembers) || dbToSave.committeeMembers.length === 0) {
-            const existingMembers = readPersistentCommitteeMembers();
-            if (existingMembers && existingMembers.length > 0) {
-                dbToSave.committeeMembers = existingMembers;
-            }
-        }
-        saveDB(dbToSave, true);
+        const isDifferentPath = tPath !== ghConfig.path;
+        const dbToSave = prepareIncomingMasterDB(remoteData, isDifferentPath);
+        saveDB(dbToSave, true, true);
         
         setMsg(language === 'en' ? "Data retrieved and loaded successfully!" : "ክላውድ ዳታው በትክክል ተጭኗል!");
         setError(false);
@@ -846,14 +836,9 @@ const DbAdministration: React.FC = () => {
                 setGhConfig(updated);
                 
                 // Load and pull data
-                const dbToSave = { ...remoteDbData };
-                if (!Array.isArray(dbToSave.committeeMembers) || dbToSave.committeeMembers.length === 0) {
-                    const existingMembers = readPersistentCommitteeMembers();
-                    if (existingMembers && existingMembers.length > 0) {
-                        dbToSave.committeeMembers = existingMembers;
-                    }
-                }
-                saveDB(dbToSave, true);
+                const isDifferentPath = provingPath !== ghConfig.path;
+                const dbToSave = prepareIncomingMasterDB(remoteDbData, isDifferentPath);
+                saveDB(dbToSave, true, true);
                 
                 setMsg(language === 'en' 
                     ? "Credentials successfully verified! Loaded remote database." 
@@ -902,14 +887,8 @@ const DbAdministration: React.FC = () => {
         }
         const { data, error } = await fetchFromGitHub(targetPath, true);
         if (data) {
-            const dbToSave = { ...data };
-            if (!Array.isArray(dbToSave.committeeMembers) || dbToSave.committeeMembers.length === 0) {
-                const existingMembers = readPersistentCommitteeMembers();
-                if (existingMembers && existingMembers.length > 0) {
-                    dbToSave.committeeMembers = existingMembers;
-                }
-            }
-            saveDB(dbToSave, true); 
+            const dbToSave = prepareIncomingMasterDB(data, false);
+            saveDB(dbToSave, true, true); 
             setMsg(t('restoreSuccess'));
             setError(false);
             setTimeout(() => window.location.reload(), 1500);
@@ -987,7 +966,7 @@ const DbAdministration: React.FC = () => {
         if (!file) return;
         parseImportFile(file, (json) => {
             if (json && typeof json === 'object') {
-                saveDB(json as AppData, true);
+                saveDB(prepareIncomingMasterDB(json as AppData, false), true, true);
                 window.location.reload();
             } else {
                 setMsg(t('invalidBackup'));

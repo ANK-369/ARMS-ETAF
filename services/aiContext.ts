@@ -6,6 +6,7 @@
 
 import { AppData, ManpowerType } from '../types';
 import { ETHIOPIAN_MONTHS, isSameMonth, getCurrentEthiopianDate } from './ethiopianDate';
+import { isManpowerInMonth } from './db';
 
 export interface AIContextMeta {
   selectedMonth?: string;
@@ -256,11 +257,8 @@ export function buildAIContext(db: AppData, meta?: AIContextMeta): AIContextPayl
   };
 
   // --- MONTHLY SUMMARY CALCULATIONS (Matching Home.tsx exact formulas) ---
-  // Manpower active in month (overlap: start <= monthEnd && end >= monthStart)
-  const monthlyManpower = computedManpower.filter(m => {
-    if (!m.startDate || !m.endDate) return true;
-    return m.startDate <= monthEnd && m.endDate >= monthStart;
-  });
+  // Manpower belonging to selected month (Single-month ownership)
+  const monthlyManpower = computedManpower.filter(m => isManpowerInMonth(m as any, selYear, selMonth));
   const manpowerIncomeTotal = monthlyManpower.reduce((acc, m) => acc + m.contributionAmount, 0);
 
   // Income items in month

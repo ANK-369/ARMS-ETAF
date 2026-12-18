@@ -5,7 +5,7 @@ import {
   ShieldCheck, Database, Book, Download, Upload, Package, PanelLeftClose, 
   PanelLeftOpen, ChevronRight, Plane, Activity, X, Globe, Edit3
 } from 'lucide-react';
-import { getDB, saveDB } from '../services/db';
+import { getDB, saveDB, prepareIncomingMasterDB } from '../services/db';
 import { downloadFile } from '../services/dataTransfer';
 import { AppData } from '../types';
 import ConfirmDialog from './ConfirmDialog';
@@ -253,7 +253,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
                      return;
                 }
 
-                saveDB(json as AppData);
+                saveDB(prepareIncomingMasterDB(json as AppData, false), false, true);
                 // Force reload to apply new DB, auth state will persist via localStorage
                 window.location.reload();
             } else {

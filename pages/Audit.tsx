@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { getDB, formatExpenseBuyer, isManpowerOnAbsence, isRefundForManpower, getCurrentCommitteeMemberByRole } from '../services/db';
+import { getDB, formatExpenseBuyer, isManpowerOnAbsence, isRefundForManpower, getCurrentCommitteeMemberByRole, isManpowerInMonth, normalizeEthiopianDateString } from '../services/db';
 import { AppData, ManpowerType, Command, GitHubConfig, Manpower, CommitteeMember } from '../types';
 import { 
   Printer, Trash2, Settings, FileText,
@@ -139,55 +139,60 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
   };
 
   // --- MANPOWER LOGIC REVISED ---
-  // 1. Filter: Show personnel belonging to the selected month (Overlap logic)
-  const monthStart = `${filterYear}-${filterMonth}-01`;
-  const monthEnd = `${filterYear}-${filterMonth}-30`; 
+  // 1. Filter: Show personnel belonging to the selected month (Single-month ownership)
+  const filterYM = `${filterYear.toString().padStart(4, '0')}-${filterMonth.toString().padStart(2, '0')}`;
+  const daysInFilterMonth = getDaysInEthiopianMonth(filterYear, filterMonth);
+  const monthStart = `${filterYM}-01`;
+  const monthEnd = `${filterYM}-${daysInFilterMonth.toString().padStart(2, '0')}`;
   
-  const relevantManpower = data.manpower.filter(m => {
-      // Basic Overlap Check: Start <= MonthEnd AND End >= MonthStart
-      return m.startDate <= monthEnd && m.endDate >= monthStart;
-  });
+  const relevantManpower = data.manpower.filter(m => isManpowerInMonth(m, filterYear, filterMonth));
 
   // 2. Status: Determine Active/Inactive based on CURRENT DAY (Real-time)
   const currentEth = getCurrentEthiopianDate();
-  const currentDay = parseInt(currentEth.split('-')[2]) || 30; // 1-30
+  const rawCurrentDay = parseInt(currentEth.split('-')[2], 10) || daysInFilterMonth; // 1-30
+  const currentDay = Math.min(rawCurrentDay, daysInFilterMonth);
   
   // Determine if Selected Month is in the Future
   const [currY, currM] = currentEth.split('-');
-  const isFutureMonth = (parseInt(filterYear) > parseInt(currY)) || (parseInt(filterYear) === parseInt(currY) && parseInt(filterMonth) > parseInt(currM));
+  const isFutureMonth = (parseInt(filterYear, 10) > parseInt(currY, 10)) || (parseInt(filterYear, 10) === parseInt(currY, 10) && parseInt(filterMonth, 10) > parseInt(currM, 10));
 
   // Helper: Get Effective Start/End days for THIS selected month
   const getEffectiveRange = (m: Manpower) => {
-      const [sY, sM, sD] = m.startDate.split('-');
-      const [eY, eM, eD] = m.endDate.split('-');
+      const normStart = normalizeEthiopianDateString(m.startDate);
+      const normEnd = normalizeEthiopianDateString(m.endDate);
 
       let startDay = 1;
-      let endDay = 30;
+      let endDay = daysInFilterMonth;
 
       // If started in this month/year, use specific day. Otherwise (started prev), use 1.
-      if (sY === filterYear && sM === filterMonth) {
-          startDay = parseInt(sD);
-      } else if (m.startDate > monthStart) {
-          // Should not happen due to overlap filter, but safe guard
-          startDay = 31; // Inactive
+      if (normStart) {
+          const [sY, sM, sD] = normStart.split('-');
+          if (`${sY}-${sM}` === filterYM) {
+              startDay = parseInt(sD, 10) || 1;
+          } else if (normStart > monthStart) {
+              startDay = daysInFilterMonth + 1; // Inactive
+          }
       }
 
-      // If ends in this month/year, use specific day. Otherwise (ends future), use 30.
-      if (eY === filterYear && eM === filterMonth) {
-          endDay = parseInt(eD);
-      } else if (m.endDate < monthEnd) {
-          // Ends before this month? overlap filter handles it, but logic:
-          endDay = 0; // Inactive
+      // If ends in this month/year, use specific day. Otherwise (ends future), use daysInFilterMonth.
+      if (normEnd) {
+          const [eY, eM, eD] = normEnd.split('-');
+          if (`${eY}-${eM}` === filterYM) {
+              endDay = parseInt(eD, 10) || daysInFilterMonth;
+          } else if (normEnd < monthEnd) {
+              endDay = 0; // Inactive
+          }
       }
 
       return { startDay, endDay };
   };
 
-  const targetDate = `${filterYear}-${filterMonth}-${currentDay.toString().padStart(2, '0')}`;
+  const targetDate = `${filterYM}-${currentDay.toString().padStart(2, '0')}`;
   const isManpowerActive = (m: Manpower) => {
       if (isFutureMonth) return true; // Everyone is considered active in future months (until proven otherwise)
       if (isManpowerOnAbsence(m, targetDate, data.refunds || [])) return false;
       const { startDay, endDay } = getEffectiveRange(m);
+      if (endDay < startDay) return false;
       // Active if current day is within the EFFECTIVE range for this month
       return currentDay >= startDay && currentDay <= endDay;
   };

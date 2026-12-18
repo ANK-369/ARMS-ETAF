@@ -1,12 +1,12 @@
 
 import React, { useState } from 'react';
-import { useLocation } from 'react-router-dom';
-import { getDB, smartUpsertItem, findPotentialMatch } from '../services/db';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { getDB, smartUpsertItem, findPotentialMatch, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues } from '../services/db';
 import { Command, ManpowerType, RANK_OPTIONS, MEASUREMENT_OPTIONS } from '../types';
-import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getCurrentEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
+import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getCurrentEthiopianDate } from '../services/ethiopianDate';
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
 import DataTools from '../components/DataTools';
-import { Users, Package, Gift, ArrowRightLeft, CheckCircle } from 'lucide-react';
+import { Users, Package, Gift, ArrowRightLeft, CheckCircle, AlertTriangle } from 'lucide-react';
 import CustomSelect from '../components/CustomSelect';
 import GroupedRankSelect from '../components/GroupedRankSelect';
 import SmartInput from '../components/SmartInput';
@@ -16,8 +16,10 @@ import { useDate } from '../contexts/DateContext';
 
 const Income: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'manpower' | 'item' | 'subsidy' | 'transfer'>('manpower');
   const [msg, setMsg] = useState('');
+  const [manpowerDateError, setManpowerDateError] = useState('');
   const [forceUpdate, setForceUpdate] = useState(0); 
   const { t, language } = useLanguage();
   const { month: selectedMonth, year: selectedYear } = useDate();
@@ -49,6 +51,8 @@ const Income: React.FC = () => {
         startDate: defaultDate,
         endDate: defaultDate
       }));
+      setManpowerDateError('');
+      setDupModal({ isOpen: false, reason: '', item: null });
 
       setItemForm(prev => ({
         ...prev,
@@ -90,6 +94,22 @@ const Income: React.FC = () => {
     amount: 0, dateFrom: '', dateTo: '', description: ''
   });
 
+  const getManpowerValidationMessage = (startDate: string, endDate: string): string => {
+    const err = validateManpowerDateRange(startDate, endDate);
+    if (err === 'cross_month') return t('manpowerSameMonthError');
+    if (err === 'end_before_start') return t('manpowerEndBeforeStartError');
+    if (err === 'invalid') return t('manpowerInvalidDateError');
+    return '';
+  };
+
+  const handleManpowerDateChange = (field: 'startDate' | 'endDate', val: string) => {
+    setManpowerForm(prev => {
+      const next = { ...prev, [field]: val };
+      setManpowerDateError(getManpowerValidationMessage(next.startDate, next.endDate));
+      return next;
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const id = Math.random().toString(36).substr(2, 9);
@@ -98,8 +118,19 @@ const Income: React.FC = () => {
     let itemToSave: any = null;
 
     if (activeTab === 'manpower') {
+      const dateErrMsg = getManpowerValidationMessage(manpowerForm.startDate, manpowerForm.endDate);
+      if (dateErrMsg) {
+        setManpowerDateError(dateErrMsg);
+        return;
+      }
+      setManpowerDateError('');
       collection = 'manpower';
-      itemToSave = { id, ...manpowerForm };
+      itemToSave = {
+        id,
+        ...manpowerForm,
+        startDate: normalizeEthiopianDateString(manpowerForm.startDate) || manpowerForm.startDate,
+        endDate: normalizeEthiopianDateString(manpowerForm.endDate) || manpowerForm.endDate
+      };
     } else if (activeTab === 'item') {
       collection = 'incomeItems';
       itemToSave = { id, ...itemForm };
@@ -182,11 +213,7 @@ const Income: React.FC = () => {
       const filterPrefix = `${selectedYear}-${selectedMonth}`;
       
       if (activeTab === 'manpower') {
-          // Manpower filter by overlap
-          const mStart = `${filterPrefix}-01`;
-          const daysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
-          const mEnd = `${filterPrefix}-${daysInMonth.toString().padStart(2, '0')}`;
-          return db.manpower.filter(m => m.startDate <= mEnd && m.endDate >= mStart);
+          return db.manpower.filter(m => isManpowerInMonth(m, selectedYear, selectedMonth));
       }
       
       if (activeTab === 'item') return db.incomeItems.filter(i => i.date && i.date.startsWith(filterPrefix));
@@ -213,6 +240,11 @@ const Income: React.FC = () => {
       value: m,
       label: language === 'am' ? ETHIOPIAN_MONTHS_AMHARIC[i] : m
   }));
+
+  const manpowerIssues = React.useMemo(() => {
+    const db = getDB();
+    return analyzeManpowerIssues(db.manpower || []);
+  }, [forceUpdate, selectedYear, selectedMonth]);
 
   return (
     <div className="max-w-5xl mx-auto pb-12 relative">
@@ -287,6 +319,25 @@ const Income: React.FC = () => {
             <div className="bg-blue-900/20 border border-blue-500/30 p-3 rounded mb-4 text-xs text-blue-300">
                 <strong>{t('duplicateCheck')}</strong>
             </div>
+            {(manpowerIssues.crossMonthRecords.length > 0 || manpowerIssues.duplicateGroups.length > 0) && (
+              <div className="bg-amber-950/50 border border-amber-500/40 p-3 rounded-lg mb-4 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    {t('manpowerIssuesFoundBanner')
+                      .replace('{cross}', String(manpowerIssues.crossMonthRecords.length))
+                      .replace('{dup}', String(manpowerIssues.duplicateGroups.length))}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/editor')}
+                  className="shrink-0 px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs transition"
+                >
+                  {t('reviewInDataEditor')}
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
                   <label className={LabelClass}>{t('firstName')}</label>
@@ -336,9 +387,15 @@ const Income: React.FC = () => {
             
             <label className={LabelClass}>{t('amountBirr')}</label><input type="number" className={InputClass} value={manpowerForm.amount || ''} placeholder="3000" onFocus={(e) => e.target.select()} onChange={e => setManpowerForm({...manpowerForm, amount: Number(e.target.value)})} />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-               <div><label className={LabelClass}>{t('startDate')}</label><EthiopianDatePicker className="mb-4" value={manpowerForm.startDate} onChange={val => setManpowerForm({...manpowerForm, startDate: val})} /></div>
-               <div><label className={LabelClass}>{t('endDate')}</label><EthiopianDatePicker className="mb-4" value={manpowerForm.endDate} onChange={val => setManpowerForm({...manpowerForm, endDate: val})} /></div>
+               <div><label className={LabelClass}>{t('startDate')}</label><EthiopianDatePicker className="mb-4" value={manpowerForm.startDate} onChange={val => handleManpowerDateChange('startDate', val)} /></div>
+               <div><label className={LabelClass}>{t('endDate')}</label><EthiopianDatePicker className="mb-4" value={manpowerForm.endDate} onChange={val => handleManpowerDateChange('endDate', val)} /></div>
             </div>
+            {manpowerDateError && (
+              <div className="mb-4 bg-red-950/60 border border-red-500/60 text-red-200 px-4 py-3 rounded-lg text-xs font-bold flex items-center gap-2">
+                <AlertTriangle size={16} className="text-red-400 shrink-0" />
+                <span>{manpowerDateError}</span>
+              </div>
+            )}
              <label className={LabelClass}>{t('description')}</label><textarea className={InputClass} value={manpowerForm.description} onChange={e => setManpowerForm({...manpowerForm, description: e.target.value})} />
           </div>
         )}

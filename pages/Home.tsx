@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getDB, sanitizeSharedData, isCommitteeMemberExpired, isManpowerOnAbsence, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
+import { getDB, sanitizeSharedData, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
 import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
@@ -535,23 +535,18 @@ const Home: React.FC = () => {
   // --- FILTERING LOGIC ---
   const filterDatePrefix = `${selectedYear}-${selectedMonth}`;
   
-  // 1. Manpower: Updated to match Audit Page Logic (Monthly Roster)
-  // Previously checked specific days, now checks if they are active ANY time during the selected month.
-  const monthStart = `${filterDatePrefix}-01`;
-  const monthEnd = `${filterDatePrefix}-30`;
+  // 1. Manpower: Single-month ownership (Consistent with Audit)
+  const filterYM = `${selectedYear.toString().padStart(4, '0')}-${selectedMonth.toString().padStart(2, '0')}`;
+  const daysInSelMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
 
-  // Filter Manpower based strictly on month overlap (Consistent with Audit)
-  const monthlyManpower = data.manpower.filter(m => {
-      // Overlap Check: Start <= MonthEnd AND End >= MonthStart
-      return m.startDate <= monthEnd && m.endDate >= monthStart;
-  });
+  const monthlyManpower = data.manpower.filter(m => isManpowerInMonth(m, selectedYear, selectedMonth));
 
   // --- ACTIVE MANPOWER (REAL-TIME SNAPSHOT) ---
   // Calculates specific active count for the dashboard display
   const currentEthDate = getCurrentEthiopianDate();
   const [currentY, currentM, currentD] = currentEthDate.split('-');
   const isCurrentMonthView = selectedYear === currentY && selectedMonth === currentM;
-  const currentDayInt = parseInt(currentD) || 30;
+  const currentDayInt = Math.min(parseInt(currentD, 10) || daysInSelMonth, daysInSelMonth);
 
   const activeManpower = monthlyManpower.filter(m => {
       // If viewing history, show the full roster count. 
@@ -559,11 +554,13 @@ const Home: React.FC = () => {
       if (!isCurrentMonthView) return true; 
       if (isManpowerOnAbsence(m, currentEthDate, data.refunds || [])) return false;
       
-      const [sY, sM, sD] = m.startDate.split('-');
-      const [eY, eM, eD] = m.endDate.split('-');
+      const normStart = normalizeEthiopianDateString(m.startDate);
+      const normEnd = normalizeEthiopianDateString(m.endDate);
+      const [sY, sM, sD] = normStart ? normStart.split('-') : ['', '', ''];
+      const [eY, eM, eD] = normEnd ? normEnd.split('-') : ['', '', ''];
       
-      const startDay = (sY === selectedYear && sM === selectedMonth) ? parseInt(sD) : 1;
-      const endDay = (eY === selectedYear && eM === selectedMonth) ? parseInt(eD) : 30;
+      const startDay = (`${sY}-${sM}` === filterYM) ? (parseInt(sD, 10) || 1) : 1;
+      const endDay = (`${eY}-${eM}` === filterYM) ? (parseInt(eD, 10) || daysInSelMonth) : daysInSelMonth;
       
       return currentDayInt >= startDay && currentDayInt <= endDay;
   });
@@ -634,6 +631,236 @@ const Home: React.FC = () => {
   
   const runwayDays = moneyInHand > 0 ? Math.floor(moneyInHand / (dailyBurnRate || 1)) : 0;
 
+  // --- BUDGET & FOOD PROGRAM SUMMARY ---
+  // Section 1: Budget-based (from totalIncome and moneyInHand)
+  const weeklyBudget = totalIncome / 4;
+  const dailyBudget = weeklyBudget / 7;
+  const budgetRunwayDays = (moneyInHand > 0 && dailyBudget > 0) ? Math.floor((moneyInHand / dailyBudget) * 1.01) : 0;
+
+  // Section 2: Food program-based (same headcount as Store page ration calculator)
+  const storeSelY = parseInt(selectedYear, 10);
+  const storeSelM = parseInt(selectedMonth, 10);
+  const storeCurY = parseInt(currY, 10);
+  const storeCurM = parseInt(currM, 10);
+  const isStoreCurrentMonth = storeSelY === storeCurY && storeSelM === storeCurM;
+  const isStoreFutureMonth = (storeSelY > storeCurY) || (storeSelY === storeCurY && storeSelM > storeCurM);
+  const storeFilterYM = `${selectedYear.toString().padStart(4, '0')}-${selectedMonth.toString().padStart(2, '0')}`;
+  const storeDaysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
+  const storeCurrD = parseInt(getCurrentEthiopianDate().split('-')[2], 10);
+  const storeCurrentDay = Math.min(storeCurrD || storeDaysInMonth, storeDaysInMonth);
+  const storeTargetDate = `${storeFilterYM}-${storeCurrentDay.toString().padStart(2, '0')}`;
+
+  const storeHeadcount = monthlyManpower.filter(m => {
+    if (isStoreFutureMonth) return true;
+    if (isManpowerOnAbsence(m, storeTargetDate, data.refunds || [])) return false;
+
+    const normStart = normalizeEthiopianDateString(m.startDate);
+    const normEnd = normalizeEthiopianDateString(m.endDate);
+    const mStart = `${storeFilterYM}-01`;
+    const mEnd = `${storeFilterYM}-${storeDaysInMonth.toString().padStart(2, '0')}`;
+
+    let startDay = 1;
+    let endDay = storeDaysInMonth;
+
+    if (normStart) {
+      const [sY, sM, sD] = normStart.split('-');
+      if (`${sY}-${sM}` === storeFilterYM) {
+        startDay = parseInt(sD, 10) || 1;
+      } else if (normStart > mStart) {
+        startDay = storeDaysInMonth + 1;
+      }
+    }
+
+    if (normEnd) {
+      const [eY, eM, eD] = normEnd.split('-');
+      if (`${eY}-${eM}` === storeFilterYM) {
+        endDay = parseInt(eD, 10) || storeDaysInMonth;
+      } else if (normEnd < mEnd) {
+        endDay = 0;
+      }
+    }
+
+    return storeCurrentDay >= startDay && storeCurrentDay <= endDay;
+  }).length;
+
+  const weekdaysForProgram = (Array.isArray(data.foodProgram) && data.foodProgram.length > 0)
+    ? data.foodProgram.map(fp => fp.day)
+    : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const mealIngredientsMap = data.mealIngredients || {};
+  const hasAnyRecipe = weekdaysForProgram.some(
+    day => Array.isArray(mealIngredientsMap[day]) && mealIngredientsMap[day].length > 0
+  );
+
+  // Inventory lookup by (normalized name, normalized measurement), never converting units
+  const getInventoryStats = (itemName: string, unit: string): { unitPrice: number; totalStock: number; stockValue: number } | null => {
+    const cleanName = (itemName || '').trim().toLowerCase();
+    const cleanUnit = (unit || '').trim().toLowerCase();
+    if (!cleanName || !cleanUnit) return null;
+
+    const matching = inventoryItems.filter(item =>
+      (item.name || '').trim().toLowerCase() === cleanName &&
+      (item.measurement || '').trim().toLowerCase() === cleanUnit &&
+      Number(item.singlePrice) > 0
+    );
+    if (matching.length === 0) return null;
+
+    let totalWeight = 0;
+    let weightedSum = 0;
+    let simpleSum = 0;
+
+    matching.forEach(item => {
+      const price = Number(item.singlePrice) || 0;
+      const qty = Math.max(0, Number(item.amount) || 0);
+      totalWeight += qty;
+      weightedSum += qty * price;
+      simpleSum += price;
+    });
+
+    const unitPrice = totalWeight > 0 ? (weightedSum / totalWeight) : (simpleSum / matching.length);
+    return {
+      unitPrice,
+      totalStock: totalWeight,
+      stockValue: weightedSum
+    };
+  };
+
+  let weeklyProgramCost = 0;
+  const unpricedIngredientKeys = new Set<string>();
+  const pricedRecipeKeys = new Set<string>();
+
+  if (hasAnyRecipe) {
+    weekdaysForProgram.forEach(day => {
+      const ingredients = Array.isArray(mealIngredientsMap[day]) ? mealIngredientsMap[day] : [];
+      let dayCost = 0;
+      ingredients.forEach(ing => {
+        const cleanName = (ing.itemName || '').trim().toLowerCase();
+        const cleanUnit = (ing.unit || '').trim().toLowerCase();
+        const stats = getInventoryStats(ing.itemName, ing.unit);
+        if (!stats) {
+          const missKey = `${cleanName}|${cleanUnit}`;
+          if (missKey !== '|') unpricedIngredientKeys.add(missKey);
+          return;
+        }
+        pricedRecipeKeys.add(`${cleanName}|${cleanUnit}`);
+        const baseM = Number(ing.baseManpower) > 0 ? Number(ing.baseManpower) : 1;
+        const neededQty = (Number(ing.totalAmount) / baseM) * storeHeadcount;
+        dayCost += neededQty * stats.unitPrice;
+      });
+      weeklyProgramCost += dayCost;
+    });
+  }
+
+  const unpricedIngredientsCount = unpricedIngredientKeys.size;
+  const dailyProgramCost = weeklyProgramCost / 7;
+
+  // Day-by-day simulation for remaining days of current month
+  const remainingDaysInMonth = isStoreCurrentMonth ? Math.max(0, storeDaysInMonth - storeCurrentDay + 1) : 0;
+  let stockCoveredDays = 0;
+  let cashPlusStockDays = 0;
+  let reachesMonthEnd = false;
+
+  if (isStoreCurrentMonth && hasAnyRecipe && remainingDaysInMonth > 0) {
+    const simStockMap = new Map<string, number>();
+    const simPriceMap = new Map<string, number>();
+
+    pricedRecipeKeys.forEach(key => {
+      const [name, unit] = key.split('|');
+      const stats = getInventoryStats(name, unit);
+      if (stats) {
+        simStockMap.set(key, stats.totalStock);
+        simPriceMap.set(key, stats.unitPrice);
+      }
+    });
+
+    const jsDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const todayJsDay = new Date().getDay();
+    let simCash = Math.max(0, moneyInHand);
+    let stockChainActive = true;
+
+    for (let offset = 0; offset < remainingDaysInMonth; offset++) {
+      const weekdayName = jsDayNames[(todayJsDay + offset) % 7];
+      const dayIngredients = Array.isArray(mealIngredientsMap[weekdayName]) ? mealIngredientsMap[weekdayName] : [];
+      const trialStock = new Map(simStockMap);
+      let dayAllFromStock = true;
+      let dayCashNeeded = 0;
+
+      dayIngredients.forEach(ing => {
+        const key = `${(ing.itemName || '').trim().toLowerCase()}|${(ing.unit || '').trim().toLowerCase()}`;
+        const unitPrice = simPriceMap.get(key);
+        if (unitPrice === undefined) return; // Unpriced or mismatched unit ignored
+
+        const baseM = Number(ing.baseManpower) > 0 ? Number(ing.baseManpower) : 1;
+        const neededQty = (Number(ing.totalAmount) / baseM) * storeHeadcount;
+        if (neededQty <= 0) return;
+
+        const avail = trialStock.get(key) || 0;
+        if (avail >= neededQty) {
+          trialStock.set(key, avail - neededQty);
+        } else {
+          dayAllFromStock = false;
+          const shortage = neededQty - avail;
+          trialStock.set(key, 0);
+          dayCashNeeded += shortage * unitPrice;
+        }
+      });
+
+      const canCoverDay = dayCashNeeded <= 0 || (simCash > 0 && ((simCash / dayCashNeeded) * 1.01 >= 1));
+      if (!canCoverDay) {
+        break;
+      }
+
+      // Apply day consumption
+      trialStock.forEach((v, k) => simStockMap.set(k, v));
+      simCash = Math.max(0, simCash - dayCashNeeded);
+      cashPlusStockDays += 1;
+
+      if (dayAllFromStock && stockChainActive) {
+        stockCoveredDays += 1;
+      } else {
+        stockChainActive = false;
+      }
+    }
+
+    reachesMonthEnd = cashPlusStockDays >= remainingDaysInMonth;
+  }
+
+  // Section 3: Comparison (Full month + Remaining days for current month)
+  const effectiveCashInHand = Math.max(0, moneyInHand);
+  const fullMonthProgramCost = dailyProgramCost * storeDaysInMonth;
+  const diffFullMonth = totalIncome - fullMonthProgramCost;
+
+  let recipeStockValue = 0;
+  if (isStoreCurrentMonth && hasAnyRecipe) {
+    pricedRecipeKeys.forEach(key => {
+      const [name, unit] = key.split('|');
+      const stats = getInventoryStats(name, unit);
+      if (stats) {
+        recipeStockValue += stats.stockValue;
+      }
+    });
+  }
+
+  const remainingResources = effectiveCashInHand + recipeStockValue;
+  const remainingNeed = dailyProgramCost * remainingDaysInMonth;
+  const diffRemaining = remainingResources - remainingNeed;
+
+  const getComparisonDiffClass = (resourcesAmt: number, needAmt: number): string => {
+    const diff = resourcesAmt - needAmt;
+    if (diff > 0) return 'text-green-400';
+    if (diff < 0) {
+      const isOver15Pct = resourcesAmt <= 0 ? needAmt > 0 : needAmt > resourcesAmt * 1.15;
+      return isOver15Pct ? 'text-red-400' : 'text-gray-300';
+    }
+    return 'text-gray-300';
+  };
+
+  const formatSignedComparison = (val: number): string => {
+    const rounded = Math.round(val);
+    if (rounded > 0) return `+${rounded.toLocaleString()}`;
+    if (rounded < 0) return `-${Math.abs(rounded).toLocaleString()}`;
+    return '0';
+  };
+
   // --- MARKET VOLATILITY ANALYSIS ---
   const itemLastPrices: Record<string, number> = {};
   const volatilityStats: Record<string, { incTotal: number, incCount: number, decTotal: number, decCount: number }> = {};
@@ -689,8 +916,33 @@ const Home: React.FC = () => {
   const totalDeflationSum = marketVolatilityData.reduce((acc, curr) => acc + curr.deflation, 0);
   const avgDeflationRate = marketVolatilityData.length > 0 ? (totalDeflationSum / marketVolatilityData.length) : 0;
 
-  // --- TOP 4 LISTS (Filtered by Month) ---
-  const topExpenses = [
+  // --- TOP 4 LISTS (Filtered by Month, Display-Only Grouping) ---
+  const normalizeTopListName = (name?: string) => (name || '').trim().replace(/\s+/g, ' ');
+
+  const groupTopEntries = <T extends { displayName?: string; totalValue: number; date?: string; amount?: number; measurement?: string }>(entries: T[]) => {
+    const grouped = new Map<string, T & { entryCount: number }>();
+    entries.forEach((item, idx) => {
+      if (isNaN(item.totalValue) || item.totalValue <= 0) return;
+      const cleanName = normalizeTopListName(item.displayName);
+      const key = cleanName ? cleanName.toLowerCase() : `__empty_${idx}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.totalValue += item.totalValue;
+        existing.entryCount += 1;
+      } else {
+        grouped.set(key, {
+          ...item,
+          displayName: cleanName || item.displayName,
+          entryCount: 1
+        });
+      }
+    });
+    return Array.from(grouped.values())
+      .sort((a, b) => b.totalValue - a.totalValue)
+      .slice(0, 4);
+  };
+
+  const topExpenses = groupTopEntries([
     ...thisMonthExpenses.map(e => ({
         ...e,
         totalValue: e.category === 'Market' ? (Number(e.amount || 0) * Number(e.singlePrice || 0)) : Number(e.amount || 0),
@@ -698,15 +950,13 @@ const Home: React.FC = () => {
     })),
     ...thisMonthRefunds.map(r => ({
         ...r,
+        date: r.stopDate,
         totalValue: Number(r.amount || 0),
         displayName: `${r.firstName} ${r.lastName} (${t('refund')})`
     }))
-  ]
-    .filter(item => !isNaN(item.totalValue) && item.totalValue > 0)
-    .sort((a, b) => b.totalValue - a.totalValue)
-    .slice(0, 4);
+  ]);
 
-  const topIncome = [
+  const topIncome = groupTopEntries([
     ...thisMonthIncomeItems.map(i => ({
         ...i,
         totalValue: Number(i.amount || 0) * Number(i.singlePrice || 0),
@@ -734,10 +984,7 @@ const Home: React.FC = () => {
         measurement: 'manpower',
         date: `${selectedYear}-${selectedMonth}-01`
     }] : [])
-  ]
-    .filter(item => !isNaN(item.totalValue) && item.totalValue > 0)
-    .sort((a, b) => b.totalValue - a.totalValue)
-    .slice(0, 4);
+  ]);
 
   // --- CHART DATA PREP ---
   const expenseBreakdownData = [
@@ -1349,7 +1596,7 @@ const Home: React.FC = () => {
                   </div>
               </div>
               
-              <div className="bg-black/30 p-4 rounded-xl border border-white/10 flex flex-col justify-between h-full w-full">
+              <div className="bg-black/30 p-4 rounded-xl border border-white/10 flex flex-col justify-between h-full w-full min-w-0">
                   <div>
                       <h4 className="text-gold-500 font-bold text-xs uppercase mb-3 flex items-center gap-2">
                           <Scale size={14}/> {t('dailyAvg')}
@@ -1378,6 +1625,131 @@ const Home: React.FC = () => {
                          <span className={`text-xl font-black ${runwayDays < 10 ? 'text-red-500' : 'text-blue-400'}`}>
                              {runwayDays} <span className="text-xs font-normal text-gray-400">{t('days')}</span>
                          </span>
+                      </div>
+                  </div>
+
+                  {/* COMPACT BUDGET & FOOD PROGRAM SUMMARY */}
+                  <div className="mt-3 pt-3 border-t border-white/10 space-y-2.5 text-[11px] min-w-0">
+                      {/* Section 1: Budget-based */}
+                      <div className="space-y-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-gold-400 font-bold text-[11px] uppercase">{t('budgetBasedTitle')}</span>
+                              <span className="text-[9px] text-gray-500 truncate">{t('calculatedFromFunds')}</span>
+                          </div>
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                              <span className="text-gray-400 min-w-0 truncate">{t('weeklyBudgetLabel')}</span>
+                              <span className="text-white font-mono whitespace-nowrap">{weeklyBudget.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-[10px] text-gray-500 font-sans">{t('birr')}</span></span>
+                          </div>
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                              <span className="text-gray-400 min-w-0 truncate">{t('dailyBudgetLabel')}</span>
+                              <span className="text-white font-mono whitespace-nowrap">{dailyBudget.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-[10px] text-gray-500 font-sans">{t('birr')}</span></span>
+                          </div>
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                              <span className="text-gray-400 min-w-0 truncate">{t('daysAtDailyBudgetLabel')}</span>
+                              <span className={`font-mono font-bold whitespace-nowrap ${budgetRunwayDays <= 0 ? 'text-red-400' : 'text-white'}`}>
+                                  {budgetRunwayDays} <span className="text-[10px] text-gray-400 font-sans font-normal">{t('days')}</span>
+                              </span>
+                          </div>
+                      </div>
+
+                      {/* Section 2: Food program-based */}
+                      <div className="pt-2 border-t border-white/10 space-y-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-gold-400 font-bold text-[11px] uppercase">{t('programBasedTitle')}</span>
+                              <span className="text-[9px] text-gray-500 truncate">{t('calculatedFromProgram')}</span>
+                          </div>
+                          {!hasAnyRecipe ? (
+                              <p className="text-[11px] text-gray-500 italic">{t('noRecipesEnteredMsg')}</p>
+                          ) : (
+                              <>
+                                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                      <span className="text-gray-400 min-w-0 truncate">{t('weeklyProgramCostLabel')}</span>
+                                      <span className="text-white font-mono whitespace-nowrap">{weeklyProgramCost.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-[10px] text-gray-500 font-sans">{t('birr')}</span></span>
+                                  </div>
+                                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                      <span className="text-gray-400 min-w-0 truncate">{t('dailyProgramAvgLabel')}</span>
+                                      <span className="text-white font-mono whitespace-nowrap">{dailyProgramCost.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-[10px] text-gray-500 font-sans">{t('birr')}</span></span>
+                                  </div>
+                                  {isStoreCurrentMonth && (
+                                      <>
+                                          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                              <span className="text-gray-400 min-w-0 truncate">{t('daysCoveredByStockLabel')}</span>
+                                              <span className="font-mono font-bold whitespace-nowrap text-white">
+                                                  {stockCoveredDays} <span className="text-[10px] text-gray-400 font-sans font-normal">{t('days')}</span>
+                                              </span>
+                                          </div>
+                                          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                              <span className="text-gray-400 min-w-0 truncate">{t('daysFedCashPlusStockLabel')}</span>
+                                              {reachesMonthEnd ? (
+                                                  <span className="font-bold whitespace-nowrap text-white">
+                                                      {t('untilEndOfMonthLabel')}
+                                                  </span>
+                                              ) : (
+                                                  <span className={`font-mono font-bold whitespace-nowrap ${cashPlusStockDays <= 0 ? 'text-red-400' : 'text-white'}`}>
+                                                      {cashPlusStockDays} <span className="text-[10px] text-gray-400 font-sans font-normal">{t('days')}</span>
+                                                  </span>
+                                              )}
+                                          </div>
+                                      </>
+                                  )}
+                                  {unpricedIngredientsCount > 0 && (
+                                      <p className="text-[10px] text-gray-400">
+                                          {t('missingIngredientPricesNote').replace('{count}', String(unpricedIngredientsCount))}
+                                      </p>
+                                  )}
+                              </>
+                          )}
+                      </div>
+
+                      {/* Section 3: Comparison */}
+                      <div className="pt-2 border-t border-white/10 space-y-1.5">
+                          <span className="text-gold-400 font-bold text-[11px] uppercase block">{t('comparisonSectionTitle')}</span>
+
+                          {/* Group 1: Full month */}
+                          <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                  <span className="text-gray-300 font-semibold min-w-0 truncate">{t('fullMonthComparisonLabel')}</span>
+                                  {hasAnyRecipe ? (
+                                      <span className={`font-mono font-bold whitespace-nowrap ${getComparisonDiffClass(totalIncome, fullMonthProgramCost)}`}>
+                                          {formatSignedComparison(diffFullMonth)} <span className="text-[10px] text-gray-500 font-sans font-normal">{t('birr')}</span>
+                                      </span>
+                                  ) : (
+                                      <span className="text-white font-mono whitespace-nowrap">
+                                          {totalIncome.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-[10px] text-gray-500 font-sans">{t('birr')}</span>
+                                      </span>
+                                  )}
+                              </div>
+                              <div className="text-[10px] text-gray-400 font-mono flex flex-wrap gap-x-2">
+                                  <span>{t('incomeShortLabel')}: {totalIncome.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                                  {hasAnyRecipe && (
+                                      <span>• {t('programShortLabel')}: {fullMonthProgramCost.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                                  )}
+                              </div>
+                          </div>
+
+                          {/* Group 2: Remaining days (current month only) */}
+                          {isStoreCurrentMonth && (
+                              <div className="space-y-0.5 pt-1 border-t border-white/5">
+                                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                      <span className="text-gray-300 font-semibold min-w-0 truncate">{t('remainingDaysComparisonLabel')}</span>
+                                      {hasAnyRecipe ? (
+                                          <span className={`font-mono font-bold whitespace-nowrap ${getComparisonDiffClass(remainingResources, remainingNeed)}`}>
+                                              {formatSignedComparison(diffRemaining)} <span className="text-[10px] text-gray-500 font-sans font-normal">{t('birr')}</span>
+                                          </span>
+                                      ) : (
+                                          <span className="text-white font-mono whitespace-nowrap">
+                                              {remainingResources.toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-[10px] text-gray-500 font-sans">{t('birr')}</span>
+                                          </span>
+                                      )}
+                                  </div>
+                                  <div className="text-[10px] text-gray-400 font-mono flex flex-wrap gap-x-2">
+                                      <span>{t('resourcesShortLabel')}: {remainingResources.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                                      {hasAnyRecipe && (
+                                          <span>• {t('needShortLabel')}: {remainingNeed.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                                      )}
+                                  </div>
+                              </div>
+                          )}
                       </div>
                   </div>
               </div>
@@ -1686,8 +2058,8 @@ const Home: React.FC = () => {
                  </button>
              </div>
 
-             <div className="w-full xl:w-2/3 h-64 min-w-0 flex flex-col justify-between">
-                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
+             <div className="w-full xl:w-2/3 h-72 sm:h-64 min-w-0 flex flex-col justify-between">
+                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-2">
                      <h4 className="text-gray-300 font-bold text-xs uppercase flex items-center gap-2">
                          <Activity size={12}/> {t('avgFluctuation')}
                      </h4>
@@ -1707,35 +2079,43 @@ const Home: React.FC = () => {
                      </div>
                  </div>
 
-                 <ResponsiveContainer width="100%" height="80%">
-                     <AreaChart data={marketVolatilityData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                         <defs>
-                            <linearGradient id="colorInc" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.8}/>
-                                <stop offset="95%" stopColor="#ef4444" stopOpacity={0}/>
-                            </linearGradient>
-                            <linearGradient id="colorDec" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#22c55e" stopOpacity={0.8}/>
-                                <stop offset="95%" stopColor="#22c55e" stopOpacity={0}/>
-                            </linearGradient>
-                         </defs>
-                         <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                         <XAxis dataKey="displayName" stroke="#94a3b8" tick={{fontSize: 10}} interval={volatilityView === 'daily' ? 'preserveStartEnd' : 0} />
-                         <YAxis stroke="#94a3b8" tick={{fontSize: 10}} />
-                         <RechartsTooltip 
-                             contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
-                             labelFormatter={(label) => `${volatilityView === 'monthly' ? t('month') : t('dateLabel')}: ${label}`}
-                             formatter={(value: any, name: string) => [`${value}%`, name === 'inflation' ? t('avgPriceHike') : t('avgPriceDrop')]}
-                         />
-                         <Area type="monotone" dataKey="inflation" stroke="#ef4444" fillOpacity={1} fill="url(#colorInc)" strokeWidth={2} name="inflation" />
-                         <Area type="monotone" dataKey="deflation" stroke="#22c55e" fillOpacity={1} fill="url(#colorDec)" strokeWidth={2} name="deflation" />
-                     </AreaChart>
-                 </ResponsiveContainer>
-                 {marketVolatilityData.length === 0 && (
-                     <div className="h-full flex items-center justify-center text-gray-600 text-xs italic -mt-20">
-                         {t('noTrendData')}
-                     </div>
-                 )}
+                 <div className="text-[10px] font-medium text-slate-400 pl-1 pb-0.5 shrink-0">
+                     {t('priceChangePercentAxis')}
+                 </div>
+                 <div className="relative flex-1 min-h-0 w-full">
+                     <ResponsiveContainer width="100%" height="100%">
+                         <AreaChart data={marketVolatilityData} margin={{ top: 6, right: 10, left: 0, bottom: 2 }}>
+                             <defs>
+                                <linearGradient id="colorInc" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="5%" stopColor="#ef4444" stopOpacity={0.8}/>
+                                    <stop offset="95%" stopColor="#ef4444" stopOpacity={0}/>
+                                </linearGradient>
+                                <linearGradient id="colorDec" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="5%" stopColor="#22c55e" stopOpacity={0.8}/>
+                                    <stop offset="95%" stopColor="#22c55e" stopOpacity={0}/>
+                                </linearGradient>
+                             </defs>
+                             <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                             <XAxis dataKey="displayName" stroke="#94a3b8" tick={{fontSize: 10}} interval={volatilityView === 'daily' ? 'preserveStartEnd' : 0} />
+                             <YAxis stroke="#94a3b8" tick={{fontSize: 10}} width={36} />
+                             <RechartsTooltip 
+                                 contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
+                                 labelFormatter={(label) => `${volatilityView === 'monthly' ? t('month') : t('dateLabel')}: ${label}`}
+                                 formatter={(value: any, name: string) => [`${value}%`, name === 'inflation' ? t('avgPriceHike') : t('avgPriceDrop')]}
+                             />
+                             <Area type="monotone" dataKey="inflation" stroke="#ef4444" fillOpacity={1} fill="url(#colorInc)" strokeWidth={2} name="inflation" />
+                             <Area type="monotone" dataKey="deflation" stroke="#22c55e" fillOpacity={1} fill="url(#colorDec)" strokeWidth={2} name="deflation" />
+                         </AreaChart>
+                     </ResponsiveContainer>
+                     {marketVolatilityData.length === 0 && (
+                         <div className="absolute inset-0 flex items-center justify-center text-gray-600 text-xs italic pointer-events-none">
+                             {t('noTrendData')}
+                         </div>
+                     )}
+                 </div>
+                 <div className="text-[10px] font-medium text-slate-400 text-center pt-0.5 shrink-0">
+                     {volatilityView === 'daily' ? t('dateMonthDayAxis') : t('month')}
+                 </div>
              </div>
          </div>
       </div>
@@ -1752,7 +2132,11 @@ const Home: React.FC = () => {
                                <div className="w-6 h-6 rounded-full bg-red-900/30 text-red-500 flex items-center justify-center font-bold text-xs shrink-0">{idx + 1}</div>
                                <div className="min-w-0">
                                    <p className="font-bold text-white text-sm truncate">{e.displayName}</p>
-                                   <p className="text-[10px] text-gray-500">{formatEthiopianDate(e.date, language)}</p>
+                                   <p className="text-[10px] text-gray-500">
+                                     {e.entryCount > 1
+                                       ? t('entriesCount').replace('{count}', String(e.entryCount))
+                                       : formatEthiopianDate(e.date, language)}
+                                   </p>
                                </div>
                            </div>
                            <div className={`text-right shrink-0 ${isSidebarOpen ? 'md:text-left md:shrink md:w-full md:mt-1 md:ml-9 lg:text-right lg:shrink-0 lg:w-auto lg:mt-0 lg:ml-0' : ''}`}>
@@ -1775,7 +2159,11 @@ const Home: React.FC = () => {
                                <div className="w-6 h-6 rounded-full bg-green-900/30 text-green-500 flex items-center justify-center font-bold text-xs shrink-0">{idx + 1}</div>
                                <div className="min-w-0">
                                    <p className="font-bold text-white text-sm truncate">{i.displayName}</p>
-                                   <p className="text-[10px] text-gray-500">{i.amount} {t(i.measurement)}</p>
+                                   <p className="text-[10px] text-gray-500">
+                                     {i.entryCount > 1
+                                       ? t('entriesCount').replace('{count}', String(i.entryCount))
+                                       : `${i.amount} ${t(i.measurement || '')}`}
+                                   </p>
                                </div>
                            </div>
                            <div className={`text-right shrink-0 ${isSidebarOpen ? 'md:text-left md:shrink md:w-full md:mt-1 md:ml-9 lg:text-right lg:shrink-0 lg:w-auto lg:mt-0 lg:ml-0' : ''}`}>
@@ -1794,26 +2182,34 @@ const Home: React.FC = () => {
                    <ShoppingCart size={16}/> {t('expenditureBreakdown')}
                </h3>
            </div>
-           <div className="flex-1 w-full p-2 md:p-4">
-                <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                        data={expenseBreakdownData}
-                        margin={{ top: 20, right: 10, left: 0, bottom: 5 }}
-                    >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                        <XAxis dataKey="name" stroke="#94a3b8" tick={{fontSize: 10}} axisLine={false} tickLine={false} />
-                        <YAxis stroke="#94a3b8" tick={{fontSize: 9}} axisLine={false} tickLine={false} />
-                        <RechartsTooltip 
-                            cursor={{fill: '#ffffff10'}} 
-                            contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
-                            formatter={(value: any) => {
-                                const pct = expenseBreakdownTotal > 0 ? (Number(value) / expenseBreakdownTotal * 100).toFixed(1) : '0.0';
-                                return [`${Number(value).toLocaleString()} (${pct}%)`, t('amount')];
-                            }}
-                        />
-                        <Bar dataKey="value" fill="#ef4444" radius={[4, 4, 0, 0]} barSize={40} />
-                    </BarChart>
-                </ResponsiveContainer>
+           <div className="flex-1 w-full p-2 md:p-4 flex flex-col min-h-0">
+                <div className="text-[10px] font-medium text-slate-400 pl-1 pb-0.5 shrink-0">
+                    {t('birr')}
+                </div>
+                <div className="flex-1 min-h-0 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                            data={expenseBreakdownData}
+                            margin={{ top: 10, right: 10, left: 0, bottom: 2 }}
+                        >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                            <XAxis dataKey="name" stroke="#94a3b8" tick={{fontSize: 10}} interval={0} axisLine={false} tickLine={false} />
+                            <YAxis stroke="#94a3b8" tick={{fontSize: 9}} width={48} axisLine={false} tickLine={false} />
+                            <RechartsTooltip 
+                                cursor={{fill: '#ffffff10'}} 
+                                contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
+                                formatter={(value: any) => {
+                                    const pct = expenseBreakdownTotal > 0 ? (Number(value) / expenseBreakdownTotal * 100).toFixed(1) : '0.0';
+                                    return [`${Number(value).toLocaleString()} (${pct}%)`, t('amount')];
+                                }}
+                            />
+                            <Bar dataKey="value" fill="#ef4444" radius={[4, 4, 0, 0]} barSize={40} />
+                        </BarChart>
+                    </ResponsiveContainer>
+                </div>
+                <div className="text-[10px] font-medium text-slate-400 text-center pt-0.5 shrink-0">
+                    {t('expenseCategoryAxis')}
+                </div>
            </div>
       </div>
 
@@ -1823,26 +2219,34 @@ const Home: React.FC = () => {
                     <TrendingUp size={16}/> {t('incomeBreakdown')}
                 </h3>
             </div>
-            <div className="flex-1 w-full p-2 md:p-4">
-                 <ResponsiveContainer width="100%" height="100%">
-                     <BarChart
-                         data={incomeBreakdownData}
-                         margin={{ top: 20, right: 10, left: 0, bottom: 5 }}
-                     >
-                         <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                         <XAxis dataKey="name" stroke="#94a3b8" tick={{fontSize: 10}} axisLine={false} tickLine={false} />
-                         <YAxis stroke="#94a3b8" tick={{fontSize: 9}} axisLine={false} tickLine={false} />
-                         <RechartsTooltip 
-                             cursor={{fill: '#ffffff10'}} 
-                             contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
-                             formatter={(value: any) => {
-                                 const pct = incomeBreakdownTotal > 0 ? (Number(value) / incomeBreakdownTotal * 100).toFixed(1) : '0.0';
-                                 return [`${Number(value).toLocaleString()} (${pct}%)`, t('amount')];
-                             }}
-                         />
-                         <Bar dataKey="value" fill="#22c55e" radius={[4, 4, 0, 0]} barSize={40} />
-                     </BarChart>
-                 </ResponsiveContainer>
+            <div className="flex-1 w-full p-2 md:p-4 flex flex-col min-h-0">
+                 <div className="text-[10px] font-medium text-slate-400 pl-1 pb-0.5 shrink-0">
+                     {t('birr')}
+                 </div>
+                 <div className="flex-1 min-h-0 w-full">
+                     <ResponsiveContainer width="100%" height="100%">
+                         <BarChart
+                             data={incomeBreakdownData}
+                             margin={{ top: 10, right: 10, left: 0, bottom: 2 }}
+                         >
+                             <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                             <XAxis dataKey="name" stroke="#94a3b8" tick={{fontSize: 10}} interval={0} axisLine={false} tickLine={false} />
+                             <YAxis stroke="#94a3b8" tick={{fontSize: 9}} width={48} axisLine={false} tickLine={false} />
+                             <RechartsTooltip 
+                                 cursor={{fill: '#ffffff10'}} 
+                                 contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
+                                 formatter={(value: any) => {
+                                     const pct = incomeBreakdownTotal > 0 ? (Number(value) / incomeBreakdownTotal * 100).toFixed(1) : '0.0';
+                                     return [`${Number(value).toLocaleString()} (${pct}%)`, t('amount')];
+                                 }}
+                             />
+                             <Bar dataKey="value" fill="#22c55e" radius={[4, 4, 0, 0]} barSize={40} />
+                         </BarChart>
+                     </ResponsiveContainer>
+                 </div>
+                 <div className="text-[10px] font-medium text-slate-400 text-center pt-0.5 shrink-0">
+                     {t('incomeSourceAxis')}
+                 </div>
             </div>
        </div>
 

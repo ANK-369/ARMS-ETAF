@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { getDB } from '../services/db';
+import { getDB, isManpowerInMonth } from '../services/db';
 import { AppData, ManpowerType } from '../types';
 import { analyzeData, chatWithAI, stripMarkdown, hasGeminiApiKey, saveGeminiApiKey, getGeminiApiKey, getOwnGeminiApiKey } from '../services/geminiService';
 import { 
@@ -151,12 +151,9 @@ const Search: React.FC = () => {
     const selectedMonthName = ETHIOPIAN_MONTHS[parseInt(selectedMonth) - 1];
 
     const isInSelectedMonth = (item: any) => {
-        // 1. Manpower: Check Overlap (Start <= MonthEnd AND End >= MonthStart)
-        if (item.startDate && item.endDate) {
-             const mStart = `${filterDatePrefix}-01`;
-             const daysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
-             const mEnd = `${filterDatePrefix}-${daysInMonth.toString().padStart(2, '0')}`;
-             return item.startDate <= mEnd && item.endDate >= mStart;
+        // 1. Manpower: Single-month ownership
+        if (item.startDate !== undefined && item.endDate !== undefined) {
+             return isManpowerInMonth(item, selectedYear, selectedMonth);
         }
         
         // 2. Refunds: Check stopDate

@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getDB, addItem, smartUpsertItem, findPotentialMatch, isCommitteeMemberExpired, isRefundForManpower } from '../services/db';
+import { getDB, addItem, smartUpsertItem, findPotentialMatch, isCommitteeMemberExpired, isRefundForManpower, isManpowerInMonth } from '../services/db';
 import { Command, CommitteeMember, Manpower, MarketBuyerRecord, Refund, RANK_OPTIONS, MEASUREMENT_OPTIONS } from '../types';
 import { getCurrentEthiopianDate, getDaysInEthiopianMonth, calculateEthiopianAbsentDays, addDaysToEthiopianDate, formatEthiopianDate } from '../services/ethiopianDate';
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
@@ -213,17 +213,12 @@ const Expenditure: React.FC = () => {
     const allRefunds = dbSnapshot.refunds || [];
     const openRefunds = allRefunds.filter(r => !(r.returnDate && r.returnDate.trim() !== ''));
 
-    const monthPrefix = `${selectedYear}-${selectedMonth}`;
-    const mStart = `${monthPrefix}-01`;
-    const daysInSel = getDaysInEthiopianMonth(selectedYear, selectedMonth);
-    const mEnd = `${monthPrefix}-${daysInSel.toString().padStart(2, '0')}`;
-
     const seenIds = new Set<string>();
     const candidates: Manpower[] = [];
 
     // 1. Selected month's manpower
     allManpower.forEach(m => {
-      if (m.startDate <= mEnd && m.endDate >= mStart) {
+      if (isManpowerInMonth(m, selectedYear, selectedMonth)) {
         if (!seenIds.has(m.id)) {
           seenIds.add(m.id);
           candidates.push(m);

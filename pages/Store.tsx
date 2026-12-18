@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch, isManpowerOnAbsence } from '../services/db';
+import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString } from '../services/db';
 import { getCurrentEthiopianDate, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, isActiveDate, formatEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
 import { Package, ShoppingBag, ArrowRightLeft, List, CheckCircle, Plus, Archive, Edit, Save, Trash2, ShoppingCart, Printer, History, ChevronDown, ChevronUp, ChevronRight, AlertCircle, CheckSquare, X, Download, Cpu, Zap, ShoppingBasket, BarChart3, RefreshCw, ChefHat, Info, Utensils, ClipboardCheck, ArrowRight, Eye, Sparkles, AlertTriangle, Calendar } from 'lucide-react';
 import DataTools from '../components/DataTools';
@@ -233,42 +233,46 @@ const Store: React.FC = () => {
     const isFutureMonth = (selY > curYInt) || (selY === curYInt && selM > curMInt);
     
     const daysInMonth = getDaysInEthiopianMonth(selectedYear, selectedMonth);
-    const currentDay = parseInt(currD) || daysInMonth;
-    const targetDate = `${selectedYear}-${selectedMonth}-${currentDay.toString().padStart(2, '0')}`;
+    const currentDay = Math.min(parseInt(currD, 10) || daysInMonth, daysInMonth);
+    const selYM = `${selectedYear.toString().padStart(4, '0')}-${selectedMonth.toString().padStart(2, '0')}`;
+    const targetDate = `${selYM}-${currentDay.toString().padStart(2, '0')}`;
     
     // Count active manpower
     const activeManpower = db.manpower.filter(m => {
-        // 1. Month Overlap Check (Common for both Present and Future)
-        const mStart = `${selectedYear}-${selectedMonth}-01`;
-        const mEnd = `${selectedYear}-${selectedMonth}-${daysInMonth.toString().padStart(2, '0')}`;
-        const inMonth = m.startDate <= mEnd && m.endDate >= mStart;
-        if (!inMonth) return false;
+        // 1. Single-month ownership check
+        if (!isManpowerInMonth(m, selectedYear, selectedMonth)) return false;
 
-        // 2. FUTURE MONTH: If we are planning for the future, count EVERYONE who overlaps.
+        // 2. FUTURE MONTH: If we are planning for the future, count EVERYONE belonging to that month.
         // Do NOT clamp by "Today's" date number, because today's date doesn't apply to future months.
         if (isFutureMonth) return true;
 
         if (isManpowerOnAbsence(m, targetDate, db.refunds || [])) return false;
 
         // 3. CURRENT/PAST MONTH: Clamp by effective day range to show precise status.
-        const [sY, sM, sD] = m.startDate.split('-');
-        const [eY, eM, eD] = m.endDate.split('-');
+        const normStart = normalizeEthiopianDateString(m.startDate);
+        const normEnd = normalizeEthiopianDateString(m.endDate);
+        const mStart = `${selYM}-01`;
+        const mEnd = `${selYM}-${daysInMonth.toString().padStart(2, '0')}`;
 
         let startDay = 1;
         let endDay = daysInMonth;
 
-        // If manpower starts IN the selected month, respect start day
-        if (sY === selectedYear && sM === selectedMonth) {
-            startDay = parseInt(sD);
-        } else if (m.startDate > mStart) {
-            startDay = daysInMonth + 1; // Starts after this month? (Already filtered by overlap, but safety)
+        if (normStart) {
+            const [sY, sM, sD] = normStart.split('-');
+            if (`${sY}-${sM}` === selYM) {
+                startDay = parseInt(sD, 10) || 1;
+            } else if (normStart > mStart) {
+                startDay = daysInMonth + 1;
+            }
         }
 
-        // If manpower ends IN the selected month, respect end day
-        if (eY === selectedYear && eM === selectedMonth) {
-            endDay = parseInt(eD);
-        } else if (m.endDate < mEnd) {
-            endDay = 0; // Ends before this month?
+        if (normEnd) {
+            const [eY, eM, eD] = normEnd.split('-');
+            if (`${eY}-${eM}` === selYM) {
+                endDay = parseInt(eD, 10) || daysInMonth;
+            } else if (normEnd < mEnd) {
+                endDay = 0;
+            }
         }
 
         return currentDay >= startDay && currentDay <= endDay;

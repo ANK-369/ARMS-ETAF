@@ -4,8 +4,8 @@ import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addMonthsToEthiopianD
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
 
 const DB_KEY = 'arms_database';
-const PERSISTENT_COMMITTEE_KEY = 'arms_committee_members';
-const PERSISTENT_ROLE_MODE_KEY = 'arms_committee_role_mode';
+const LEGACY_COMMITTEE_KEY = 'arms_committee_members';
+const LEGACY_ROLE_MODE_KEY = 'arms_committee_role_mode';
 
 const initialData: AppData = {
   manpower: [],
@@ -39,34 +39,96 @@ const initialData: AppData = {
   committeeRoleMode: 'mixed'
 };
 
-export const readPersistentCommitteeMembers = (): CommitteeMember[] | null => {
+const migrateLegacyCommitteeKeys = (
+  targetDb: AppData,
+  hasParsedCommitteeMembers: boolean,
+  hasParsedRoleMode: boolean
+): boolean => {
+  const rawMembers = localStorage.getItem(LEGACY_COMMITTEE_KEY);
+  const rawRoleMode = localStorage.getItem(LEGACY_ROLE_MODE_KEY);
+  if (rawMembers === null && rawRoleMode === null) return false;
+
+  if (rawMembers !== null) {
+    try {
+      const legacyMembers = JSON.parse(rawMembers);
+      if (Array.isArray(legacyMembers)) {
+        if (!hasParsedCommitteeMembers || (legacyMembers.length > 0 && (!Array.isArray(targetDb.committeeMembers) || targetDb.committeeMembers.length === 0))) {
+          targetDb.committeeMembers = legacyMembers;
+        }
+      }
+    } catch {}
+    localStorage.removeItem(LEGACY_COMMITTEE_KEY);
+  }
+
+  if (rawRoleMode !== null) {
+    if (!hasParsedRoleMode && (rawRoleMode === 'strict' || rawRoleMode === 'mixed')) {
+      targetDb.committeeRoleMode = rawRoleMode;
+    }
+    localStorage.removeItem(LEGACY_ROLE_MODE_KEY);
+  }
+
+  return true;
+};
+
+const normalizeAppData = (parsed: any): AppData => {
+  const rawSecretKey = parsed.securityCredentials?.secretKey || parsed.secretKey || '';
+  const rawApiKeyId = parsed.securityCredentials?.apiKeyId || parsed.apiKeyId || '';
+
+  let migratedSecretKey = rawSecretKey;
+  let migratedApiKeyId = rawApiKeyId;
+
+  if (rawSecretKey && rawSecretKey.startsWith('K1-') && !rawApiKeyId) {
+    migratedApiKeyId = rawSecretKey;
+    migratedSecretKey = '';
+  }
+
+  return {
+    ...initialData,
+    ...parsed,
+    secretKey: migratedSecretKey || undefined,
+    apiKeyId: migratedApiKeyId || undefined,
+    securityCredentials: parsed.securityCredentials ? {
+      ...parsed.securityCredentials,
+      secretKey: migratedSecretKey || undefined,
+      apiKeyId: migratedApiKeyId || undefined
+    } : parsed.securityCredentials,
+    manpower: Array.isArray(parsed.manpower) ? parsed.manpower : [],
+    incomeItems: Array.isArray(parsed.incomeItems) ? parsed.incomeItems : [],
+    subsidies: Array.isArray(parsed.subsidies) ? parsed.subsidies : [],
+    transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],
+    expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+    refunds: Array.isArray(parsed.refunds) ? parsed.refunds : [],
+    notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+    storeItems: Array.isArray(parsed.storeItems) ? parsed.storeItems : [],
+    storeOrders: Array.isArray(parsed.storeOrders) ? parsed.storeOrders : [],
+    foodProgram: Array.isArray(parsed.foodProgram) ? parsed.foodProgram : initialData.foodProgram,
+    programSettings: parsed.programSettings || initialData.programSettings,
+    foodProgramArchive: Array.isArray(parsed.foodProgramArchive) ? parsed.foodProgramArchive : [],
+    mealIngredients: parsed.mealIngredients || {},
+    rationHistory: Array.isArray(parsed.rationHistory) ? parsed.rationHistory : [],
+    committeeMembers: Array.isArray(parsed.committeeMembers) ? parsed.committeeMembers : [],
+    committeeRoleMode: parsed.committeeRoleMode === 'strict' ? 'strict' : 'mixed'
+  };
+};
+
+const readMasterDBFromStorage = (): AppData | null => {
+  const raw = localStorage.getItem(DB_KEY);
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(PERSISTENT_COMMITTEE_KEY);
-    if (raw === null) return null;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
+    const safeData = normalizeAppData(parsed);
+    const didMigrate = migrateLegacyCommitteeKeys(
+      safeData,
+      Array.isArray(parsed.committeeMembers),
+      parsed.committeeRoleMode === 'strict' || parsed.committeeRoleMode === 'mixed'
+    );
+    if (didMigrate) {
+      localStorage.setItem(DB_KEY, JSON.stringify(safeData));
+    }
+    return safeData;
   } catch {
     return null;
   }
-};
-
-export const writePersistentCommitteeMembers = (members: CommitteeMember[]) => {
-  try {
-    localStorage.setItem(PERSISTENT_COMMITTEE_KEY, JSON.stringify(Array.isArray(members) ? members : []));
-  } catch {}
-};
-
-export const readPersistentCommitteeRoleMode = (): 'mixed' | 'strict' | null => {
-  const raw = localStorage.getItem(PERSISTENT_ROLE_MODE_KEY);
-  if (raw === 'strict') return 'strict';
-  if (raw === 'mixed') return 'mixed';
-  return null;
-};
-
-export const writePersistentCommitteeRoleMode = (mode: 'mixed' | 'strict') => {
-  try {
-    localStorage.setItem(PERSISTENT_ROLE_MODE_KEY, mode === 'strict' ? 'strict' : 'mixed');
-  } catch {}
 };
 
 export const getCommitteeEffectiveEndDate = (member: CommitteeMember): string | undefined => {
@@ -148,27 +210,131 @@ export const formatExpenseBuyer = (buyer: string | MarketBuyerRecord): string =>
   return role ? `${name} (${role})` : name;
 };
 
+export const normalizeEthiopianDateString = (dateStr?: string): string => {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const parts = dateStr.trim().split('-');
+  if (parts.length !== 3) return '';
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  const d = parseInt(parts[2], 10);
+  if (isNaN(y) || isNaN(m) || isNaN(d) || m < 1 || m > 13 || d < 1 || d > 30) return '';
+  return `${y.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+};
+
+export const getEthiopianYearMonth = (dateStr?: string): string => {
+  const norm = normalizeEthiopianDateString(dateStr);
+  if (norm) return norm.slice(0, 7);
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const parts = dateStr.trim().split('-');
+  if (parts.length < 2) return '';
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (isNaN(y) || isNaN(m) || m < 1 || m > 13) return '';
+  return `${y.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}`;
+};
+
+export type ManpowerDateValidationError = 'invalid' | 'cross_month' | 'end_before_start' | null;
+
+export const validateManpowerDateRange = (startDate?: string, endDate?: string): ManpowerDateValidationError => {
+  const normStart = normalizeEthiopianDateString(startDate);
+  const normEnd = normalizeEthiopianDateString(endDate);
+  if (!normStart || !normEnd) return 'invalid';
+  if (normStart.slice(0, 7) !== normEnd.slice(0, 7)) return 'cross_month';
+  if (normEnd < normStart) return 'end_before_start';
+  return null;
+};
+
+export const isManpowerInMonth = (member: Manpower, year: string | number, month: string | number): boolean => {
+  if (!member) return false;
+  const y = parseInt(String(year), 10);
+  const m = parseInt(String(month), 10);
+  if (isNaN(y) || isNaN(m)) return false;
+  const targetYM = `${y.toString().padStart(4, '0')}-${m.toString().padStart(2, '0')}`;
+  const startYM = getEthiopianYearMonth(member.startDate);
+  if (startYM) {
+    return startYM === targetYM;
+  }
+  const endYM = getEthiopianYearMonth(member.endDate);
+  return Boolean(endYM && endYM === targetYM);
+};
+
+export interface ManpowerIssueItem {
+  member: Manpower;
+  reason: 'cross_month' | 'end_before_start' | 'invalid';
+}
+
+export interface ManpowerDuplicateGroup {
+  monthKey: string;
+  fullName: string;
+  members: Manpower[];
+}
+
+export const analyzeManpowerIssues = (manpowerList: Manpower[]): {
+  crossMonthRecords: ManpowerIssueItem[];
+  duplicateGroups: ManpowerDuplicateGroup[];
+} => {
+  const crossMonthRecords: ManpowerIssueItem[] = [];
+  const groups = new Map<string, { monthKey: string; fullName: string; members: Manpower[] }>();
+
+  (manpowerList || []).forEach((m) => {
+    const validationErr = validateManpowerDateRange(m.startDate, m.endDate);
+    if (validationErr) {
+      crossMonthRecords.push({ member: m, reason: validationErr });
+    }
+
+    const fName = (m.firstName || '').trim();
+    const lName = (m.lastName || '').trim();
+    const normName = `${fName.toLowerCase()} ${lName.toLowerCase()}`.trim();
+    const ym = getEthiopianYearMonth(m.startDate) || getEthiopianYearMonth(m.endDate) || 'unknown';
+    if (normName) {
+      const key = `${ym}|${fName.toLowerCase()}|${lName.toLowerCase()}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.members.push(m);
+      } else {
+        groups.set(key, {
+          monthKey: ym,
+          fullName: `${fName} ${lName}`.trim(),
+          members: [m]
+        });
+      }
+    }
+  });
+
+  const duplicateGroups = Array.from(groups.values())
+    .filter((g) => g.members.length > 1)
+    .sort((a, b) => b.monthKey.localeCompare(a.monthKey) || a.fullName.localeCompare(b.fullName));
+
+  return { crossMonthRecords, duplicateGroups };
+};
+
 export const isRefundForManpower = (refund: Refund, member: Manpower): boolean => {
   if (!refund || !member) return false;
   if (refund.manpowerId && refund.manpowerId.trim() !== '') {
     return String(refund.manpowerId) === String(member.id);
   }
-  return (
+  const sameName =
     (refund.firstName || '').toLowerCase().trim() === (member.firstName || '').toLowerCase().trim() &&
-    (refund.lastName || '').toLowerCase().trim() === (member.lastName || '').toLowerCase().trim()
-  );
+    (refund.lastName || '').toLowerCase().trim() === (member.lastName || '').toLowerCase().trim();
+  if (!sameName) return false;
+  const stopYM = getEthiopianYearMonth(refund.stopDate);
+  if (!stopYM) return false;
+  const memberYM = getEthiopianYearMonth(member.startDate) || getEthiopianYearMonth(member.endDate);
+  return Boolean(memberYM && memberYM === stopYM);
 };
 
 export const isManpowerOnAbsence = (member: Manpower, targetDate: string, refunds: Refund[]): boolean => {
   if (!member || !targetDate || !Array.isArray(refunds) || refunds.length === 0) return false;
+  const normTarget = normalizeEthiopianDateString(targetDate) || targetDate.trim();
   return refunds.some((r) => {
     if (!isRefundForManpower(r, member)) return false;
-    if (!r.stopDate) return false;
-    const returnDate = r.returnDate ? r.returnDate.trim() : '';
-    if (returnDate) {
-      return targetDate > r.stopDate && targetDate < returnDate;
+    const normStop = normalizeEthiopianDateString(r.stopDate) || (r.stopDate ? r.stopDate.trim() : '');
+    if (!normStop) return false;
+    const normReturn = normalizeEthiopianDateString(r.returnDate) || (r.returnDate ? r.returnDate.trim() : '');
+    if (normReturn) {
+      return normTarget > normStop && normTarget < normReturn;
     }
-    return targetDate > r.stopDate;
+    return normTarget > normStop;
   });
 };
 
@@ -180,8 +346,8 @@ const syncManpowerEndDateFromRefunds = (db: AppData, manpowerIndex: number, fall
 
   if (openRefunds.length > 0) {
     const earliestStop = openRefunds
-      .map((r) => r.stopDate)
-      .filter((d): d is string => Boolean(d && d.trim() !== ''))
+      .map((r) => normalizeEthiopianDateString(r.stopDate) || (r.stopDate ? r.stopDate.trim() : ''))
+      .filter((d): d is string => Boolean(d))
       .sort()[0];
     if (earliestStop) {
       db.manpower[manpowerIndex].endDate = earliestStop;
@@ -208,18 +374,13 @@ export const getDB = (): AppData => {
         localStorage.getItem('arms_guest_login') === 'true' ||
         Boolean(sessionStorage.getItem('arms_session_secret_key') || localStorage.getItem('arms_readonly_secret_key'));
       const parsedMembers = Array.isArray(parsed.committeeMembers) ? parsed.committeeMembers : [];
-      const persistentMembers = readPersistentCommitteeMembers();
-      const resolvedMembers =
-        !isViewingExternal && persistentMembers && persistentMembers.length > 0
-          ? persistentMembers
-          : parsedMembers;
-      const persistentRoleMode = readPersistentCommitteeRoleMode();
-      const resolvedRoleMode =
-        parsed.committeeRoleMode === 'strict'
-          ? 'strict'
-          : !isViewingExternal && persistentRoleMode
-            ? persistentRoleMode
-            : 'mixed';
+      const masterDb = !isViewingExternal ? readMasterDBFromStorage() : null;
+      const resolvedMembers = masterDb
+        ? (Array.isArray(masterDb.committeeMembers) ? masterDb.committeeMembers : parsedMembers)
+        : parsedMembers;
+      const resolvedRoleMode = masterDb
+        ? (masterDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed')
+        : (parsed.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
 
       return {
         ...initialData,
@@ -248,8 +409,10 @@ export const getDB = (): AppData => {
 
   const data = localStorage.getItem(DB_KEY);
   if (!data) {
-    localStorage.setItem(DB_KEY, JSON.stringify(initialData));
-    return initialData;
+    const freshDb = createEmptyDatabase();
+    migrateLegacyCommitteeKeys(freshDb, false, false);
+    localStorage.setItem(DB_KEY, JSON.stringify(freshDb));
+    return freshDb;
   }
   try {
     const parsed = JSON.parse(data);
@@ -292,51 +455,16 @@ export const getDB = (): AppData => {
       if (creds.userCustomized) localStorage.setItem('arms_user_customized', creds.userCustomized);
     }
 
-    const persistentMembers = readPersistentCommitteeMembers();
-    const parsedHasMembers = Array.isArray(parsed.committeeMembers);
-    const resolvedCommitteeMembers =
-      parsedHasMembers && (parsed.committeeMembers.length > 0 || (persistentMembers !== null && persistentMembers.length === 0))
-        ? parsed.committeeMembers
-        : (persistentMembers ?? []);
-
-    if (parsedHasMembers && parsed.committeeMembers.length > 0 && persistentMembers === null) {
-      writePersistentCommitteeMembers(parsed.committeeMembers);
-    }
-
-    const persistentRoleMode = readPersistentCommitteeRoleMode();
-    const resolvedRoleMode =
-      parsed.committeeRoleMode === 'strict' || parsed.committeeRoleMode === 'mixed'
-        ? parsed.committeeRoleMode
-        : (persistentRoleMode ?? 'mixed');
-
     // CRITICAL FIX: Merge parsed data with initialData to ensure NO missing keys
-    const safeData: AppData = {
-        ...initialData,
-        ...parsed,
-        secretKey: migratedSecretKey || undefined,
-        apiKeyId: migratedApiKeyId || undefined,
-        securityCredentials: parsed.securityCredentials ? {
-          ...parsed.securityCredentials,
-          secretKey: migratedSecretKey || undefined,
-          apiKeyId: migratedApiKeyId || undefined
-        } : parsed.securityCredentials,
-        manpower: Array.isArray(parsed.manpower) ? parsed.manpower : [],
-        incomeItems: Array.isArray(parsed.incomeItems) ? parsed.incomeItems : [],
-        subsidies: Array.isArray(parsed.subsidies) ? parsed.subsidies : [],
-        transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],
-        expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
-        refunds: Array.isArray(parsed.refunds) ? parsed.refunds : [],
-        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-        storeItems: Array.isArray(parsed.storeItems) ? parsed.storeItems : [],
-        storeOrders: Array.isArray(parsed.storeOrders) ? parsed.storeOrders : [],
-        foodProgram: Array.isArray(parsed.foodProgram) ? parsed.foodProgram : initialData.foodProgram,
-        programSettings: parsed.programSettings || initialData.programSettings,
-        foodProgramArchive: Array.isArray(parsed.foodProgramArchive) ? parsed.foodProgramArchive : [],
-        mealIngredients: parsed.mealIngredients || {},
-        rationHistory: Array.isArray(parsed.rationHistory) ? parsed.rationHistory : [],
-        committeeMembers: resolvedCommitteeMembers,
-        committeeRoleMode: resolvedRoleMode
-    };
+    const safeData = normalizeAppData(parsed);
+    const didMigrate = migrateLegacyCommitteeKeys(
+      safeData,
+      Array.isArray(parsed.committeeMembers),
+      parsed.committeeRoleMode === 'strict' || parsed.committeeRoleMode === 'mixed'
+    );
+    if (didMigrate) {
+      localStorage.setItem(DB_KEY, JSON.stringify(safeData));
+    }
 
     return safeData;
   } catch (e) {
@@ -354,14 +482,116 @@ export const sanitizeSharedData = (data: AppData): AppData => {
   return sanitized;
 };
 
-export const saveDB = (data: AppData, skipSync: boolean = false) => {
+const syncCredentialsWithDb = (data: AppData) => {
+  const incomingSecret = data.securityCredentials?.secretKey ?? data.secretKey;
+  const incomingApiKeyId = data.securityCredentials?.apiKeyId ?? data.apiKeyId;
+
+  if (incomingSecret && incomingSecret.startsWith('K1-') && !incomingApiKeyId) {
+    localStorage.setItem('arms_api_key_id', incomingSecret);
+    if (localStorage.getItem('arms_secret_key') === incomingSecret) {
+      localStorage.removeItem('arms_secret_key');
+    }
+    if (localStorage.getItem('arms_original_secret_key') === incomingSecret) {
+      localStorage.removeItem('arms_original_secret_key');
+    }
+  } else {
+    if (data.secretKey !== undefined) {
+      if (data.secretKey) localStorage.setItem('arms_secret_key', data.secretKey);
+      else localStorage.removeItem('arms_secret_key');
+    }
+    if (data.apiKeyId !== undefined) {
+      if (data.apiKeyId) localStorage.setItem('arms_api_key_id', data.apiKeyId);
+      else localStorage.removeItem('arms_api_key_id');
+    }
+  }
+
+  if (data.securityCredentials && typeof data.securityCredentials === 'object') {
+    const creds = data.securityCredentials;
+    if (creds.adminUsername) localStorage.setItem('arms_admin_username', creds.adminUsername);
+    if (creds.adminPasswordHash) localStorage.setItem('arms_admin_password_hash', creds.adminPasswordHash);
+    if (creds.userUsername) localStorage.setItem('arms_user_username', creds.userUsername);
+    if (creds.userPasswordHash) localStorage.setItem('arms_user_password_hash', creds.userPasswordHash);
+    if (creds.securityQuestion) localStorage.setItem('arms_security_question', creds.securityQuestion);
+    if (creds.securityAnswerHash) localStorage.setItem('arms_security_answer_hash', creds.securityAnswerHash);
+    if (creds.adminCustomized) localStorage.setItem('arms_admin_customized', creds.adminCustomized);
+    if (creds.userCustomized) localStorage.setItem('arms_user_customized', creds.userCustomized);
+    if (creds.secretKey) {
+      if (creds.secretKey.startsWith('K1-') && !creds.apiKeyId && !data.apiKeyId) {
+        localStorage.setItem('arms_api_key_id', creds.secretKey);
+        if (localStorage.getItem('arms_secret_key') === creds.secretKey) {
+          localStorage.removeItem('arms_secret_key');
+        }
+      } else {
+        localStorage.setItem('arms_secret_key', creds.secretKey);
+      }
+    }
+    if (creds.apiKeyId) {
+      localStorage.setItem('arms_api_key_id', creds.apiKeyId);
+    }
+  }
+
+  const rawStoredSecret = localStorage.getItem('arms_secret_key') || undefined;
+  const rawStoredApiId = localStorage.getItem('arms_api_key_id') || undefined;
+  const sKey = (rawStoredSecret && rawStoredSecret.startsWith('K1-') && !rawStoredApiId) ? undefined : rawStoredSecret;
+  const aKeyId = (rawStoredSecret && rawStoredSecret.startsWith('K1-') && !rawStoredApiId) ? rawStoredSecret : rawStoredApiId;
+
+  data.secretKey = sKey;
+  data.apiKeyId = aKeyId;
+  data.securityCredentials = {
+    adminUsername: localStorage.getItem('arms_admin_username') || undefined,
+    adminPasswordHash: localStorage.getItem('arms_admin_password_hash') || undefined,
+    userUsername: localStorage.getItem('arms_user_username') || undefined,
+    userPasswordHash: localStorage.getItem('arms_user_password_hash') || undefined,
+    securityQuestion: localStorage.getItem('arms_security_question') || undefined,
+    securityAnswerHash: localStorage.getItem('arms_security_answer_hash') || undefined,
+    adminCustomized: localStorage.getItem('arms_admin_customized') || undefined,
+    userCustomized: localStorage.getItem('arms_user_customized') || undefined,
+    secretKey: sKey,
+    apiKeyId: aKeyId
+  };
+};
+
+export const prepareIncomingMasterDB = (
+  incomingData: AppData,
+  preserveWhenIncomingEmpty: boolean = false
+): AppData => {
+  const currentMaster = readMasterDBFromStorage() || createEmptyDatabase();
+  const hasIncomingMembers = Array.isArray(incomingData.committeeMembers);
+  const hasIncomingRoleMode = incomingData.committeeRoleMode === 'strict' || incomingData.committeeRoleMode === 'mixed';
+
+  let resolvedMembers: CommitteeMember[];
+  if (!hasIncomingMembers) {
+    resolvedMembers = Array.isArray(currentMaster.committeeMembers) ? currentMaster.committeeMembers : [];
+  } else if (
+    preserveWhenIncomingEmpty &&
+    incomingData.committeeMembers!.length === 0 &&
+    Array.isArray(currentMaster.committeeMembers) &&
+    currentMaster.committeeMembers.length > 0
+  ) {
+    resolvedMembers = currentMaster.committeeMembers;
+  } else {
+    resolvedMembers = incomingData.committeeMembers!;
+  }
+
+  const resolvedRoleMode: 'mixed' | 'strict' = hasIncomingRoleMode
+    ? incomingData.committeeRoleMode!
+    : (currentMaster.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
+
+  return {
+    ...incomingData,
+    committeeMembers: resolvedMembers,
+    committeeRoleMode: resolvedRoleMode
+  };
+};
+
+export const saveDB = (data: AppData, skipSync: boolean = false, forceMaster: boolean = false) => {
   try {
       const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
       
-      // Enforce path date alignment: saving to master is ONLY allowed when the filtered UI date matches the configured path date.
+      // Enforce path date alignment: saving to master is ONLY allowed when the filtered UI date matches the configured path date (or when forceMaster is set for explicit cloud pull / restore).
       // If there's a mismatch (or we are in read-only mode), we save to arms_shared_database as temporary session state.
       let matches = !isReadOnly;
-      if (!isReadOnly) {
+      if (!isReadOnly && !forceMaster) {
           const confStr = localStorage.getItem('arms_github_config');
           if (confStr) {
               try {
@@ -382,88 +612,42 @@ export const saveDB = (data: AppData, skipSync: boolean = false) => {
           }
       }
 
-      if (isReadOnly || !matches) {
-        // In read-only mode or mismatched date, only update session shared DB in memory, do NOT persist to master or sync
+      if (isReadOnly || (!forceMaster && !matches)) {
+        // In read-only mode or mismatched date, only update session shared DB in memory, do NOT persist monthly data to master or sync
         localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
+
+        // Committee members & role mode are not monthly data: persist changes to master DB & GitHub even on month mismatch
+        if (!isReadOnly) {
+          const masterDb = readMasterDBFromStorage() || createEmptyDatabase();
+          const incomingMembers = Array.isArray(data.committeeMembers) ? data.committeeMembers : (masterDb.committeeMembers || []);
+          const incomingRoleMode: 'mixed' | 'strict' =
+            data.committeeRoleMode === 'strict'
+              ? 'strict'
+              : data.committeeRoleMode === 'mixed'
+                ? 'mixed'
+                : (masterDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
+
+          const membersChanged = JSON.stringify(incomingMembers) !== JSON.stringify(masterDb.committeeMembers || []);
+          const roleModeChanged = incomingRoleMode !== (masterDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
+
+          if (membersChanged || roleModeChanged) {
+            masterDb.committeeMembers = incomingMembers;
+            masterDb.committeeRoleMode = incomingRoleMode;
+            syncCredentialsWithDb(masterDb);
+            localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
+            if (!skipSync) {
+              pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
+            }
+          }
+        }
         return;
       }
 
-      // Extract credentials from incoming data if they exist (e.g. from a cloud pull)
-      const incomingSecret = data.securityCredentials?.secretKey ?? data.secretKey;
-      const incomingApiKeyId = data.securityCredentials?.apiKeyId ?? data.apiKeyId;
-
-      if (incomingSecret && incomingSecret.startsWith('K1-') && !incomingApiKeyId) {
-        localStorage.setItem('arms_api_key_id', incomingSecret);
-        if (localStorage.getItem('arms_secret_key') === incomingSecret) {
-          localStorage.removeItem('arms_secret_key');
-        }
-        if (localStorage.getItem('arms_original_secret_key') === incomingSecret) {
-          localStorage.removeItem('arms_original_secret_key');
-        }
-      } else {
-        if (data.secretKey !== undefined) {
-          if (data.secretKey) localStorage.setItem('arms_secret_key', data.secretKey);
-          else localStorage.removeItem('arms_secret_key');
-        }
-        if (data.apiKeyId !== undefined) {
-          if (data.apiKeyId) localStorage.setItem('arms_api_key_id', data.apiKeyId);
-          else localStorage.removeItem('arms_api_key_id');
-        }
-      }
-
-      if (data.securityCredentials && typeof data.securityCredentials === 'object') {
-        const creds = data.securityCredentials;
-        if (creds.adminUsername) localStorage.setItem('arms_admin_username', creds.adminUsername);
-        if (creds.adminPasswordHash) localStorage.setItem('arms_admin_password_hash', creds.adminPasswordHash);
-        if (creds.userUsername) localStorage.setItem('arms_user_username', creds.userUsername);
-        if (creds.userPasswordHash) localStorage.setItem('arms_user_password_hash', creds.userPasswordHash);
-        if (creds.securityQuestion) localStorage.setItem('arms_security_question', creds.securityQuestion);
-        if (creds.securityAnswerHash) localStorage.setItem('arms_security_answer_hash', creds.securityAnswerHash);
-        if (creds.adminCustomized) localStorage.setItem('arms_admin_customized', creds.adminCustomized);
-        if (creds.userCustomized) localStorage.setItem('arms_user_customized', creds.userCustomized);
-        if (creds.secretKey) {
-          if (creds.secretKey.startsWith('K1-') && !creds.apiKeyId && !data.apiKeyId) {
-            localStorage.setItem('arms_api_key_id', creds.secretKey);
-            if (localStorage.getItem('arms_secret_key') === creds.secretKey) {
-              localStorage.removeItem('arms_secret_key');
-            }
-          } else {
-            localStorage.setItem('arms_secret_key', creds.secretKey);
-          }
-        }
-        if (creds.apiKeyId) {
-          localStorage.setItem('arms_api_key_id', creds.apiKeyId);
-        }
-      }
-
-      // Inject the CURRENT localStorage credentials into the database object before storing/pushing
-      const rawStoredSecret = localStorage.getItem('arms_secret_key') || undefined;
-      const rawStoredApiId = localStorage.getItem('arms_api_key_id') || undefined;
-      const sKey = (rawStoredSecret && rawStoredSecret.startsWith('K1-') && !rawStoredApiId) ? undefined : rawStoredSecret;
-      const aKeyId = (rawStoredSecret && rawStoredSecret.startsWith('K1-') && !rawStoredApiId) ? rawStoredSecret : rawStoredApiId;
-
-      data.secretKey = sKey;
-      data.apiKeyId = aKeyId;
-      data.securityCredentials = {
-        adminUsername: localStorage.getItem('arms_admin_username') || undefined,
-        adminPasswordHash: localStorage.getItem('arms_admin_password_hash') || undefined,
-        userUsername: localStorage.getItem('arms_user_username') || undefined,
-        userPasswordHash: localStorage.getItem('arms_user_password_hash') || undefined,
-        securityQuestion: localStorage.getItem('arms_security_question') || undefined,
-        securityAnswerHash: localStorage.getItem('arms_security_answer_hash') || undefined,
-        adminCustomized: localStorage.getItem('arms_admin_customized') || undefined,
-        userCustomized: localStorage.getItem('arms_user_customized') || undefined,
-        secretKey: sKey,
-        apiKeyId: aKeyId
-      };
+      syncCredentialsWithDb(data);
+      data.committeeMembers = Array.isArray(data.committeeMembers) ? data.committeeMembers : [];
+      data.committeeRoleMode = data.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
 
       // 1. Save to Local Storage (Instant)
-      if (Array.isArray(data.committeeMembers)) {
-        writePersistentCommitteeMembers(data.committeeMembers);
-      }
-      if (data.committeeRoleMode === 'strict' || data.committeeRoleMode === 'mixed') {
-        writePersistentCommitteeRoleMode(data.committeeRoleMode);
-      }
       localStorage.setItem(DB_KEY, JSON.stringify(data));
       
       // 2. Backup to GitHub (Async)
@@ -478,17 +662,19 @@ export const saveDB = (data: AppData, skipSync: boolean = false) => {
 
 export const saveCommitteeMembers = (members: CommitteeMember[], skipSync: boolean = false): AppData | null => {
   if (localStorage.getItem('arms_readonly_mode') === 'true') return null;
-  const masterRaw = localStorage.getItem(DB_KEY);
-  let masterDb: AppData;
-  try {
-    masterDb = masterRaw ? { ...initialData, ...JSON.parse(masterRaw) } : getDB();
-  } catch {
-    masterDb = getDB();
-  }
+  const masterDb = readMasterDBFromStorage() || createEmptyDatabase();
   masterDb.committeeMembers = Array.isArray(members) ? members : [];
-  writePersistentCommitteeMembers(masterDb.committeeMembers);
+  syncCredentialsWithDb(masterDb);
   try {
     localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
+    const sharedRaw = localStorage.getItem('arms_shared_database');
+    if (sharedRaw) {
+      try {
+        const sharedParsed = JSON.parse(sharedRaw);
+        sharedParsed.committeeMembers = masterDb.committeeMembers;
+        localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(sharedParsed)));
+      } catch {}
+    }
     if (!skipSync) {
       pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
     }
@@ -500,18 +686,20 @@ export const saveCommitteeMembers = (members: CommitteeMember[], skipSync: boole
 
 export const saveCommitteeRoleMode = (mode: 'mixed' | 'strict', skipSync: boolean = false): AppData | null => {
   if (localStorage.getItem('arms_readonly_mode') === 'true') return null;
-  const masterRaw = localStorage.getItem(DB_KEY);
-  let masterDb: AppData;
-  try {
-    masterDb = masterRaw ? { ...initialData, ...JSON.parse(masterRaw) } : getDB();
-  } catch {
-    masterDb = getDB();
-  }
+  const masterDb = readMasterDBFromStorage() || createEmptyDatabase();
   const normalizedMode = mode === 'strict' ? 'strict' : 'mixed';
   masterDb.committeeRoleMode = normalizedMode;
-  writePersistentCommitteeRoleMode(normalizedMode);
+  syncCredentialsWithDb(masterDb);
   try {
     localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
+    const sharedRaw = localStorage.getItem('arms_shared_database');
+    if (sharedRaw) {
+      try {
+        const sharedParsed = JSON.parse(sharedRaw);
+        sharedParsed.committeeRoleMode = normalizedMode;
+        localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(sharedParsed)));
+      } catch {}
+    }
     if (!skipSync) {
       pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
     }
@@ -582,9 +770,12 @@ export const updateItem = <T>(collection: keyof AppData, id: string, updatedFiel
           savedRefund.originalEndDate = priorOriginal || member.endDate;
         }
         let fallbackRestore = savedRefund.originalEndDate;
-        if (hasReturnDate && !fallbackRestore && member.endDate <= savedRefund.stopDate) {
-          const [rY, rM] = savedRefund.returnDate!.split('-');
-          if (rY && rM) {
+        const normMemberEnd = normalizeEthiopianDateString(member.endDate) || member.endDate;
+        const normStop = normalizeEthiopianDateString(savedRefund.stopDate) || savedRefund.stopDate;
+        if (hasReturnDate && !fallbackRestore && normMemberEnd <= normStop) {
+          const restoreYM = getEthiopianYearMonth(member.startDate) || getEthiopianYearMonth(savedRefund.stopDate);
+          if (restoreYM) {
+            const [rY, rM] = restoreYM.split('-');
             const days = getDaysInEthiopianMonth(rY, rM);
             fallbackRestore = `${rY}-${rM}-${days.toString().padStart(2, '0')}`;
           }
@@ -647,16 +838,16 @@ export const findPotentialMatch = (collection: keyof AppData, newItem: any) => {
   let matchReason = "";
 
   if (collection === 'manpower') {
+      const newYM = getEthiopianYearMonth(newItem.startDate);
       match = list.find(m => {
         if (m.savedAsNew) return false;
         const isSameName = m.firstName?.toLowerCase()?.trim() === newItem.firstName?.toLowerCase()?.trim() &&
                            m.lastName?.toLowerCase()?.trim() === newItem.lastName?.toLowerCase()?.trim();
         if (!isSameName) return false;
         
-        const mDate = m.startDate;
-        const newDate = newItem.startDate;
-        if (!mDate || !newDate) return true;
-        return mDate.slice(0, 7) === newDate.slice(0, 7);
+        const mYM = getEthiopianYearMonth(m.startDate);
+        if (!mYM || !newYM) return false;
+        return mYM === newYM;
       });
       if (match) matchReason = `${match.firstName} ${match.lastName}`;
   } else if (collection === 'incomeItems' || collection === 'storeItems') {
@@ -746,6 +937,10 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
       list.push(newItem);
       // @ts-ignore
       db[collection] = list;
+      if (collection === 'committeeMembers') {
+        saveCommitteeMembers(list as CommitteeMember[]);
+        return;
+      }
       saveDB(db);
       return;
   }
@@ -754,12 +949,15 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
 
   // --- 1. IDENTIFY DUPLICATE (Same Logic as Matcher) ---
   if (collection === 'manpower') {
-    existingIndex = list.findIndex(m => 
-      !m.savedAsNew &&
-      m.firstName?.toLowerCase()?.trim() === newItem.firstName?.toLowerCase()?.trim() &&
-      m.lastName?.toLowerCase()?.trim() === newItem.lastName?.toLowerCase()?.trim() &&
-      (!m.startDate || !newItem.startDate || m.startDate.slice(0, 7) === newItem.startDate.slice(0, 7))
-    );
+    const newYM = getEthiopianYearMonth(newItem.startDate);
+    existingIndex = list.findIndex(m => {
+      if (m.savedAsNew) return false;
+      const isSameName = m.firstName?.toLowerCase()?.trim() === newItem.firstName?.toLowerCase()?.trim() &&
+        m.lastName?.toLowerCase()?.trim() === newItem.lastName?.toLowerCase()?.trim();
+      if (!isSameName) return false;
+      const mYM = getEthiopianYearMonth(m.startDate);
+      return Boolean(mYM && newYM && mYM === newYM);
+    });
   } else if (collection === 'refunds') {
     existingIndex = newItem.id
       ? list.findIndex(r => String(r.id) === String(newItem.id))
@@ -954,9 +1152,12 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
               savedRefund.originalEndDate = priorOriginal || member.endDate;
           }
           let fallbackRestore = savedRefund.originalEndDate;
-          if (hasReturnDate && !fallbackRestore && member.endDate <= savedRefund.stopDate) {
-              const [rY, rM] = savedRefund.returnDate!.split('-');
-              if (rY && rM) {
+          const normMemberEnd = normalizeEthiopianDateString(member.endDate) || member.endDate;
+          const normStop = normalizeEthiopianDateString(savedRefund.stopDate) || savedRefund.stopDate;
+          if (hasReturnDate && !fallbackRestore && normMemberEnd <= normStop) {
+              const restoreYM = getEthiopianYearMonth(member.startDate) || getEthiopianYearMonth(savedRefund.stopDate);
+              if (restoreYM) {
+                  const [rY, rM] = restoreYM.split('-');
                   const days = getDaysInEthiopianMonth(rY, rM);
                   fallbackRestore = `${rY}-${rM}-${days.toString().padStart(2, '0')}`;
               }
@@ -1270,8 +1471,8 @@ export const clearDatabaseDataForFreshStart = () => {
   // Clear the filename assignment cache so a brand-new path gets allocated next time
   localStorage.removeItem('arms_assigned_filename_folder');
   localStorage.removeItem('arms_assigned_filename');
-  localStorage.removeItem(PERSISTENT_COMMITTEE_KEY);
-  localStorage.removeItem(PERSISTENT_ROLE_MODE_KEY);
+  localStorage.removeItem(LEGACY_COMMITTEE_KEY);
+  localStorage.removeItem(LEGACY_ROLE_MODE_KEY);
 
   // Preserve all credentials in local storage. Do NOT call clearStoredCredentials().
   const secretKey = localStorage.getItem('arms_secret_key') || '';
