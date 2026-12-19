@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { 
   getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyPassword, resetPasswordDirectly,
+  mergeAccessKeyHistories,
   getStoredSecurityQuestion, updateStoredCredentials, updateSecurityQuestion, updateAdminCredentialsDirectly,
   sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence, isManpowerInMonth, createDefaultMealPlanner, normalizeMealPlanner
 } from '../services/db';
@@ -232,7 +233,8 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
         rationHistory: [],
         mealPlanner: createDefaultMealPlanner(),
         committeeMembers: [],
-        committeeRoleMode: 'mixed'
+        committeeRoleMode: 'mixed',
+        accessKeyHistory: []
       };
 
       for (const backup of detectedBackups) {
@@ -319,6 +321,12 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
             if (hasCustomIncomingLevel && mergedLevelsStillDefault) {
               mergedDb.mealPlanner!.levels = incomingPlanner.levels;
             }
+          }
+          if (Array.isArray(data.accessKeyHistory) && data.accessKeyHistory.length > 0) {
+            mergedDb.accessKeyHistory = mergeAccessKeyHistories(
+              mergedDb.accessKeyHistory,
+              data.accessKeyHistory
+            );
           }
         }
       }

@@ -376,6 +376,15 @@ export interface MealPlannerData {
   savedPlans: SavedMealPlan[];
 }
 
+export interface AccessKeyHistoryEntry {
+  kid: string;
+  createdAt: string;
+  status: 'active' | 'abandoned';
+  abandonedAt?: string;
+  tokenHint: string; // Last 4 characters of token only — never full key or token
+  note?: string;
+}
+
 export interface AppData {
   manpower: Manpower[];
   incomeItems: IncomeItem[];
@@ -396,6 +405,7 @@ export interface AppData {
   committeeRoleMode?: 'mixed' | 'strict';
   secretKey?: string; // Secret Key for read-only date filtering sharing
   apiKeyId?: string; // Key ID (K1-...) for API access key sharing
+  accessKeyHistory?: AccessKeyHistoryEntry[]; // Metadata history of API access keys (no full key/token)
   securityCredentials?: {
     adminUsername?: string;
     adminPasswordHash?: string;

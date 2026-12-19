@@ -114,7 +114,8 @@ const VALIDATION_SCHEMAS: Record<keyof AppData, string[]> = {
   committeeRoleMode: [],
   securityCredentials: [],
   secretKey: [],
-  apiKeyId: []
+  apiKeyId: [],
+  accessKeyHistory: []
 };
 
 export const mergeData = (section: keyof AppData, newData: any[], onSuccess: (count: number) => void, onError: (msg: string) => void) => {

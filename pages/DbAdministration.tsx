@@ -1,19 +1,60 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, createDefaultMealPlanner } from '../services/db';
+import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, createDefaultMealPlanner, normalizeAccessKeyHistory } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub } from '../services/githubService';
 import { downloadFile, parseImportFile } from '../services/dataTransfer';
 import { generateAccessKey, decodeAccessKey, isAccessKey, getShareId } from '../services/accessKey';
 import { getOwnGeminiApiKey } from '../services/geminiService';
-import { AppData, GitHubConfig } from '../types';
+import { AppData, GitHubConfig, AccessKeyHistoryEntry } from '../types';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
 import { useLanguage } from '../contexts/LanguageContext';
 import { 
   Trash2, Settings, X, Download, Upload, Database, 
   AlertTriangle, CheckCircle, Save, CheckSquare, Square, Eye, 
-  Github, Cloud, RefreshCw, Link, Eraser, Lock, EyeOff, KeyRound, Cpu, Copy 
+  Github, Cloud, RefreshCw, Link, Eraser, Lock, EyeOff, KeyRound, Cpu, Copy, ChevronDown, ChevronUp 
 } from 'lucide-react';
+
+const VIEWER_TOKEN_DEVICE_KEY = 'arms_viewer_token_device';
+const FULL_KEY_VAULT_KEY = 'arms_access_key_full_history';
+
+const readFullKeyVault = (): Record<string, string> => {
+    try {
+        const raw = localStorage.getItem(FULL_KEY_VAULT_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+};
+
+const writeFullKeyToVault = (kid: string, fullKey: string) => {
+    if (!kid || !fullKey) return;
+    try {
+        const vault = readFullKeyVault();
+        vault[kid] = fullKey;
+        localStorage.setItem(FULL_KEY_VAULT_KEY, JSON.stringify(vault));
+    } catch {
+        // Ignore storage write errors
+    }
+};
+
+const getStoredFullKeyForKid = (kid: string): string => {
+    if (!kid) return '';
+    const vault = readFullKeyVault();
+    if (vault[kid]) return vault[kid];
+    const currentId = (localStorage.getItem('arms_api_key_id') || '').trim();
+    const legacyFull = (localStorage.getItem('arms_access_key_full') || '').trim();
+    if (currentId === kid && legacyFull) return legacyFull;
+    return '';
+};
+
+const formatShortDate = (iso?: string): string => {
+    if (!iso) return '—';
+    const d = iso.split('T')[0];
+    return d || iso;
+};
 
 const DbAdministration: React.FC = () => {
     // ... Database manage code identical to before ...
@@ -85,6 +126,18 @@ const DbAdministration: React.FC = () => {
     const [secretKey, setSecretKey] = useState('');
     const [apiKey, setApiKey] = useState('');
     const [viewOnlyKey, setViewOnlyKey] = useState('');
+    const [viewerToken, setViewerToken] = useState('');
+    const [includeGeminiInKey, setIncludeGeminiInKey] = useState(false);
+    const [viewerTokenScopeWarning, setViewerTokenScopeWarning] = useState('');
+    const [keyHistory, setKeyHistory] = useState<AccessKeyHistoryEntry[]>([]);
+    const [showKeyHistory, setShowKeyHistory] = useState(false);
+    const [pendingSaveConfirm, setPendingSaveConfirm] = useState<{
+        keyIdToStore: string;
+        fullKeyToStore: string;
+        tokenHint: string;
+        activeKid: string;
+    } | null>(null);
+    const [pendingReactivateEntry, setPendingReactivateEntry] = useState<AccessKeyHistoryEntry | null>(null);
 
     // Custom verify path modals
     const [pathVerificationState, setPathVerificationState] = useState<{
@@ -292,6 +345,15 @@ const DbAdministration: React.FC = () => {
         const fullAccessKey = localStorage.getItem('arms_access_key_full') || '';
         const storedApiId = localStorage.getItem('arms_api_key_id') || db.securityCredentials?.apiKeyId || db.apiKeyId || (dbSecret.startsWith('K1-') ? dbSecret : '') || '';
         setApiKey(pendingApi !== null ? pendingApi : (fullAccessKey || storedApiId));
+        if (fullAccessKey && storedApiId) {
+            writeFullKeyToVault(storedApiId, fullAccessKey);
+        }
+        setKeyHistory(normalizeAccessKeyHistory(db.accessKeyHistory));
+
+        const savedViewerToken = (localStorage.getItem(VIEWER_TOKEN_DEVICE_KEY) || '').trim();
+        if (savedViewerToken && savedViewerToken !== (conf.token || '').trim()) {
+            setViewerToken(savedViewerToken);
+        }
     }, []);
 
     // Sync local path input when config path changes from elsewhere
@@ -472,21 +534,78 @@ const DbAdministration: React.FC = () => {
                 setTimeout(() => setMsg(''), 4000);
                 return;
             }
+            const trimmedViewerToken = viewerToken.trim();
+            if (!trimmedViewerToken) {
+                setMsg(
+                    language === 'en'
+                        ? "Please enter a read-only viewer GitHub token first."
+                        : "እባክዎ መጀመሪያ የንባብ ብቻ የአንባቢ GitHub ቶክን ያስገቡ።"
+                );
+                setError(true);
+                setTimeout(() => setMsg(''), 4000);
+                return;
+            }
+            if (trimmedViewerToken === ghConfig.token.trim()) {
+                setMsg(
+                    language === 'en'
+                        ? "Viewer key must not contain your write token. Enter a separate read-only token."
+                        : "የአንባቢ ቁልፍ የመጻፊያ ቶክንዎን መያዝ የለበትም። የተለየ የንባብ ብቻ ቶክን ያስገቡ።"
+                );
+                setError(true);
+                setTimeout(() => setMsg(''), 5000);
+                return;
+            }
+            let writeScopeWarning = '';
             try {
-                const geminiKey = localStorage.getItem('arms_gemini_api_key') || '';
+                const scopeRes = await fetch('https://api.github.com/user', {
+                    headers: {
+                        Authorization: `token ${trimmedViewerToken}`,
+                        Accept: 'application/vnd.github.v3+json'
+                    }
+                });
+                const oauthScopesHeader = scopeRes.headers.get('x-oauth-scopes');
+                if (oauthScopesHeader !== null) {
+                    const scopes = oauthScopesHeader
+                        .split(',')
+                        .map(s => s.trim().toLowerCase())
+                        .filter(Boolean);
+                    if (scopes.includes('repo') || scopes.includes('public_repo')) {
+                        writeScopeWarning =
+                            language === 'en'
+                                ? "Warning: This classic GitHub token has write scope (repo). Replace it with a fine-grained token set to Contents: Read-only."
+                                : "ማስጠንቀቂያ፦ ይህ ክላሲክ የGitHub ቶክን የመጻፍ ፈቃድ (repo) አለው። በ Contents: Read-only በተዘጋጀ fine-grained ቶክን ይተኩት።";
+                    }
+                }
+            } catch {
+                // Skip scope warning if the token check cannot be reached; do not guess.
+            }
+            setViewerTokenScopeWarning(writeScopeWarning);
+            try {
+                const geminiKey = includeGeminiInKey
+                    ? (localStorage.getItem('arms_gemini_api_key') || '')
+                    : '';
                 const targetPath = pathInput.trim();
                 const { accessKey } = await generateAccessKey({
                     o: ghConfig.owner.trim(),
                     r: ghConfig.repo.trim(),
-                    t: ghConfig.token.trim(),
+                    t: trimmedViewerToken,
                     g: geminiKey,
                     p: targetPath
                 });
                 setApiKey(accessKey);
                 localStorage.setItem('arms_pending_api_key', accessKey);
-                setMsg(t('apiKeyGeneratedMsg'));
-                setError(false);
-                setTimeout(() => setMsg(''), 4000);
+                if (trimmedViewerToken && trimmedViewerToken !== ghConfig.token.trim()) {
+                    localStorage.setItem(VIEWER_TOKEN_DEVICE_KEY, trimmedViewerToken);
+                }
+                if (writeScopeWarning) {
+                    setMsg(`${t('apiKeyGeneratedMsg')} ${writeScopeWarning}`);
+                    setError(true);
+                    setTimeout(() => setMsg(''), 8000);
+                } else {
+                    setMsg(t('apiKeyGeneratedMsg'));
+                    setError(false);
+                    setTimeout(() => setMsg(''), 4000);
+                }
             } catch (err: any) {
                 console.error("Failed to generate access key:", err);
                 setMsg(err?.message || t('invalidApiKeyError'));
@@ -512,6 +631,108 @@ const DbAdministration: React.FC = () => {
         setTimeout(() => setMsg(''), 4000);
     };
 
+    const commitSaveApiKey = async (
+        keyIdToStore: string,
+        fullKeyToStore: string,
+        tokenHint: string,
+        previousActiveKid: string,
+        isReactivation: boolean = false
+    ) => {
+        const nowIso = new Date().toISOString();
+        localStorage.removeItem('arms_pending_api_key');
+        localStorage.setItem('arms_api_key_id', keyIdToStore);
+        if (fullKeyToStore) {
+            localStorage.setItem('arms_access_key_full', fullKeyToStore);
+            writeFullKeyToVault(keyIdToStore, fullKeyToStore);
+        }
+
+        const currentDb = getDB();
+        const existingHistory = normalizeAccessKeyHistory(currentDb.accessKeyHistory);
+        const nextHistory: AccessKeyHistoryEntry[] = existingHistory.map(entry => {
+            if (entry.kid === keyIdToStore) {
+                const updated: AccessKeyHistoryEntry = {
+                    kid: entry.kid,
+                    createdAt: entry.createdAt || nowIso,
+                    status: 'active',
+                    tokenHint: tokenHint || entry.tokenHint || ''
+                };
+                if (entry.note) updated.note = entry.note;
+                return updated;
+            }
+            if (entry.status === 'active') {
+                return { ...entry, status: 'abandoned', abandonedAt: nowIso };
+            }
+            return entry;
+        });
+
+        if (previousActiveKid && previousActiveKid !== keyIdToStore && !nextHistory.some(e => e.kid === previousActiveKid)) {
+            nextHistory.push({
+                kid: previousActiveKid,
+                createdAt: '',
+                status: 'abandoned',
+                abandonedAt: nowIso,
+                tokenHint: ''
+            });
+        }
+
+        if (!nextHistory.some(e => e.kid === keyIdToStore)) {
+            nextHistory.push({
+                kid: keyIdToStore,
+                createdAt: nowIso,
+                status: 'active',
+                tokenHint
+            });
+        }
+
+        currentDb.accessKeyHistory = nextHistory;
+        currentDb.apiKeyId = keyIdToStore;
+        if (!currentDb.securityCredentials) {
+            currentDb.securityCredentials = {};
+        }
+        currentDb.securityCredentials.apiKeyId = keyIdToStore;
+        if (currentDb.secretKey?.startsWith('K1-')) {
+            currentDb.secretKey = localStorage.getItem('arms_secret_key') || undefined;
+        }
+        if (currentDb.securityCredentials.secretKey?.startsWith('K1-')) {
+            currentDb.securityCredentials.secretKey = localStorage.getItem('arms_secret_key') || undefined;
+        }
+
+        saveDB(currentDb, true, false, isReactivation ? keyIdToStore : undefined);
+        setKeyHistory(normalizeAccessKeyHistory(currentDb.accessKeyHistory));
+
+        if (ghConfig.enabled && ghConfig.owner && ghConfig.repo && ghConfig.token) {
+            setGhLoading(true);
+            setMsg(language === 'en' ? "Saving permanent Secret Key to GitHub..." : "ቋሚ የሚስጥር ቁልፍ ወደ GitHub በመጫን ላይ...");
+            setError(false);
+            try {
+                const targetPath = pathInput || ghConfig.path;
+                const pushResult = await pushToGitHub(currentDb, targetPath, true);
+                if (pushResult.success) {
+                    window.dispatchEvent(new Event('arms_readonly_update'));
+                    setMsg(t('apiKeySavedMsg'));
+                    setError(false);
+                    setTimeout(() => {
+                        window.location.reload();
+                    }, 1500);
+                } else {
+                    throw new Error(pushResult.error || "GitHub push failed");
+                }
+            } catch (e: any) {
+                console.error("Failed to push API key to GitHub:", e);
+                setMsg(language === 'en' ? `Error: ${e.message || e}` : `ስህተት፦ ${e.message || e}`);
+                setError(true);
+            } finally {
+                setGhLoading(false);
+            }
+        } else {
+            window.dispatchEvent(new Event('arms_readonly_update'));
+            setMsg(language === 'en' ? "GitHub Sync is not configured. Saved locally." : "GitHub አልተዋቀረም። በኮምፒውተርዎ ላይ ብቻ ተቀምጧል።");
+            setError(true);
+        }
+
+        setTimeout(() => setMsg(''), 4000);
+    };
+
     const handleSaveSecretKey = async () => {
         const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
 
@@ -526,6 +747,7 @@ const DbAdministration: React.FC = () => {
 
             let keyIdToStore = '';
             let fullKeyToStore = '';
+            let tokenHint = '';
             if (isAccessKey(trimmedApi)) {
                 const decoded = await decodeAccessKey(trimmedApi);
                 if (!decoded || !decoded.k) {
@@ -536,9 +758,12 @@ const DbAdministration: React.FC = () => {
                 }
                 keyIdToStore = decoded.k;
                 fullKeyToStore = trimmedApi;
+                tokenHint = decoded.t ? decoded.t.slice(-4) : '';
             } else if (trimmedApi.startsWith('K1-')) {
                 keyIdToStore = trimmedApi;
                 fullKeyToStore = localStorage.getItem('arms_access_key_full') || '';
+                const existingEntry = normalizeAccessKeyHistory(getDB().accessKeyHistory).find(e => e.kid === keyIdToStore);
+                tokenHint = existingEntry?.tokenHint || '';
             } else {
                 setMsg(t('invalidApiKeyError'));
                 setError(true);
@@ -546,58 +771,23 @@ const DbAdministration: React.FC = () => {
                 return;
             }
 
-            localStorage.removeItem('arms_pending_api_key');
-            localStorage.setItem('arms_api_key_id', keyIdToStore);
-            if (fullKeyToStore) {
-                localStorage.setItem('arms_access_key_full', fullKeyToStore);
-            }
-
             const currentDb = getDB();
-            currentDb.apiKeyId = keyIdToStore;
-            if (!currentDb.securityCredentials) {
-                currentDb.securityCredentials = {};
-            }
-            currentDb.securityCredentials.apiKeyId = keyIdToStore;
-            if (currentDb.secretKey?.startsWith('K1-')) {
-                currentDb.secretKey = localStorage.getItem('arms_secret_key') || undefined;
-            }
-            if (currentDb.securityCredentials.secretKey?.startsWith('K1-')) {
-                currentDb.securityCredentials.secretKey = localStorage.getItem('arms_secret_key') || undefined;
+            const currentHistory = normalizeAccessKeyHistory(currentDb.accessKeyHistory);
+            const activeEntry = currentHistory.find(e => e.status === 'active');
+            const activeKid = (
+                activeEntry?.kid ||
+                localStorage.getItem('arms_api_key_id') ||
+                currentDb.securityCredentials?.apiKeyId ||
+                currentDb.apiKeyId ||
+                ''
+            ).trim();
+
+            if (activeKid && activeKid !== keyIdToStore) {
+                setPendingSaveConfirm({ keyIdToStore, fullKeyToStore, tokenHint, activeKid });
+                return;
             }
 
-            saveDB(currentDb, true);
-
-            if (ghConfig.enabled && ghConfig.owner && ghConfig.repo && ghConfig.token) {
-                setGhLoading(true);
-                setMsg(language === 'en' ? "Saving permanent Secret Key to GitHub..." : "ቋሚ የሚስጥር ቁልፍ ወደ GitHub በመጫን ላይ...");
-                setError(false);
-                try {
-                    const targetPath = pathInput || ghConfig.path;
-                    const pushResult = await pushToGitHub(currentDb, targetPath, true);
-                    if (pushResult.success) {
-                        window.dispatchEvent(new Event('arms_readonly_update'));
-                        setMsg(t('apiKeySavedMsg'));
-                        setError(false);
-                        setTimeout(() => {
-                            window.location.reload();
-                        }, 1500);
-                    } else {
-                        throw new Error(pushResult.error || "GitHub push failed");
-                    }
-                } catch (e: any) {
-                    console.error("Failed to push API key to GitHub:", e);
-                    setMsg(language === 'en' ? `Error: ${e.message || e}` : `ስህተት፦ ${e.message || e}`);
-                    setError(true);
-                } finally {
-                    setGhLoading(false);
-                }
-            } else {
-                window.dispatchEvent(new Event('arms_readonly_update'));
-                setMsg(language === 'en' ? "GitHub Sync is not configured. Saved locally." : "GitHub አልተዋቀረም። በኮምፒውተርዎ ላይ ብቻ ተቀምጧል።");
-                setError(true);
-            }
-
-            setTimeout(() => setMsg(''), 4000);
+            await commitSaveApiKey(keyIdToStore, fullKeyToStore, tokenHint, activeKid, false);
             return;
         }
 
@@ -1465,6 +1655,82 @@ const DbAdministration: React.FC = () => {
                                 </div>
                                 
                                 <div className="space-y-4 mt-4">
+                                    {keyMode === 'api' && (
+                                        <div className="space-y-2.5 pt-2 border-t border-military-700/50">
+                                            <div>
+                                                <label className="text-xs text-gray-400 uppercase font-bold block mb-1">
+                                                    {language === 'en' ? 'Viewer token (read-only)' : 'የአንባቢ ቶክን (ንባብ ብቻ)'}
+                                                </label>
+                                                <input
+                                                    type="password"
+                                                    autoComplete="off"
+                                                    spellCheck={false}
+                                                    className="w-full bg-slate-950 border border-gray-600 rounded p-3 text-white font-mono text-xs focus:border-amber-500 outline-none transition"
+                                                    value={viewerToken}
+                                                    onChange={e => {
+                                                        const val = e.target.value;
+                                                        setViewerToken(val);
+                                                        if (viewerTokenScopeWarning) setViewerTokenScopeWarning('');
+                                                        const trimmed = val.trim();
+                                                        if (!trimmed) {
+                                                            localStorage.removeItem(VIEWER_TOKEN_DEVICE_KEY);
+                                                        } else if (trimmed !== ghConfig.token.trim()) {
+                                                            localStorage.setItem(VIEWER_TOKEN_DEVICE_KEY, trimmed);
+                                                        }
+                                                    }}
+                                                    placeholder="github_pat_..."
+                                                />
+                                                <div className="flex items-center justify-between gap-2 mt-1">
+                                                    <span className="text-[10px] text-emerald-400/90">
+                                                        {language === 'en' ? 'Saved on this device' : 'በዚህ መሣሪያ ላይ ተቀምጧል'}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            localStorage.removeItem(VIEWER_TOKEN_DEVICE_KEY);
+                                                            setViewerToken('');
+                                                            setViewerTokenScopeWarning('');
+                                                        }}
+                                                        className="text-[10px] font-bold text-gray-400 hover:text-red-400 underline transition cursor-pointer shrink-0"
+                                                    >
+                                                        {language === 'en' ? 'Forget token' : 'ቶክኑን እርሳ'}
+                                                    </button>
+                                                </div>
+                                                <p className="text-[10px] text-gray-500 mt-1 leading-relaxed">
+                                                    {language === 'en'
+                                                        ? 'Use a fine-grained GitHub token with Contents: Read-only for this one repository. Anyone holding this key can read all files in the repo.'
+                                                        : 'ለዚህ አንድ ሪፖዚቶሪ ብቻ Contents: Read-only ፈቃድ ያለው fine-grained የGitHub ቶክን ይጠቀሙ። ይህንን ቁልፍ የያዘ ማንኛውም ሰው በሪፖው ውስጥ ያሉትን ሁሉንም ፋይሎች ማንበብ ይችላል።'}
+                                                </p>
+                                                {viewerTokenScopeWarning && (
+                                                    <p className="text-[11px] text-red-400 font-semibold mt-1 leading-snug">
+                                                        {viewerTokenScopeWarning}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="flex items-start gap-2 text-xs text-gray-300 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={includeGeminiInKey}
+                                                        onChange={e => setIncludeGeminiInKey(e.target.checked)}
+                                                        className="mt-0.5 w-4 h-4 accent-amber-500 shrink-0"
+                                                    />
+                                                    <span>
+                                                        {language === 'en'
+                                                            ? 'Include my Gemini key in this key'
+                                                            : 'የGemini ቁልፌን በዚህ ቁልፍ ውስጥ አካት'}
+                                                    </span>
+                                                </label>
+                                                {includeGeminiInKey && (
+                                                    <p className="text-[10px] text-amber-400 pl-6 leading-snug">
+                                                        {language === 'en'
+                                                            ? 'Warning: Viewers using this key will consume your Gemini API quota.'
+                                                            : 'ማስጠንቀቂያ፦ ይህንን ቁልፍ የሚጠቀሙ አንባቢዎች የእርስዎን የGemini ኮታ ይጠቀማሉ።'}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
                                     <div className="flex flex-col sm:flex-row gap-3">
                                         <button 
                                             onClick={handleGenerateSecretKey}
@@ -1480,6 +1746,87 @@ const DbAdministration: React.FC = () => {
                                             <Save size={14}/> {language === 'en' ? 'Save Key' : 'ቁልፉን አስቀምጥ'}
                                         </button>
                                     </div>
+
+                                    {keyHistory.length > 0 && (
+                                        <div className="pt-2 border-t border-military-700/50 space-y-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowKeyHistory(prev => !prev)}
+                                                className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold uppercase text-gray-300 hover:text-white py-1 cursor-pointer"
+                                            >
+                                                <span>
+                                                    {language === 'en' ? `Key history (${keyHistory.length})` : `የቁልፍ ታሪክ (${keyHistory.length})`}
+                                                </span>
+                                                {showKeyHistory ? <ChevronUp size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
+                                            </button>
+                                            {showKeyHistory && (
+                                                <div className="space-y-2">
+                                                    <p className="text-[10px] text-gray-500 leading-snug">
+                                                        {language === 'en'
+                                                            ? 'Abandoning a key stops it in the app, but the token inside it still works on GitHub until you delete that token there.'
+                                                            : 'ቁልፍን መተው በመተግበሪያው ውስጥ ያቆመዋል፣ ነገር ግን ውስጥ ያለው ቶክን በGitHub ላይ እስክትሰርዘው ድረስ መስራቱን ይቀጥላል።'}
+                                                    </p>
+                                                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
+                                                        {[...keyHistory]
+                                                            .sort((a, b) => {
+                                                                const dateCmp = (b.createdAt || '').localeCompare(a.createdAt || '');
+                                                                if (dateCmp !== 0) return dateCmp;
+                                                                if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+                                                                return 0;
+                                                            })
+                                                            .map(entry => {
+                                                                const isActive = entry.status === 'active';
+                                                                const storedFull = getStoredFullKeyForKid(entry.kid);
+                                                                return (
+                                                                    <div
+                                                                        key={entry.kid}
+                                                                        className="bg-slate-950/70 border border-gray-700/80 rounded-lg p-2 text-[11px] space-y-1"
+                                                                    >
+                                                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                                            <span
+                                                                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                                                    isActive
+                                                                                        ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-500/40'
+                                                                                        : 'bg-gray-800 text-gray-400 border border-gray-600/50'
+                                                                                }`}
+                                                                            >
+                                                                                {isActive
+                                                                                    ? (language === 'en' ? 'active' : 'ንቁ')
+                                                                                    : (language === 'en' ? 'abandoned' : 'የተተወ')}
+                                                                            </span>
+                                                                            <span className="font-mono text-amber-300/90 text-[10px]">
+                                                                                {entry.tokenHint ? `••••${entry.tokenHint}` : '—'}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-gray-400 font-mono">
+                                                                            <span>
+                                                                                {language === 'en' ? 'Created' : 'የተፈጠረ'}: {formatShortDate(entry.createdAt)}
+                                                                            </span>
+                                                                            {!isActive && entry.abandonedAt && (
+                                                                                <span>
+                                                                                    {language === 'en' ? 'Abandoned' : 'የተተወ'}: {formatShortDate(entry.abandonedAt)}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        {!isActive && storedFull && (
+                                                                            <div className="pt-0.5">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setPendingReactivateEntry(entry)}
+                                                                                    className="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline cursor-pointer"
+                                                                                >
+                                                                                    {language === 'en' ? 'Make active again' : 'እንደገና ንቁ አድርግ'}
+                                                                                </button>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
 
                                     <div className="pt-3 border-t border-military-700/50 space-y-2">
                                         <label className="text-xs text-gray-400 uppercase font-bold block">
@@ -1875,6 +2222,68 @@ const DbAdministration: React.FC = () => {
                 isDanger={false}
                 confirmText={language === 'en' ? "Pull Data" : "መረጃውን አውርድ"}
                 cancelText={language === 'en' ? "Return to Previous File" : "ወደ ቀድሞው ፋይል ይመለሱ"}
+            />
+
+            <ConfirmDialog
+                isOpen={Boolean(pendingSaveConfirm)}
+                title={language === 'en' ? "Replace Active Key?" : "ንቁውን ቁልፍ ይተኩ?"}
+                message={
+                    <p className="text-gray-300 text-sm leading-relaxed">
+                        {language === 'en'
+                            ? "The current key will stop working for everyone who has it. Continue?"
+                            : "የአሁኑ ቁልፍ ላላቸው ሰዎች ሁሉ መስራቱን ያቆማል። ይቀጥሉ?"}
+                    </p>
+                }
+                onConfirm={async () => {
+                    if (!pendingSaveConfirm) return;
+                    const { keyIdToStore, fullKeyToStore, tokenHint, activeKid } = pendingSaveConfirm;
+                    setPendingSaveConfirm(null);
+                    await commitSaveApiKey(keyIdToStore, fullKeyToStore, tokenHint, activeKid, false);
+                }}
+                onCancel={() => setPendingSaveConfirm(null)}
+                isDanger={true}
+                confirmText={language === 'en' ? "Continue" : "ቀጥል"}
+                cancelText={language === 'en' ? "Cancel" : "ሰርዝ"}
+            />
+
+            <ConfirmDialog
+                isOpen={Boolean(pendingReactivateEntry)}
+                title={language === 'en' ? "Make Key Active Again?" : "ቁልፉን እንደገና ንቁ ያድርጉ?"}
+                message={
+                    <div className="space-y-2">
+                        <p className="text-amber-300 font-bold text-sm">
+                            {language === 'en'
+                                ? "Do this only if the key was not leaked."
+                                : "ይህንን የሚያደርጉት ቁልፉ ካልተጋለጠ ብቻ ነው።"}
+                        </p>
+                        <p className="text-gray-300 text-xs leading-relaxed">
+                            {language === 'en'
+                                ? "The current active key will be marked abandoned and replaced with this key."
+                                : "የአሁኑ ንቁ ቁልፍ የተተወ ተብሎ ምልክት ተደርጎበት በዚህ ቁልፍ ይተካል።"}
+                        </p>
+                    </div>
+                }
+                onConfirm={async () => {
+                    if (!pendingReactivateEntry) return;
+                    const entry = pendingReactivateEntry;
+                    setPendingReactivateEntry(null);
+                    const fullKey = getStoredFullKeyForKid(entry.kid);
+                    if (!fullKey) return;
+                    const currentDb = getDB();
+                    const activeKid = (
+                        normalizeAccessKeyHistory(currentDb.accessKeyHistory).find(e => e.status === 'active')?.kid ||
+                        localStorage.getItem('arms_api_key_id') ||
+                        currentDb.securityCredentials?.apiKeyId ||
+                        currentDb.apiKeyId ||
+                        ''
+                    ).trim();
+                    setApiKey(fullKey);
+                    await commitSaveApiKey(entry.kid, fullKey, entry.tokenHint || '', activeKid, true);
+                }}
+                onCancel={() => setPendingReactivateEntry(null)}
+                isDanger={true}
+                confirmText={language === 'en' ? "Make Active" : "ንቁ አድርግ"}
+                cancelText={language === 'en' ? "Cancel" : "ሰርዝ"}
             />
         </div>
     );

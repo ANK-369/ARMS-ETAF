@@ -1,5 +1,5 @@
 
-import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord, CostOfLivingLevel, MealPlannerData, MealPlannerLevelThresholds } from '../types';
+import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord, CostOfLivingLevel, MealPlannerData, MealPlannerLevelThresholds, AccessKeyHistoryEntry } from '../types';
 import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addMonthsToEthiopianDate, getRemainingEthiopianDays } from './ethiopianDate';
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
 
@@ -176,7 +176,8 @@ const initialData: AppData = {
   rationHistory: [],   // CRITICAL: Ensures deduction logs are saved
   mealPlanner: createDefaultMealPlanner(),
   committeeMembers: [],
-  committeeRoleMode: 'mixed'
+  committeeRoleMode: 'mixed',
+  accessKeyHistory: []
 };
 
 const migrateLegacyCommitteeKeys = (
@@ -208,6 +209,112 @@ const migrateLegacyCommitteeKeys = (
   }
 
   return true;
+};
+
+export const normalizeAccessKeyHistory = (raw: any): AccessKeyHistoryEntry[] => {
+  if (!Array.isArray(raw)) return [];
+  const entries: AccessKeyHistoryEntry[] = [];
+  raw.forEach((item: any) => {
+    if (!item || typeof item !== 'object') return;
+    const kid = typeof item.kid === 'string' ? item.kid.trim() : '';
+    if (!kid) return;
+    const status: 'active' | 'abandoned' = item.status === 'abandoned' ? 'abandoned' : 'active';
+    const createdAt = typeof item.createdAt === 'string' ? item.createdAt.trim() : '';
+    const abandonedAt = typeof item.abandonedAt === 'string' && item.abandonedAt.trim()
+      ? item.abandonedAt.trim()
+      : undefined;
+    const rawHint = typeof item.tokenHint === 'string' ? item.tokenHint.trim() : '';
+    const tokenHint = rawHint.length > 4 ? rawHint.slice(-4) : rawHint;
+    const note = typeof item.note === 'string' && item.note.trim() ? item.note.trim() : undefined;
+
+    const entry: AccessKeyHistoryEntry = {
+      kid,
+      createdAt,
+      status,
+      tokenHint
+    };
+    if (abandonedAt && status === 'abandoned') entry.abandonedAt = abandonedAt;
+    if (note) entry.note = note;
+    entries.push(entry);
+  });
+  return entries;
+};
+
+export const mergeAccessKeyHistories = (
+  localRaw: any,
+  incomingRaw: any
+): AccessKeyHistoryEntry[] => {
+  const localList = normalizeAccessKeyHistory(localRaw);
+  const incomingList = normalizeAccessKeyHistory(incomingRaw);
+  const merged = new Map<string, AccessKeyHistoryEntry>();
+
+  const pickEarliest = (a: string, b: string): string => {
+    if (!a) return b;
+    if (!b) return a;
+    return a <= b ? a : b;
+  };
+
+  const pickLatest = (a?: string, b?: string): string | undefined => {
+    if (!a) return b;
+    if (!b) return a;
+    return a >= b ? a : b;
+  };
+
+  const upsert = (entry: AccessKeyHistoryEntry) => {
+    const existing = merged.get(entry.kid);
+    if (!existing) {
+      merged.set(entry.kid, { ...entry });
+      return;
+    }
+    const status: 'active' | 'abandoned' =
+      existing.status === 'abandoned' || entry.status === 'abandoned' ? 'abandoned' : 'active';
+    const createdAt = pickEarliest(existing.createdAt, entry.createdAt);
+    const abandonedAt = status === 'abandoned'
+      ? pickLatest(existing.abandonedAt, entry.abandonedAt)
+      : undefined;
+    const tokenHint = existing.tokenHint || entry.tokenHint || '';
+    const note = entry.note || existing.note;
+
+    const next: AccessKeyHistoryEntry = {
+      kid: entry.kid,
+      createdAt,
+      status,
+      tokenHint
+    };
+    if (abandonedAt) next.abandonedAt = abandonedAt;
+    if (note) next.note = note;
+    merged.set(entry.kid, next);
+  };
+
+  localList.forEach(upsert);
+  incomingList.forEach(upsert);
+
+  const result = Array.from(merged.values());
+  const activeIndices = result
+    .map((entry, idx) => (entry.status === 'active' ? idx : -1))
+    .filter(idx => idx !== -1);
+
+  if (activeIndices.length > 1) {
+    let winnerIdx = activeIndices[0];
+    for (let i = 1; i < activeIndices.length; i++) {
+      const idx = activeIndices[i];
+      if ((result[idx].createdAt || '') > (result[winnerIdx].createdAt || '')) {
+        winnerIdx = idx;
+      }
+    }
+    const nowIso = new Date().toISOString();
+    activeIndices.forEach(idx => {
+      if (idx !== winnerIdx) {
+        result[idx] = {
+          ...result[idx],
+          status: 'abandoned',
+          abandonedAt: result[idx].abandonedAt || nowIso
+        };
+      }
+    });
+  }
+
+  return result;
 };
 
 const normalizeAppData = (parsed: any): AppData => {
@@ -248,7 +355,8 @@ const normalizeAppData = (parsed: any): AppData => {
     rationHistory: Array.isArray(parsed.rationHistory) ? parsed.rationHistory : [],
     mealPlanner: normalizeMealPlanner(parsed.mealPlanner),
     committeeMembers: Array.isArray(parsed.committeeMembers) ? parsed.committeeMembers : [],
-    committeeRoleMode: parsed.committeeRoleMode === 'strict' ? 'strict' : 'mixed'
+    committeeRoleMode: parsed.committeeRoleMode === 'strict' ? 'strict' : 'mixed',
+    accessKeyHistory: normalizeAccessKeyHistory(parsed.accessKeyHistory)
   };
 };
 
@@ -542,7 +650,8 @@ export const getDB = (): AppData => {
         rationHistory: Array.isArray(parsed.rationHistory) ? parsed.rationHistory : [],
         mealPlanner: normalizeMealPlanner(parsed.mealPlanner),
         committeeMembers: resolvedMembers,
-        committeeRoleMode: resolvedRoleMode
+        committeeRoleMode: resolvedRoleMode,
+        accessKeyHistory: normalizeAccessKeyHistory(parsed.accessKeyHistory)
       };
     } catch (e) {
       console.error("Shared database parsing failed, falling back.", e);
@@ -620,6 +729,7 @@ export const sanitizeSharedData = (data: AppData): AppData => {
   const sanitized = { ...data };
   delete (sanitized as any).secretKey;
   delete (sanitized as any).apiKeyId;
+  delete (sanitized as any).accessKeyHistory;
   delete (sanitized as any).securityCredentials;
   return sanitized;
 };
@@ -726,15 +836,26 @@ export const prepareIncomingMasterDB = (
         ? normalizeMealPlanner(currentMaster.mealPlanner)
         : createDefaultMealPlanner());
 
+  const resolvedKeyHistory = mergeAccessKeyHistories(
+    currentMaster.accessKeyHistory,
+    incomingData.accessKeyHistory
+  );
+
   return {
     ...incomingData,
     committeeMembers: resolvedMembers,
     committeeRoleMode: resolvedRoleMode,
-    mealPlanner: resolvedMealPlanner
+    mealPlanner: resolvedMealPlanner,
+    accessKeyHistory: resolvedKeyHistory
   };
 };
 
-export const saveDB = (data: AppData, skipSync: boolean = false, forceMaster: boolean = false) => {
+export const saveDB = (
+  data: AppData,
+  skipSync: boolean = false,
+  forceMaster: boolean = false,
+  reactivatedKid?: string
+) => {
   try {
       const isReadOnly = localStorage.getItem('arms_readonly_mode') === 'true';
       
@@ -781,12 +902,36 @@ export const saveDB = (data: AppData, skipSync: boolean = false, forceMaster: bo
           const roleModeChanged = incomingRoleMode !== (masterDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed');
           const incomingPlanner = data.mealPlanner ? normalizeMealPlanner(data.mealPlanner) : normalizeMealPlanner(masterDb.mealPlanner);
           const plannerChanged = Boolean(data.mealPlanner) && JSON.stringify(incomingPlanner) !== JSON.stringify(normalizeMealPlanner(masterDb.mealPlanner));
+          let mergedKeyHistory = mergeAccessKeyHistories(masterDb.accessKeyHistory, data.accessKeyHistory);
+          if (reactivatedKid) {
+            const nowIso = new Date().toISOString();
+            mergedKeyHistory = mergedKeyHistory.map(entry => {
+              if (entry.kid === reactivatedKid) {
+                const next: AccessKeyHistoryEntry = {
+                  kid: entry.kid,
+                  createdAt: entry.createdAt,
+                  status: 'active',
+                  tokenHint: entry.tokenHint
+                };
+                if (entry.note) next.note = entry.note;
+                return next;
+              }
+              if (entry.status === 'active') {
+                return { ...entry, status: 'abandoned', abandonedAt: nowIso };
+              }
+              return entry;
+            });
+          }
+          const keyHistoryChanged = JSON.stringify(mergedKeyHistory) !== JSON.stringify(normalizeAccessKeyHistory(masterDb.accessKeyHistory));
 
-          if (membersChanged || roleModeChanged || plannerChanged) {
+          if (membersChanged || roleModeChanged || plannerChanged || keyHistoryChanged) {
             masterDb.committeeMembers = incomingMembers;
             masterDb.committeeRoleMode = incomingRoleMode;
             if (plannerChanged) {
               masterDb.mealPlanner = incomingPlanner;
+            }
+            if (keyHistoryChanged) {
+              masterDb.accessKeyHistory = mergedKeyHistory;
             }
             syncCredentialsWithDb(masterDb);
             localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
@@ -798,10 +943,33 @@ export const saveDB = (data: AppData, skipSync: boolean = false, forceMaster: bo
         return;
       }
 
+      const existingMaster = readMasterDBFromStorage();
+      let mergedKeyHistory = mergeAccessKeyHistories(existingMaster?.accessKeyHistory, data.accessKeyHistory);
+      if (reactivatedKid) {
+        const nowIso = new Date().toISOString();
+        mergedKeyHistory = mergedKeyHistory.map(entry => {
+          if (entry.kid === reactivatedKid) {
+            const next: AccessKeyHistoryEntry = {
+              kid: entry.kid,
+              createdAt: entry.createdAt,
+              status: 'active',
+              tokenHint: entry.tokenHint
+            };
+            if (entry.note) next.note = entry.note;
+            return next;
+          }
+          if (entry.status === 'active') {
+            return { ...entry, status: 'abandoned', abandonedAt: nowIso };
+          }
+          return entry;
+        });
+      }
+
       syncCredentialsWithDb(data);
       data.committeeMembers = Array.isArray(data.committeeMembers) ? data.committeeMembers : [];
       data.committeeRoleMode = data.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
       data.mealPlanner = normalizeMealPlanner(data.mealPlanner);
+      data.accessKeyHistory = mergedKeyHistory;
 
       // 1. Save to Local Storage (Instant)
       localStorage.setItem(DB_KEY, JSON.stringify(data));
@@ -1668,7 +1836,8 @@ export const clearDatabaseDataForFreshStart = () => {
     ...initialData,
     securityCredentials: credentials,
     secretKey: secretKey || undefined,
-    apiKeyId: apiKeyId || undefined
+    apiKeyId: apiKeyId || undefined,
+    accessKeyHistory: normalizeAccessKeyHistory(currentDb.accessKeyHistory)
   };
 
   localStorage.setItem(DB_KEY, JSON.stringify(freshDb));
