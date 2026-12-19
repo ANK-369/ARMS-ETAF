@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, verifyPassword, getStoredSecurityQuestion, verifySecurityAnswer, resetPasswordDirectly, sanitizeSharedData } from '../services/db';
-import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, findFilesBySecretKey, isSameMonthFolder } from '../services/githubService';
+import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, findFilesBySecretKey, isSameMonthFolder, getFolderName, GitHubLookupErrorCode, FindFilesProgress } from '../services/githubService';
 import { getCurrentEthiopianDate } from '../services/ethiopianDate';
 import { decodeAccessKey, isAccessKey } from '../services/accessKey';
 import etafLogo from '../assets/images/etaf_logo.png';
@@ -254,9 +254,76 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
     }
   };
 
+  const formatSecretLookupError = (
+    errorCode?: GitHubLookupErrorCode | null,
+    fallbackError?: string | null,
+    unreadablePaths?: string[]
+  ): string => {
+    switch (errorCode) {
+      case 'NOT_CONFIGURED':
+        return language === 'en'
+          ? "Short ARMS- secret keys work only on devices that already have the GitHub setup. Use a long ARMS1- access key to open records on any device."
+          : "አጭር ARMS- የሚስጥር ቁልፎች የGitHub ማዋቀር ባላቸው መሣሪያዎች ላይ ብቻ ይሰራሉ። በማንኛውም መሣሪያ ላይ መረጃ ለመክፈት ረጅም ARMS1- የመዳረሻ ቁልፍ ይጠቀሙ።";
+      case 'AUTH':
+        return language === 'en'
+          ? "The token in this key is expired, revoked, or does not have permission to read this repository (401/403)."
+          : "በዚህ ቁልፍ ውስጥ ያለው ቶክን ጊዜው አልፏል፣ ተሰርዟል፣ ወይም ይህንን ሪፖዚቶሪ የማንበብ ፈቃድ የለውም (401/403)።";
+      case 'NOT_FOUND':
+        return language === 'en'
+          ? "Repository not found (404). Check that the repository still exists and the key belongs to it."
+          : "ሪፖዚቶሪው አልተገኘም (404)። ሪፖዚቶሪው መኖሩን እና ቁልፉ የእሱ መሆኑን ያረጋግጡ።";
+      case 'RATE_LIMIT':
+        return language === 'en'
+          ? "GitHub request rate limit reached. Please wait a few minutes and try again."
+          : "የGitHub ጥያቄ ገደብ ተደርሷል። እባክዎ ጥቂት ደቂቃዎች ቆይተው እንደገና ይሞክሩ።";
+      case 'TIMEOUT':
+        return language === 'en'
+          ? "The connection to GitHub timed out. Check your internet speed and try again."
+          : "ከGitHub ጋር ያለው ግንኙነት ጊዜው አልቋል። የኢንተርኔት ፍጥነትዎን አረጋግጠው እንደገና ይሞክሩ።";
+      case 'NETWORK':
+        return language === 'en'
+          ? "No internet connection. Please reconnect and try again."
+          : "የኢንተርኔት ግንኙነት የለም። እባክዎ ተገናኝተው እንደገና ይሞክሩ።";
+      case 'READ_ERROR':
+        if (unreadablePaths && unreadablePaths.length > 0) {
+          return language === 'en'
+            ? `Could not read ${unreadablePaths.length} file(s) in the repository. Please try again.`
+            : `በሪፖዚቶሪው ውስጥ ${unreadablePaths.length} ፋይል(ሎች) ማንበብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።`;
+        }
+        return language === 'en'
+          ? "A data file could not be read properly from GitHub. Please try again."
+          : "የመረጃ ፋይል ከGitHub በትክክል ማንበብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።";
+      default:
+        return fallbackError || (language === 'en' ? "Connection failed while searching." : "በመፈለግ ላይ እያለ ግንኙነቱ ተቋርጧል።");
+    }
+  };
+
+  const handleSearchProgress = (info: FindFilesProgress) => {
+    if (info.phase === 'checking_target') {
+      setSecretKeyMessage({
+        text: language === 'en' ? "Checking target ledger file..." : "የተጠቀሰውን የመዝገብ ፋይል በመፈተሽ ላይ...",
+        type: "info"
+      });
+    } else if (info.phase === 'listing') {
+      setSecretKeyMessage({
+        text: language === 'en' ? "Listing repository data files..." : "በሪፖዚቶሪው ውስጥ ያሉትን ፋይሎች በመዘርዘር ላይ...",
+        type: "info"
+      });
+    } else if (info.phase === 'scanning') {
+      const checked = info.checked ?? 0;
+      const total = info.total ?? 0;
+      setSecretKeyMessage({
+        text: language === 'en'
+          ? `Scanning repository files (${checked}/${total})...`
+          : `የሪፖዚቶሪ ፋይሎችን በመፈለግ ላይ (${checked}/${total})...`,
+        type: "info"
+      });
+    }
+  };
+
   const handleSearchSecretKey = async () => {
     setSecretKeyMessage({ 
-      text: language === 'en' ? "Searching secure repositories for matching secret key..." : "ከተዛማጅ ሚስጥር ቁልፍ ጋር ደህንነቱ የተጠበቀ ማከማቻ ፍለጋ ላይ ነው...", 
+      text: language === 'en' ? "Searching secure repositories for matching key..." : "ከተዛማጅ ቁልፍ ጋር ደህንነቱ የተጠበቀ ማከማቻ ፍለጋ ላይ ነው...", 
       type: "info" 
     });
     setLoading(true);
@@ -269,7 +336,9 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       const payload = await decodeAccessKey(cleanInput);
       if (!payload) {
         setSecretKeyMessage({
-          text: language === 'en' ? "Invalid Access Key. Decryption or verification failed." : "ልክ ያልሆነ የመዳረሻ ቁልፍ። ማረጋገጥ አልተሳካም።",
+          text: language === 'en'
+            ? "Wrong or damaged Access Key. Check that you copied the full ARMS1- key."
+            : "የተሳሳተ ወይም የተበላሸ የመዳረሻ ቁልፍ። ሙሉውን ARMS1- ቁልፍ በትክክል መቅዳትዎን ያረጋግጡ።",
           type: "error"
         });
         setLoading(false);
@@ -279,17 +348,34 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       try {
         const creds = { owner: payload.o, repo: payload.r, token: payload.t };
         const kid = payload.k;
-        const { paths, error } = await findFilesBySecretKey(kid, creds);
+        const currentEth = getCurrentEthiopianDate();
+        const [cYear, cMonth] = currentEth.split('-');
+        const currentMonthFolder = getFolderName(cYear, cMonth);
+
+        const { paths, error, errorCode, unreadablePaths, prefetchedMatch } = await findFilesBySecretKey(
+          kid,
+          creds,
+          {
+            preferredPath: payload.p,
+            currentMonthFolder,
+            onProgress: handleSearchProgress
+          }
+        );
 
         if (error) {
-          setSecretKeyMessage({ text: error, type: "error" });
+          setSecretKeyMessage({
+            text: formatSecretLookupError(errorCode, error, unreadablePaths),
+            type: "error"
+          });
           setLoading(false);
           return;
         }
 
         if (paths.length === 0) {
           setSecretKeyMessage({ 
-            text: language === 'en' ? "No authorized data ledgers found matching this secret key." : "ከዚህ ሚስጥር ቁልፍ ጋር የሚዛመድ የተፈቀደ የዳታ መዝገብ አልተገኘም።", 
+            text: language === 'en'
+              ? "This key is valid, but no matching data file was found (it may have been replaced)."
+              : "ይህ ቁልፍ ትክክል ነው፣ ነገር ግን የሚዛመድ የመረጃ ፋይል አልተገኘም (ምናልባት ተተክቶ ሊሆን ይችላል)።", 
             type: "error" 
           });
           setLoading(false);
@@ -297,8 +383,6 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         }
 
         // Choose key path p first if present in paths; otherwise current Eth month; otherwise most recent
-        const currentEth = getCurrentEthiopianDate();
-        const [cYear, cMonth] = currentEth.split('-');
         let chosenPath: string | undefined;
 
         if (payload.p && paths.includes(payload.p)) {
@@ -315,11 +399,24 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
           }
         }
 
-        const { data, error: fetchErr } = await fetchFromGitHub(chosenPath, false, creds);
-        if (fetchErr) {
-          setSecretKeyMessage({ text: fetchErr, type: "error" });
-          setLoading(false);
-          return;
+        let data: any = null;
+        if (prefetchedMatch && prefetchedMatch.path === chosenPath) {
+          data = prefetchedMatch.data;
+        } else {
+          setSecretKeyMessage({
+            text: language === 'en' ? "Downloading matched ledger..." : "የተገኘውን መዝገብ በማውረድ ላይ...",
+            type: "info"
+          });
+          const { data: fetchedData, error: fetchErr, errorCode: fetchErrCode } = await fetchFromGitHub(chosenPath, false, creds);
+          if (fetchErr) {
+            setSecretKeyMessage({
+              text: formatSecretLookupError(fetchErrCode, fetchErr),
+              type: "error"
+            });
+            setLoading(false);
+            return;
+          }
+          data = fetchedData;
         }
 
         if (data) {
@@ -395,7 +492,9 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         }
       } catch (err: any) {
         setSecretKeyMessage({ 
-          text: language === 'en' ? "Connection failed while searching." : "በመፈለግ ላይ እያለ ግንኙነቱ ተቋርጧል።", 
+          text: formatSecretLookupError(
+            typeof navigator !== 'undefined' && navigator.onLine === false ? 'NETWORK' : undefined
+          ), 
           type: "error" 
         });
         setLoading(false);
@@ -405,12 +504,21 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
     // 2. Existing flow for plain keys
     try {
-      const { paths, error } = await findFilesBySecretKey(enteredSecretKey);
+      const { paths, error, errorCode, unreadablePaths } = await findFilesBySecretKey(
+        enteredSecretKey,
+        undefined,
+        { onProgress: handleSearchProgress }
+      );
       if (error) {
-        setSecretKeyMessage({ text: error, type: "error" });
+        setSecretKeyMessage({
+          text: formatSecretLookupError(errorCode, error, unreadablePaths),
+          type: "error"
+        });
       } else if (paths.length === 0) {
         setSecretKeyMessage({ 
-          text: language === 'en' ? "No authorized data ledgers found matching this secret key." : "ከዚህ ሚስጥር ቁልፍ ጋር የሚዛመድ የተፈቀደ የዳታ መዝገብ አልተገኘም።", 
+          text: language === 'en'
+            ? "This key is valid, but no matching data file was found."
+            : "ይህ ቁልፍ ትክክል ነው፣ ነገር ግን የሚዛመድ የመረጃ ፋይል አልተገኘም።", 
           type: "error" 
         });
       } else {
@@ -424,7 +532,9 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       }
     } catch (err) {
       setSecretKeyMessage({ 
-        text: language === 'en' ? "Connection failed while searching." : "በመፈለግ ላይ እያለ ግንኙነቱ ተቋርጧል።", 
+        text: formatSecretLookupError(
+          typeof navigator !== 'undefined' && navigator.onLine === false ? 'NETWORK' : undefined
+        ), 
         type: "error" 
       });
     } finally {
@@ -440,9 +550,12 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
     setLoading(true);
 
     try {
-      const { data, error } = await fetchFromGitHub(filePath);
+      const { data, error, errorCode } = await fetchFromGitHub(filePath);
       if (error) {
-        setSecretKeyMessage({ text: error, type: "error" });
+        setSecretKeyMessage({
+          text: formatSecretLookupError(errorCode, error),
+          type: "error"
+        });
       } else if (data) {
         // Successfully fetched! Save into shared read-only database (arms_shared_database)
         localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
@@ -479,7 +592,10 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       }
     } catch (err) {
       setSecretKeyMessage({ 
-        text: language === 'en' ? "Failed to download authorized ledger." : "የተፈቀደውን መዝገብ ማውረድ አልተሳካም።", 
+        text: formatSecretLookupError(
+          typeof navigator !== 'undefined' && navigator.onLine === false ? 'NETWORK' : undefined,
+          language === 'en' ? "Failed to download authorized ledger." : "የተፈቀደውን መዝገብ ማውረድ አልተሳካም።"
+        ), 
         type: "error" 
       });
       setLoading(false);
@@ -839,15 +955,22 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[9px] text-gray-500 uppercase font-mono">{language === 'en' ? 'Secret Key' : 'የሚስጥር ቁልፍ'}</label>
+                    <label className="text-[9px] text-gray-500 uppercase font-mono">
+                      {language === 'en' ? 'Secret Key or Access Key' : 'የሚስጥር ቁልፍ ወይም የመዳረሻ ቁልፍ'}
+                    </label>
                     <input 
                       required
                       type="text" 
-                      placeholder="e.g. ARMS-ABCD-1234"
+                      placeholder={language === 'en' ? 'ARMS-ABCD-1234 or ARMS1-...' : 'ARMS-ABCD-1234 ወይም ARMS1-...'}
                       value={enteredSecretKey}
                       onChange={e => setEnteredSecretKey(e.target.value)}
                       className="w-full bg-slate-950 border border-white/10 rounded px-2.5 py-1.5 text-[11px] text-white font-mono focus:outline-none focus:border-amber-500 uppercase"
                     />
+                    <p className="text-[9px] text-gray-400 leading-snug pt-0.5">
+                      {language === 'en'
+                        ? 'Long ARMS1- keys work on any device. Short ARMS- secret keys work only on devices that already have the GitHub setup.'
+                        : 'ረጅም ARMS1- ቁልፎች በማንኛውም መሣሪያ ላይ ይሰራሉ። አጭር ARMS- የሚስጥር ቁልፎች ግን የGitHub ማዋቀር ባላቸው መሣሪያዎች ላይ ብቻ ይሰራሉ።'}
+                    </p>
                   </div>
 
                   {secretKeyMessage.text && (

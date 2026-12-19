@@ -242,36 +242,182 @@ export const autoDetectGitHubPath = async (owner: string, repo: string, token: s
   }
 };
 
+const GITHUB_META_TIMEOUT_MS = 15000;
+const GITHUB_CONTENT_TIMEOUT_MS = 60000;
+
+export type GitHubLookupErrorCode =
+  | 'NOT_CONFIGURED'
+  | 'AUTH'
+  | 'NOT_FOUND'
+  | 'RATE_LIMIT'
+  | 'TIMEOUT'
+  | 'NETWORK'
+  | 'READ_ERROR';
+
+const fetchWithTimeout = async (
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = GITHUB_META_TIMEOUT_MS
+): Promise<Response> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const classifyGitHubStatus = (res: Response): GitHubLookupErrorCode => {
+  const remaining = res.headers.get('x-ratelimit-remaining');
+  if (res.status === 429 || (res.status === 403 && remaining === '0')) return 'RATE_LIMIT';
+  if (res.status === 401 || res.status === 403) return 'AUTH';
+  if (res.status === 404) return 'NOT_FOUND';
+  return 'READ_ERROR';
+};
+
+const classifyFetchError = (err: unknown): GitHubLookupErrorCode => {
+  if (err && typeof err === 'object' && (err as any).name === 'AbortError') return 'TIMEOUT';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'NETWORK';
+  if (err instanceof TypeError) return 'NETWORK';
+  return 'READ_ERROR';
+};
+
+const parseGitHubJsonText = (text: string): AppData => JSON.parse(text) as AppData;
+
+const fetchFileTextFromGitHub = async (
+  owner: string,
+  repo: string,
+  token: string,
+  filePath: string
+): Promise<{
+  text: string | null;
+  sha: string | null;
+  status?: number;
+  error: string | null;
+  errorCode: GitHubLookupErrorCode | null;
+}> => {
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`;
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'Authorization': `token ${token}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      },
+      GITHUB_CONTENT_TIMEOUT_MS
+    );
+
+    if (!res.ok) {
+      return {
+        text: null,
+        sha: null,
+        status: res.status,
+        error: res.statusText || `HTTP ${res.status}`,
+        errorCode: classifyGitHubStatus(res)
+      };
+    }
+
+    const json = await res.json();
+    const sha = typeof json?.sha === 'string' ? json.sha : null;
+    if (typeof json?.content === 'string' && json.content.trim().length > 0 && json.encoding !== 'none') {
+      return { text: fromBase64(json.content), sha, status: res.status, error: null, errorCode: null };
+    }
+
+    // Large files (> 1 MB): fetch raw content first (works on private repos), fall back to download_url
+    const rawRes = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'Authorization': `token ${token}`,
+          'Accept': 'application/vnd.github.v3.raw'
+        }
+      },
+      GITHUB_CONTENT_TIMEOUT_MS
+    );
+    if (rawRes.ok) {
+      const rawText = await rawRes.text();
+      if (rawText.trim().length > 0) {
+        return { text: rawText, sha, status: rawRes.status, error: null, errorCode: null };
+      }
+    } else if (classifyGitHubStatus(rawRes) !== 'NOT_FOUND' && !json?.download_url) {
+      return {
+        text: null,
+        sha,
+        status: rawRes.status,
+        error: rawRes.statusText || `HTTP ${rawRes.status}`,
+        errorCode: classifyGitHubStatus(rawRes)
+      };
+    }
+
+    if (typeof json?.download_url === 'string' && json.download_url) {
+      const dlRes = await fetchWithTimeout(json.download_url, {}, GITHUB_CONTENT_TIMEOUT_MS);
+      if (dlRes.ok) {
+        const dlText = await dlRes.text();
+        if (dlText.trim().length > 0) {
+          return { text: dlText, sha, status: dlRes.status, error: null, errorCode: null };
+        }
+      } else {
+        return {
+          text: null,
+          sha,
+          status: dlRes.status,
+          error: dlRes.statusText || `HTTP ${dlRes.status}`,
+          errorCode: classifyGitHubStatus(dlRes)
+        };
+      }
+    }
+
+    return { text: null, sha, error: 'File content could not be read', errorCode: 'READ_ERROR' };
+  } catch (err) {
+    return {
+      text: null,
+      sha: null,
+      error: err instanceof Error ? err.message : String(err),
+      errorCode: classifyFetchError(err)
+    };
+  }
+};
+
 export const fetchFromGitHub = async (
   customPath?: string,
   force: boolean = false,
   creds?: { owner: string; repo: string; token: string }
-): Promise<{ data: AppData | null, sha: string | null, error: string | null }> => {
+): Promise<{ data: AppData | null, sha: string | null, error: string | null, errorCode?: GitHubLookupErrorCode | null }> => {
   const config = creds
     ? { owner: creds.owner, repo: creds.repo, token: creds.token, path: customPath || 'arms_db.json', enabled: true }
     : getGitHubConfig();
 
   if ((!config.enabled && !force && !creds) || !config.token || !config.owner || !config.repo) {
-    return { data: null, sha: null, error: 'GitHub Sync not configured' };
+    return { data: null, sha: null, error: 'GitHub Sync not configured', errorCode: 'NOT_CONFIGURED' };
   }
 
   try {
     // 1. Verify repository access first to differentiate between "empty repo/new file" and "wrong repo/invalid token"
     const repoUrl = `https://api.github.com/repos/${config.owner}/${config.repo}`;
-    const repoResponse = await fetch(repoUrl, {
-      headers: {
-        'Authorization': `token ${config.token}`,
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
+    const repoResponse = await fetchWithTimeout(
+      repoUrl,
+      {
+        headers: {
+          'Authorization': `token ${config.token}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      },
+      GITHUB_META_TIMEOUT_MS
+    );
 
     if (!repoResponse.ok) {
-      if (repoResponse.status === 401 || repoResponse.status === 403) {
-        throw new Error('Invalid GitHub token or insufficient permissions (check repository access/scopes).');
-      } else if (repoResponse.status === 404) {
-        throw new Error('Repository not found. Double check repository owner, repository name, and token scopes.');
+      const statusCode = classifyGitHubStatus(repoResponse);
+      if (statusCode === 'RATE_LIMIT') {
+        return { data: null, sha: null, error: 'GitHub API rate limit reached. Please wait and try again.', errorCode: 'RATE_LIMIT' };
+      } else if (statusCode === 'AUTH') {
+        return { data: null, sha: null, error: 'Invalid GitHub token or insufficient permissions (check repository access/scopes).', errorCode: 'AUTH' };
+      } else if (statusCode === 'NOT_FOUND') {
+        return { data: null, sha: null, error: 'Repository not found. Double check repository owner, repository name, and token scopes.', errorCode: 'NOT_FOUND' };
       } else {
-        throw new Error(`GitHub API Error verifying repository: ${repoResponse.statusText}`);
+        return { data: null, sha: null, error: `GitHub API Error verifying repository: ${repoResponse.statusText}`, errorCode: statusCode };
       }
     }
 
@@ -282,35 +428,37 @@ export const fetchFromGitHub = async (
       targetPath = `${folder}/${filename}`;
     }
 
-    // 2. Fetch file contents.
-    const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${targetPath}`;
-    const response = await fetch(url, {
-      headers: {
-        'Authorization': `token ${config.token}`,
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
+    // 2. Fetch file contents (supports files > 1 MB with 60s timeout).
+    const fileRes = await fetchFileTextFromGitHub(config.owner, config.repo, config.token, targetPath);
 
-    if (!response.ok) {
-      if (response.status === 404) {
-          // File doesn't exist yet, not an error per se, just needs initial push
-          return { data: null, sha: null, error: null }; 
-      }
-      throw new Error(`GitHub API Error: ${response.statusText}`);
+    if (fileRes.errorCode === 'NOT_FOUND') {
+      // File doesn't exist yet, not an error per se, just needs initial push
+      return { data: null, sha: null, error: null };
+    }
+    if (fileRes.error || fileRes.text === null) {
+      return {
+        data: null,
+        sha: null,
+        error: `GitHub API Error: ${fileRes.error || 'Unable to read file'}`,
+        errorCode: fileRes.errorCode || 'READ_ERROR'
+      };
     }
 
-    const json = await response.json();
-    const content = fromBase64(json.content);
-    const data = JSON.parse(content) as AppData;
+    const data = parseGitHubJsonText(fileRes.text);
     
     // Update local config with SHA if it matches the main config path (backwards compatibility)
     if (!creds && targetPath === config.path) {
-      saveGitHubConfig({ ...config, sha: json.sha });
+      saveGitHubConfig({ ...config, sha: fileRes.sha || undefined });
     }
 
-    return { data, sha: json.sha, error: null };
+    return { data, sha: fileRes.sha, error: null };
   } catch (error) {
-    return { data: null, sha: null, error: error instanceof Error ? error.message : String(error) };
+    return {
+      data: null,
+      sha: null,
+      error: error instanceof Error ? error.message : String(error),
+      errorCode: classifyFetchError(error)
+    };
   }
 };
 
@@ -561,31 +709,40 @@ export interface RepoFileDetail {
 
 export const listAllRepositoryBackups = async (
   creds?: { owner: string; repo: string; token: string }
-): Promise<{ files: RepoFileDetail[], error: string | null }> => {
+): Promise<{ files: RepoFileDetail[], error: string | null, errorCode?: GitHubLookupErrorCode | null }> => {
   const config = creds
     ? { owner: creds.owner, repo: creds.repo, token: creds.token, path: 'arms_db.json', enabled: true }
     : getGitHubConfig();
 
   if ((!config.enabled && !creds) || !config.token || !config.owner || !config.repo) {
-    return { files: [], error: 'GitHub Sync not configured' };
+    return { files: [], error: 'GitHub Sync not configured', errorCode: 'NOT_CONFIGURED' };
   }
 
   try {
     const rootUrl = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/`;
-    const response = await fetch(rootUrl, {
-      headers: {
-        'Authorization': `token ${config.token}`,
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
+    const response = await fetchWithTimeout(
+      rootUrl,
+      {
+        headers: {
+          'Authorization': `token ${config.token}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      },
+      GITHUB_META_TIMEOUT_MS
+    );
 
     if (!response.ok) {
-      throw new Error(`GitHub API Error: ${response.statusText}`);
+      const code = classifyGitHubStatus(response);
+      return {
+        files: [],
+        error: `GitHub API Error: ${response.statusText || response.status}`,
+        errorCode: code
+      };
     }
 
     const rootItems = await response.json();
     if (!Array.isArray(rootItems)) {
-      return { files: [], error: 'Root is not a directory.' };
+      return { files: [], error: 'Root is not a directory.', errorCode: 'READ_ERROR' };
     }
 
     const filesList: RepoFileDetail[] = [];
@@ -595,12 +752,16 @@ export const listAllRepositoryBackups = async (
       if (item.type === 'dir') {
         const folderName = item.name;
         const folderUrl = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${folderName}`;
-        const folderPromise = fetch(folderUrl, {
-          headers: {
-            'Authorization': `token ${config.token}`,
-            'Accept': 'application/vnd.github.v3+json'
-          }
-        }).then(async (res) => {
+        const folderPromise = fetchWithTimeout(
+          folderUrl,
+          {
+            headers: {
+              'Authorization': `token ${config.token}`,
+              'Accept': 'application/vnd.github.v3+json'
+            }
+          },
+          GITHUB_META_TIMEOUT_MS
+        ).then(async (res) => {
           if (res.ok) {
             const subItems = await res.json();
             if (Array.isArray(subItems)) {
@@ -633,23 +794,46 @@ export const listAllRepositoryBackups = async (
 
     return { files: filesList, error: null };
   } catch (error) {
-    return { files: [], error: error instanceof Error ? error.message : String(error) };
+    return {
+      files: [],
+      error: error instanceof Error ? error.message : String(error),
+      errorCode: classifyFetchError(error)
+    };
   }
 };
 
+export interface FindFilesProgress {
+  phase: 'checking_target' | 'listing' | 'scanning';
+  checked?: number;
+  total?: number;
+}
+
+export interface FindFilesOptions {
+  preferredPath?: string;
+  currentMonthFolder?: string;
+  onProgress?: (info: FindFilesProgress) => void;
+}
+
 /**
- * Searches all files in the repository to find those that contain any of the given secret/API keys.
+ * Searches files in the repository to find those that contain any of the given secret/API keys.
  */
 export const findFilesBySecretKey = async (
   secretKey: string | string[],
-  creds?: { owner: string; repo: string; token: string }
-): Promise<{ paths: string[], error: string | null }> => {
+  creds?: { owner: string; repo: string; token: string },
+  options?: FindFilesOptions
+): Promise<{
+  paths: string[];
+  error: string | null;
+  errorCode?: GitHubLookupErrorCode | null;
+  unreadablePaths?: string[];
+  prefetchedMatch?: { path: string; data: AppData };
+}> => {
   const config = creds
     ? { owner: creds.owner, repo: creds.repo, token: creds.token, path: 'arms_db.json', enabled: true }
     : getGitHubConfig();
 
   if ((!config.enabled && !creds) || !config.token || !config.owner || !config.repo) {
-    return { paths: [], error: 'GitHub Sync not configured' };
+    return { paths: [], error: 'GitHub Sync not configured', errorCode: 'NOT_CONFIGURED' };
   }
 
   try {
@@ -665,53 +849,143 @@ export const findFilesBySecretKey = async (
       return { paths: [], error: null };
     }
 
-    const { files, error } = await listAllRepositoryBackups(creds);
-    if (error) {
-      return { paths: [], error };
-    }
+    const unreadablePaths: string[] = [];
+    const isFatalCode = (code?: GitHubLookupErrorCode | null) =>
+      code === 'AUTH' || code === 'RATE_LIMIT' || code === 'TIMEOUT' || code === 'NETWORK';
 
-    const matchingPaths: string[] = [];
-    
-    // Fetch and check files in batches or in parallel with a concurrency limit
-    const checkFile = async (filePath: string): Promise<string | null> => {
-      try {
-        const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${filePath}`;
-        const res = await fetch(url, {
-          headers: {
-            'Authorization': `token ${config.token}`,
-            'Accept': 'application/vnd.github.v3+json'
-          }
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const content = fromBase64(json.content);
-          const parsed = JSON.parse(content);
-          
-          // Check for secretKey or apiKeyId at the top level or inside securityCredentials
-          const fileSecretKey = (parsed.secretKey || parsed.securityCredentials?.secretKey || '').trim();
-          const fileApiKeyId = (parsed.apiKeyId || parsed.securityCredentials?.apiKeyId || '').trim();
-          if (
-            (fileSecretKey && targetKeys.includes(fileSecretKey)) ||
-            (fileApiKeyId && targetKeys.includes(fileApiKeyId))
-          ) {
-            return filePath;
-          }
-        }
-      } catch (e) {
-        console.error(`Error verifying secret key in file ${filePath}:`, e);
+    const checkFile = async (
+      filePath: string
+    ): Promise<{
+      matched: boolean;
+      parsedData?: AppData;
+      fatalError?: string;
+      fatalCode?: GitHubLookupErrorCode;
+      unreadable?: boolean;
+    }> => {
+      const fileRes = await fetchFileTextFromGitHub(config.owner, config.repo, config.token, filePath);
+      if (fileRes.errorCode === 'NOT_FOUND') {
+        return { matched: false };
       }
-      return null;
+      if (fileRes.error || fileRes.text === null) {
+        if (isFatalCode(fileRes.errorCode)) {
+          return { matched: false, fatalError: fileRes.error || 'GitHub request failed', fatalCode: fileRes.errorCode! };
+        }
+        return { matched: false, unreadable: true };
+      }
+      try {
+        const parsed = parseGitHubJsonText(fileRes.text);
+        const fileSecretKey = ((parsed as any).secretKey || parsed.securityCredentials?.secretKey || '').trim();
+        const fileApiKeyId = ((parsed as any).apiKeyId || parsed.securityCredentials?.apiKeyId || '').trim();
+        const matched = Boolean(
+          (fileSecretKey && targetKeys.includes(fileSecretKey)) ||
+          (fileApiKeyId && targetKeys.includes(fileApiKeyId))
+        );
+        return matched ? { matched: true, parsedData: parsed } : { matched: false };
+      } catch (e) {
+        console.error(`Error parsing JSON in file ${filePath}:`, e);
+        return { matched: false, unreadable: true };
+      }
     };
 
-    // Run checks in parallel
-    const results = await Promise.all(files.map(f => checkFile(f.path)));
-    results.forEach(path => {
-      if (path) matchingPaths.push(path);
-    });
+    // Fast path: check preferredPath (payload.p) first and verify key ID before skipping full scan
+    const preferredPath = options?.preferredPath?.trim();
+    if (preferredPath) {
+      options?.onProgress?.({ phase: 'checking_target' });
+      const fastRes = await checkFile(preferredPath);
+      if (fastRes.fatalCode) {
+        return { paths: [], error: fastRes.fatalError || 'GitHub request failed', errorCode: fastRes.fatalCode };
+      }
+      if (fastRes.matched && fastRes.parsedData) {
+        return {
+          paths: [preferredPath],
+          error: null,
+          prefetchedMatch: { path: preferredPath, data: fastRes.parsedData }
+        };
+      }
+      if (fastRes.unreadable) {
+        unreadablePaths.push(preferredPath);
+      }
+    }
 
-    return { paths: matchingPaths, error: null };
+    // Full scan fallback with concurrency capped at 5
+    options?.onProgress?.({ phase: 'listing' });
+    const { files, error, errorCode: listErrCode } = await listAllRepositoryBackups(creds);
+    if (error) {
+      return { paths: [], error, errorCode: listErrCode || 'READ_ERROR' };
+    }
+
+    const filesToScan = preferredPath ? files.filter(f => f.path !== preferredPath) : files;
+    const total = filesToScan.length;
+    const matchingPaths: string[] = [];
+    let currentMonthMatch: { path: string; data: AppData } | undefined;
+    let fatalError: string | null = null;
+    let fatalCode: GitHubLookupErrorCode | null = null;
+    let checked = 0;
+    let nextIdx = 0;
+    let stopEarly = false;
+
+    const concurrency = 5;
+    const worker = async () => {
+      while (!stopEarly && nextIdx < filesToScan.length) {
+        const idx = nextIdx++;
+        const file = filesToScan[idx];
+        const res = await checkFile(file.path);
+        checked++;
+        options?.onProgress?.({ phase: 'scanning', checked, total });
+
+        if (res.fatalCode) {
+          fatalError = res.fatalError || 'GitHub request failed';
+          fatalCode = res.fatalCode;
+          stopEarly = true;
+          return;
+        }
+        if (res.unreadable) {
+          unreadablePaths.push(file.path);
+        } else if (res.matched) {
+          matchingPaths.push(file.path);
+          if (
+            options?.currentMonthFolder &&
+            file.folder.toLowerCase() === options.currentMonthFolder.toLowerCase()
+          ) {
+            currentMonthMatch = res.parsedData ? { path: file.path, data: res.parsedData } : undefined;
+            stopEarly = true;
+            return;
+          }
+        }
+      }
+    };
+
+    if (filesToScan.length > 0) {
+      options?.onProgress?.({ phase: 'scanning', checked: 0, total });
+      const workers = Array.from({ length: Math.min(concurrency, filesToScan.length) }, () => worker());
+      await Promise.all(workers);
+    }
+
+    if (fatalCode) {
+      return { paths: [], error: fatalError, errorCode: fatalCode };
+    }
+
+    if (matchingPaths.length === 0 && unreadablePaths.length > 0) {
+      return {
+        paths: [],
+        error: `Could not read ${unreadablePaths.length} repository file(s).`,
+        errorCode: 'READ_ERROR',
+        unreadablePaths
+      };
+    }
+
+    return {
+      paths: matchingPaths,
+      error: null,
+      ...(unreadablePaths.length > 0 ? { unreadablePaths } : {}),
+      ...(currentMonthMatch ? { prefetchedMatch: currentMonthMatch } : {})
+    };
   } catch (err) {
-    return { paths: [], error: err instanceof Error ? err.message : String(err) };
+    return {
+      paths: [],
+      error: err instanceof Error ? err.message : String(err),
+      errorCode: classifyFetchError(err)
+    };
   }
 };
 
