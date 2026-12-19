@@ -17,6 +17,7 @@ import { DateProvider } from './contexts/DateContext';
 import { SidebarProvider } from './contexts/SidebarContext';
 import { Login } from './pages/Login';
 import { AdminDashboard } from './pages/AdminDashboard';
+import AccessKeyRouteHandler from './components/AccessKeyRouteHandler';
 
 const ProtectedRoute = ({ isAuth, children }: PropsWithChildren<{ isAuth: boolean }>) => {
   if (!isAuth) return <Navigate to="/login" replace />;
@@ -45,6 +46,17 @@ const AppContent: React.FC<{
 
     return (
         <Routes>
+            <Route
+              path="/access"
+              element={
+                <AccessKeyRouteHandler
+                  isAuth={isAuth}
+                  authRole={authRole}
+                  onLogin={onLogin}
+                />
+              }
+            />
+
             <Route 
               path="/login" 
               element={

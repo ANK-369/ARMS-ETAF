@@ -1,0 +1,247 @@
+import { sanitizeSharedData } from './db';
+import {
+  getGitHubConfig,
+  fetchFromGitHub,
+  findFilesBySecretKey,
+  isSameMonthFolder,
+  getFolderName,
+  GitHubLookupErrorCode,
+  FindFilesProgress,
+} from './githubService';
+import { getCurrentEthiopianDate } from './ethiopianDate';
+import { decodeAccessKey } from './accessKey';
+
+export type SupportedLanguage = 'en' | 'am';
+
+export const formatSecretLookupError = (
+  language: SupportedLanguage,
+  errorCode?: GitHubLookupErrorCode | null,
+  fallbackError?: string | null,
+  unreadablePaths?: string[]
+): string => {
+  switch (errorCode) {
+    case 'NOT_CONFIGURED':
+      return language === 'en'
+        ? "Short ARMS- secret keys work only on devices that already have the GitHub setup. Use a long ARMS1- access key to open records on any device."
+        : "አጭር ARMS- የሚስጥር ቁልፎች የGitHub ማዋቀር ባላቸው መሣሪያዎች ላይ ብቻ ይሰራሉ። በማንኛውም መሣሪያ ላይ መረጃ ለመክፈት ረጅም ARMS1- የመዳረሻ ቁልፍ ይጠቀሙ።";
+    case 'AUTH':
+      return language === 'en'
+        ? "The token in this key is expired, revoked, or does not have permission to read this repository (401/403)."
+        : "በዚህ ቁልፍ ውስጥ ያለው ቶክን ጊዜው አልፏል፣ ተሰርዟል፣ ወይም ይህንን ሪፖዚቶሪ የማንበብ ፈቃድ የለውም (401/403)።";
+    case 'NOT_FOUND':
+      return language === 'en'
+        ? "Repository not found (404). Check that the repository still exists and the key belongs to it."
+        : "ሪፖዚቶሪው አልተገኘም (404)። ሪፖዚቶሪው መኖሩን እና ቁልፉ የእሱ መሆኑን ያረጋግጡ።";
+    case 'RATE_LIMIT':
+      return language === 'en'
+        ? "GitHub request rate limit reached. Please wait a few minutes and try again."
+        : "የGitHub ጥያቄ ገደብ ተደርሷል። እባክዎ ጥቂት ደቂቃዎች ቆይተው እንደገና ይሞክሩ።";
+    case 'TIMEOUT':
+      return language === 'en'
+        ? "The connection to GitHub timed out. Check your internet speed and try again."
+        : "ከGitHub ጋር ያለው ግንኙነት ጊዜው አልቋል። የኢንተርኔት ፍጥነትዎን አረጋግጠው እንደገና ይሞክሩ።";
+    case 'NETWORK':
+      return language === 'en'
+        ? "No internet connection. Please reconnect and try again."
+        : "የኢንተርኔት ግንኙነት የለም። እባክዎ ተገናኝተው እንደገና ይሞክሩ።";
+    case 'READ_ERROR':
+      if (unreadablePaths && unreadablePaths.length > 0) {
+        return language === 'en'
+          ? `Could not read ${unreadablePaths.length} file(s) in the repository. Please try again.`
+          : `በሪፖዚቶሪው ውስጥ ${unreadablePaths.length} ፋይል(ሎች) ማንበብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።`;
+      }
+      return language === 'en'
+        ? "A data file could not be read properly from GitHub. Please try again."
+        : "የመረጃ ፋይል ከGitHub በትክክል ማንበብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።";
+    default:
+      return fallbackError || (language === 'en' ? "Connection failed while searching." : "በመፈለግ ላይ እያለ ግንኙነቱ ተቋርጧል።");
+  }
+};
+
+export const formatSearchProgress = (
+  language: SupportedLanguage,
+  info: FindFilesProgress
+): string | null => {
+  if (info.phase === 'checking_target') {
+    return language === 'en' ? "Checking target ledger file..." : "የተጠቀሰውን የመዝገብ ፋይል በመፈተሽ ላይ...";
+  }
+  if (info.phase === 'listing') {
+    return language === 'en' ? "Listing repository data files..." : "በሪፖዚቶሪው ውስጥ ያሉትን ፋይሎች በመዘርዘር ላይ...";
+  }
+  if (info.phase === 'scanning') {
+    const checked = info.checked ?? 0;
+    const total = info.total ?? 0;
+    return language === 'en'
+      ? `Scanning repository files (${checked}/${total})...`
+      : `የሪፖዚቶሪ ፋይሎችን በመፈለግ ላይ (${checked}/${total})...`;
+  }
+  return null;
+};
+
+export interface AccessKeySignInResult {
+  ok: boolean;
+  chosenPath?: string;
+  errorMessage?: string;
+}
+
+export const signInWithAccessKey = async (
+  rawKey: string,
+  language: SupportedLanguage,
+  onProgress?: (message: string) => void,
+  onSearchProgress?: (info: FindFilesProgress) => void
+): Promise<AccessKeySignInResult> => {
+  const cleanInput = rawKey.replace(/\s+/g, "");
+  const payload = await decodeAccessKey(cleanInput);
+  if (!payload) {
+    return {
+      ok: false,
+      errorMessage: language === 'en'
+        ? "Wrong or damaged Access Key. Check that you copied the full ARMS1- key."
+        : "የተሳሳተ ወይም የተበላሸ የመዳረሻ ቁልፍ። ሙሉውን ARMS1- ቁልፍ በትክክል መቅዳትዎን ያረጋግጡ።",
+    };
+  }
+
+  try {
+    const creds = { owner: payload.o, repo: payload.r, token: payload.t };
+    const kid = payload.k;
+    const currentEth = getCurrentEthiopianDate();
+    const [cYear, cMonth] = currentEth.split('-');
+    const currentMonthFolder = getFolderName(cYear, cMonth);
+
+    const { paths, error, errorCode, unreadablePaths, prefetchedMatch } = await findFilesBySecretKey(
+      kid,
+      creds,
+      {
+        preferredPath: payload.p,
+        currentMonthFolder,
+        onProgress: (info) => {
+          if (onSearchProgress) {
+            onSearchProgress(info);
+          } else if (onProgress) {
+            const msg = formatSearchProgress(language, info);
+            if (msg) onProgress(msg);
+          }
+        },
+      }
+    );
+
+    if (error) {
+      return {
+        ok: false,
+        errorMessage: formatSecretLookupError(language, errorCode, error, unreadablePaths),
+      };
+    }
+
+    if (paths.length === 0) {
+      return {
+        ok: false,
+        errorMessage: language === 'en'
+          ? "This key is valid, but no matching data file was found (it may have been replaced)."
+          : "ይህ ቁልፍ ትክክል ነው፣ ነገር ግን የሚዛመድ የመረጃ ፋይል አልተገኘም (ምናልባት ተተክቶ ሊሆን ይችላል)።",
+      };
+    }
+
+    // Choose key path p first if present in paths; otherwise current Eth month; otherwise most recent
+    let chosenPath: string | undefined;
+
+    if (payload.p && paths.includes(payload.p)) {
+      chosenPath = payload.p;
+    } else {
+      chosenPath = paths.find(p => {
+        const folder = p.split('/')[0] || '';
+        return isSameMonthFolder(folder, cYear, cMonth);
+      });
+
+      if (!chosenPath) {
+        const sorted = [...paths].sort((a, b) => b.localeCompare(a));
+        chosenPath = sorted[0];
+      }
+    }
+
+    let data: any = null;
+    if (prefetchedMatch && prefetchedMatch.path === chosenPath) {
+      data = prefetchedMatch.data;
+    } else {
+      onProgress?.(
+        language === 'en' ? "Downloading matched ledger..." : "የተገኘውን መዝገብ በማውረድ ላይ..."
+      );
+      const { data: fetchedData, error: fetchErr, errorCode: fetchErrCode } = await fetchFromGitHub(chosenPath, false, creds);
+      if (fetchErr) {
+        return {
+          ok: false,
+          errorMessage: formatSecretLookupError(language, fetchErrCode, fetchErr),
+        };
+      }
+      data = fetchedData;
+    }
+
+    if (!data) {
+      return {
+        ok: false,
+        errorMessage: language === 'en' ? "Authorized file content empty." : "የተፈቀደው የፋይል ይዘት ባዶ ነው።",
+      };
+    }
+
+    localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
+    localStorage.setItem('arms_guest_login', 'true');
+    localStorage.setItem('arms_guest_access', JSON.stringify({
+      o: payload.o,
+      r: payload.r,
+      t: payload.t,
+      g: payload.g || '',
+      k: kid,
+      ...(payload.p ? { p: payload.p } : {}),
+    }));
+
+    const conf = getGitHubConfig();
+    const baseline = `${conf.owner || ''}|${conf.repo || ''}|${conf.token || ''}|${conf.path || ''}`;
+    localStorage.setItem('arms_guest_config_baseline', baseline);
+    localStorage.setItem('arms_guest_selected_file', chosenPath);
+
+    localStorage.setItem('arms_readonly_mode', 'true');
+    localStorage.setItem('arms_readonly_secret_key', kid);
+    localStorage.setItem('arms_readonly_file_path', chosenPath);
+    sessionStorage.setItem('arms_session_secret_key', kid);
+
+    let selMonth = cMonth;
+    let selYear = cYear;
+    const folder = chosenPath.split('/')[0] || '';
+    const match = folder.toLowerCase().match(/^([a-z]+)(\d{4})$/);
+    if (match) {
+      const monthMap: Record<string, string> = {
+        "september": "01", "meskerem": "01",
+        "october": "02", "tikimt": "02",
+        "november": "03", "hidar": "03",
+        "december": "04", "tahsas": "04",
+        "january": "05", "tir": "05",
+        "february": "06", "yekatit": "06",
+        "march": "07", "megabit": "07",
+        "april": "08", "miazia": "08",
+        "may": "09", "genbot": "09",
+        "june": "10", "sene": "10",
+        "july": "11", "hamle": "11",
+        "august": "12", "nehasse": "12",
+        "pagume": "13",
+      };
+      if (monthMap[match[1]]) {
+        selMonth = monthMap[match[1]];
+        selYear = match[2];
+      }
+    }
+
+    localStorage.setItem('arms_selected_month', selMonth);
+    localStorage.setItem('arms_selected_year', selYear);
+
+    window.dispatchEvent(new Event('arms_readonly_update'));
+
+    return { ok: true, chosenPath };
+  } catch {
+    return {
+      ok: false,
+      errorMessage: formatSecretLookupError(
+        language,
+        typeof navigator !== 'undefined' && navigator.onLine === false ? 'NETWORK' : undefined
+      ),
+    };
+  }
+};

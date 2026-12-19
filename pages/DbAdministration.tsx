@@ -8,11 +8,12 @@ import { getOwnGeminiApiKey } from '../services/geminiService';
 import { AppData, GitHubConfig, AccessKeyHistoryEntry } from '../types';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
+import AccessKeyQRModal from '../components/AccessKeyQRModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { 
   Trash2, Settings, X, Download, Upload, Database, 
   AlertTriangle, CheckCircle, Save, CheckSquare, Square, Eye, 
-  Github, Cloud, RefreshCw, Link, Eraser, Lock, EyeOff, KeyRound, Cpu, Copy, ChevronDown, ChevronUp 
+  Github, Cloud, RefreshCw, Link, Eraser, Lock, EyeOff, KeyRound, Cpu, Copy, ChevronDown, ChevronUp, QrCode 
 } from 'lucide-react';
 
 const VIEWER_TOKEN_DEVICE_KEY = 'arms_viewer_token_device';
@@ -138,6 +139,7 @@ const DbAdministration: React.FC = () => {
         activeKid: string;
     } | null>(null);
     const [pendingReactivateEntry, setPendingReactivateEntry] = useState<AccessKeyHistoryEntry | null>(null);
+    const [showQrModal, setShowQrModal] = useState(false);
 
     // Custom verify path modals
     const [pathVerificationState, setPathVerificationState] = useState<{
@@ -1745,6 +1747,15 @@ const DbAdministration: React.FC = () => {
                                         >
                                             <Save size={14}/> {language === 'en' ? 'Save Key' : 'ቁልፉን አስቀምጥ'}
                                         </button>
+                                        {keyMode === 'api' && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowQrModal(true)}
+                                                className="w-full sm:flex-1 min-w-0 bg-slate-800 hover:bg-slate-700 border border-amber-500/60 text-amber-300 font-bold py-2.5 md:py-3 px-4 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm text-center cursor-pointer"
+                                            >
+                                                <QrCode size={14}/> {language === 'en' ? 'Show QR code' : 'QR ኮድ አሳይ'}
+                                            </button>
+                                        )}
                                     </div>
 
                                     {keyHistory.length > 0 && (
@@ -2284,6 +2295,25 @@ const DbAdministration: React.FC = () => {
                 isDanger={true}
                 confirmText={language === 'en' ? "Make Active" : "ንቁ አድርግ"}
                 cancelText={language === 'en' ? "Cancel" : "ሰርዝ"}
+            />
+
+            <AccessKeyQRModal
+                isOpen={showQrModal}
+                onClose={() => setShowQrModal(false)}
+                activeFullKey={(() => {
+                    const activeKid = (
+                        keyHistory.find(e => e.status === 'active')?.kid ||
+                        localStorage.getItem('arms_api_key_id') ||
+                        ''
+                    ).trim();
+                    if (activeKid) {
+                        return getStoredFullKeyForKid(activeKid);
+                    }
+                    return (localStorage.getItem('arms_access_key_full') || '').trim();
+                })()}
+                viewerToken={viewerToken}
+                writeToken={ghConfig.token}
+                language={language}
             />
         </div>
     );
