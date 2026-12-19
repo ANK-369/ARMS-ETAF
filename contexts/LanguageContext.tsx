@@ -903,6 +903,10 @@ export const dictionary: Translations = {
     en: "Buyers",
     am: "ገዥዎች"
   },
+  participatingBuyersLabel: {
+    en: "Participating buyers:",
+    am: "በገዥ የተሳተፉ:"
+  },
   fullName: {
     en: "Full Name",
     am: "ሙሉ ስም"

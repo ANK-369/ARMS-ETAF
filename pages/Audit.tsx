@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { getDB, formatExpenseBuyer, isManpowerOnAbsence, isRefundForManpower, getCurrentCommitteeMemberByRole, isManpowerInMonth, normalizeEthiopianDateString } from '../services/db';
+import { getDB, isManpowerOnAbsence, isRefundForManpower, getCurrentCommitteeMemberByRole, isManpowerInMonth, normalizeEthiopianDateString } from '../services/db';
 import { AppData, ManpowerType, Command, GitHubConfig, Manpower, CommitteeMember } from '../types';
 import { 
   Printer, Trash2, Settings, FileText,
@@ -1757,18 +1757,52 @@ const MarketHistoryAudit = ({ data }: { data: AppData }) => {
 
     const sectionsToRender: Array<{ id: string; render: () => React.ReactNode }> = [];
 
+    const buyerMap = new Map<string, { name: string; role: string }>();
+    marketItems.forEach((item: any) => {
+      if (!Array.isArray(item.buyers)) return;
+      item.buyers.forEach((buyer: any) => {
+        const rawName = typeof buyer === 'string' ? buyer : (buyer && typeof buyer.name === 'string' ? buyer.name : '');
+        const trimmedName = rawName.trim().replace(/\s+/g, ' ');
+        if (!trimmedName) return;
+        const trimmedRole = typeof buyer === 'object' && buyer !== null && typeof buyer.role === 'string' ? buyer.role.trim() : '';
+        const key = trimmedName.toLowerCase();
+        const existing = buyerMap.get(key);
+        if (!existing) {
+          buyerMap.set(key, { name: trimmedName, role: trimmedRole });
+        } else if (!existing.role && trimmedRole) {
+          existing.role = trimmedRole;
+        }
+      });
+    });
+
+    const participatingBuyers = Array.from(buyerMap.values()).map((entry) => {
+      const roleLabel = entry.role ? t(entry.role) : '';
+      return roleLabel ? `${entry.name} (${roleLabel})` : entry.name;
+    });
+
+    const buyersLineLabel = t('participatingBuyersLabel');
+    const combinedBuyersText = participatingBuyers.length === 1
+      ? `${buyersLineLabel} ${participatingBuyers[0]}`
+      : participatingBuyers.length > 1
+        ? `${buyersLineLabel} ${participatingBuyers.map((b, i) => `${i + 1}. ${b}`).join('  ')}`
+        : '';
+
     const lastMarketChunkLen = marketItems.length > 0 ? marketChunks[marketChunks.length - 1].length : 0;
-    const canFitOtherOnLastMarketPage = marketItems.length > 0 && lastMarketChunkLen <= 6 && otherCosts.length <= 6;
+    const isSinglePageWithWrappedBuyers = marketChunks.length === 1 && participatingBuyers.length > 0 && combinedBuyersText.length > 65;
+    const canFitOtherOnLastMarketPage = isSinglePageWithWrappedBuyers
+      ? marketItems.length > 0 && lastMarketChunkLen <= 5 && otherCosts.length <= 5
+      : marketItems.length > 0 && lastMarketChunkLen <= 6 && otherCosts.length <= 6;
 
     marketChunks.forEach((chunk, chunkIdx) => {
       const isLastMarketChunk = chunkIdx === marketChunks.length - 1;
       const startIdx = chunkIdx * 12;
+      const showBuyersOnPage = chunkIdx === 0 && participatingBuyers.length > 0;
 
       sectionsToRender.push({
         id: `market-chunk-${chunkIdx}`,
         render: () => (
           <div>
-            <div className="flex justify-between items-center border-b-2 border-black pb-3 mb-6">
+            <div className={`flex justify-between items-center border-b-2 border-black pb-3 ${showBuyersOnPage ? 'mb-2' : 'mb-6'}`}>
               <div>
                 <h2 className="text-xl font-bold uppercase tracking-wide text-black">
                   {t('marketHistory')}
@@ -1781,6 +1815,21 @@ const MarketHistoryAudit = ({ data }: { data: AppData }) => {
                 <div>{filterYear} {t('fiscalYear')}</div>
               </div>
             </div>
+
+            {showBuyersOnPage && (
+              <p className="text-xs text-black leading-snug mb-3 break-words">
+                <span className="font-semibold mr-1.5">{buyersLineLabel}</span>
+                {participatingBuyers.length === 1 ? (
+                  <span>{participatingBuyers[0]}</span>
+                ) : (
+                  participatingBuyers.map((buyerText, idx) => (
+                    <span key={idx} className="mr-2.5 last:mr-0">
+                      {idx + 1}. {buyerText}
+                    </span>
+                  ))
+                )}
+              </p>
+            )}
 
             <div className="mb-6">
               <h3 className="text-sm font-bold uppercase underline mb-2 text-black">
@@ -1806,14 +1855,6 @@ const MarketHistoryAudit = ({ data }: { data: AppData }) => {
                         <td className="border-r border-black/50 p-2 text-center">{rowNum}</td>
                         <td className="border-r border-black/50 p-2 font-bold">
                           <div>{item.itemName || item.name || '-'}</div>
-                          {Array.isArray(item.buyers) && item.buyers.length > 0 && (() => {
-                            const buyersText = item.buyers.map(formatExpenseBuyer).filter(Boolean).join(', ');
-                            return buyersText ? (
-                              <div className="text-[10px] font-normal text-gray-700 leading-tight mt-0.5 break-words whitespace-normal">
-                                {buyersText}
-                              </div>
-                            ) : null;
-                          })()}
                         </td>
                         <td className="border-r border-black/50 p-2 text-center">{item.amount || 0}</td>
                         <td className="border-r border-black/50 p-2 text-center">{item.measurement ? t(item.measurement) : '-'}</td>
