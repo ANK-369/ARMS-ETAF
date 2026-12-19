@@ -21,6 +21,7 @@ import {
   PlannerPriceItemInput
 } from '../services/mealPlannerPricing';
 import { useLanguage } from '../contexts/LanguageContext';
+import CustomSelect from './CustomSelect';
 
 interface MealPlannerModalProps {
   isOpen: boolean;
@@ -1804,18 +1805,18 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                       <label className="block text-[10px] font-bold uppercase text-gray-400 mb-1">
                         {t('day')}
                       </label>
-                      <select
+                      <CustomSelect
                         value={selectedSubDay}
-                        onChange={e => {
-                          setSelectedSubDay(e.target.value);
+                        onChange={(val) => {
+                          setSelectedSubDay(val);
                           setReplaceTargetId(null);
                         }}
-                        className="w-full bg-slate-900 border border-gray-600 focus:border-gold-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
-                      >
-                        {weekdays.map(d => (
-                          <option key={d} value={d}>{t(d)}</option>
-                        ))}
-                      </select>
+                        options={weekdays.map(d => ({ value: d, label: t(d) }))}
+                        className="w-full"
+                        compact
+                        usePortal
+                        ariaLabel={t('day')}
+                      />
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold uppercase text-gray-400 mb-1">
@@ -2119,19 +2120,22 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
                                       className="w-20 bg-slate-900 border border-gray-600 focus:border-gold-500 rounded px-2 py-1 text-xs text-white font-mono outline-none"
                                       aria-label={t('perPersonPerDayLabel')}
                                     />
-                                    <select
+                                    <CustomSelect
                                       value={si.unit}
-                                      onChange={e => handleSubUnitChange(si.id, e.target.value)}
-                                      className="bg-slate-900 border border-gray-600 focus:border-gold-500 rounded px-1.5 py-1 text-[11px] text-white outline-none"
-                                      aria-label={t('unit')}
-                                    >
-                                      <option value="">{t('unit')}</option>
-                                      {unitOptions.map(opt => (
-                                        <option key={opt} value={opt}>
-                                          {opt === 'Others' ? t('otherMeasurement') : t(opt)}
-                                        </option>
-                                      ))}
-                                    </select>
+                                      onChange={(val) => handleSubUnitChange(si.id, val)}
+                                      options={[
+                                        { value: '', label: t('unit') },
+                                        ...unitOptions.map(opt => ({
+                                          value: opt,
+                                          label: opt === 'Others' ? t('otherMeasurement') : t(opt)
+                                        }))
+                                      ]}
+                                      placeholder={t('unit')}
+                                      className="w-[104px] shrink-0"
+                                      compact
+                                      usePortal
+                                      ariaLabel={t('unit')}
+                                    />
                                     <label className="flex items-center gap-1 text-[10px] text-gray-300 cursor-pointer ml-1">
                                       <input
                                         type="checkbox"
