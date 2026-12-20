@@ -330,7 +330,7 @@ const Home: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [selectedMonth, selectedYear, activeSecretKeysToken]);
+  }, [activeSecretKeysToken]);
 
   // 2. Automatically load the defaulted/selected file path from availablePaths
   useEffect(() => {
@@ -423,10 +423,12 @@ const Home: React.FC = () => {
                 localStorage.setItem('arms_guest_selected_file', targetPath);
               }
               
-              const parsed = parseMonthAndYearFromPath(targetPath);
-              if (parsed) {
-                setSelectedMonth(parsed.month);
-                setSelectedYear(parsed.year);
+              if (!isGuest) {
+                const parsed = parseMonthAndYearFromPath(targetPath);
+                if (parsed) {
+                  setSelectedMonth(parsed.month);
+                  setSelectedYear(parsed.year);
+                }
               }
 
               window.dispatchEvent(new Event('arms_readonly_update'));
@@ -452,10 +454,12 @@ const Home: React.FC = () => {
       if (isGuest) {
         localStorage.setItem('arms_guest_selected_file', targetPath);
       }
-      const parsed = parseMonthAndYearFromPath(targetPath);
-      if (parsed) {
-        setSelectedMonth(parsed.month);
-        setSelectedYear(parsed.year);
+      if (!isGuest) {
+        const parsed = parseMonthAndYearFromPath(targetPath);
+        if (parsed) {
+          setSelectedMonth(parsed.month);
+          setSelectedYear(parsed.year);
+        }
       }
     }
   }, [availablePaths, selectedFilePath]);
@@ -496,11 +500,13 @@ const Home: React.FC = () => {
         localStorage.setItem('arms_readonly_mode', 'true');
         localStorage.setItem('arms_readonly_file_path', filePath);
         
-        // Keep selected month and year in sync with the parsed path
-        const parsed = parseMonthAndYearFromPath(filePath);
-        if (parsed) {
-          setSelectedMonth(parsed.month);
-          setSelectedYear(parsed.year);
+        // Keep selected month and year in sync with the parsed path (non-guest only)
+        if (!isGuest) {
+          const parsed = parseMonthAndYearFromPath(filePath);
+          if (parsed) {
+            setSelectedMonth(parsed.month);
+            setSelectedYear(parsed.year);
+          }
         }
 
         window.dispatchEvent(new Event('arms_readonly_update'));

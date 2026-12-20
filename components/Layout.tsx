@@ -551,8 +551,8 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
                                  {sessionStorage.getItem('arms_readonly_month_notice') === 'true' && (
                                      <p className="text-[11px] text-amber-100/90 mt-1">
                                          {language === 'en'
-                                             ? 'The current month has not been published yet; showing the latest available month.'
-                                             : 'የአሁኑ ወር ገና አልታተመም፤ የሚገኘውን የቅርብ ጊዜ ወር እያሳየን ነው።'}
+                                             ? 'No data for the current month yet; showing the latest month with data.'
+                                             : 'ለአሁኑ ወር ገና ምንም መረጃ የለም፤ መረጃ ያለውን የቅርብ ጊዜ ወር እያሳየን ነው።'}
                                      </p>
                                  )}
                              </div>

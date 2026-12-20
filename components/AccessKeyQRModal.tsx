@@ -352,9 +352,14 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
               <div style={{ fontSize: '10pt', fontWeight: 700, marginTop: '1mm', lineHeight: 1.3 }}>
                 {dictionary.qrPrintOrg.am} &bull; {dictionary.qrPrintOrg.en}
               </div>
+              <div style={{ fontSize: '8.5pt', fontWeight: 600, marginTop: '1mm', lineHeight: 1.3 }}>
+                {dictionary.qrPrintFullName.am}
+              </div>
+              <div style={{ fontSize: '8.5pt', marginTop: '1mm', lineHeight: 1.35 }}>
+                {dictionary.qrPrintPurpose.am}
+              </div>
               <div style={{ fontSize: '12pt', fontWeight: 700, marginTop: '2.5mm', lineHeight: 1.35 }}>
                 <div>{dictionary.qrPrintHeading.am}</div>
-                <div style={{ fontSize: '10.5pt', fontWeight: 600 }}>{dictionary.qrPrintHeading.en}</div>
               </div>
             </div>
 
@@ -377,13 +382,10 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
               />
             </div>
 
-            {/* Scan instruction (Amharic first, English below) */}
+            {/* Scan instruction */}
             <div style={{ marginBottom: '6mm', lineHeight: 1.4 }}>
               <div style={{ fontSize: '11.5pt', fontWeight: 700 }}>
                 {dictionary.qrPrintScanInstruction.am}
-              </div>
-              <div style={{ fontSize: '9.5pt', marginTop: '0.8mm' }}>
-                {dictionary.qrPrintScanInstruction.en}
               </div>
             </div>
 
@@ -407,24 +409,21 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
                   marginBottom: '2.5mm',
                 }}
               >
-                {dictionary.qrPrintCanCheckTitle.am} / {dictionary.qrPrintCanCheckTitle.en}
+                {dictionary.qrPrintCanCheckTitle.am}
               </div>
               <ul style={{ margin: 0, paddingLeft: '5mm', listStyleType: 'disc' }}>
                 {checkItems.map((item, idx) => (
                   <li key={idx} style={{ fontSize: '8.8pt', lineHeight: 1.45, marginBottom: '1.4mm' }}>
-                    <strong>{item.am}</strong> — {item.en}
+                    <strong>{item.am}</strong>
                   </li>
                 ))}
               </ul>
             </div>
 
-            {/* View-only & month-filter notes */}
+            {/* Month-filter note */}
             <div style={{ fontSize: '8.8pt', lineHeight: 1.45, marginBottom: '6mm' }}>
-              <div style={{ marginBottom: '1.5mm' }}>
-                <strong>{dictionary.qrPrintViewOnlyNote.am}</strong> — {dictionary.qrPrintViewOnlyNote.en}
-              </div>
               <div>
-                <strong>{dictionary.qrPrintMonthFilterNote.am}</strong> — {dictionary.qrPrintMonthFilterNote.en}
+                <strong>{dictionary.qrPrintMonthFilterNote.am}</strong>
               </div>
             </div>
 
@@ -443,7 +442,7 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
                 </div>
               )}
               <div style={{ fontWeight: 700 }}>
-                {dictionary.qrPrintIssuedBy.am} / {dictionary.qrPrintIssuedBy.en}
+                {dictionary.qrPrintIssuedBy.am}
               </div>
             </div>
           </div>

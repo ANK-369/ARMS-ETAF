@@ -118,6 +118,78 @@ const pickByPreferredFilename = (candidates: string[], preferredFileName: string
   return candidates[0];
 };
 
+interface YearMonthEntry {
+  year: string;
+  month: string;
+  sortKey: number;
+}
+
+const extractYearMonth = (dateStr?: string): YearMonthEntry | null => {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const match = dateStr.trim().match(/^(\d{4})-(\d{1,2})(?:-\d{1,2})?/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 13) return null;
+  const year = String(y).padStart(4, '0');
+  const month = String(m).padStart(2, '0');
+  return { year, month, sortKey: y * 100 + m };
+};
+
+const findLatestDataMonth = (
+  data: any,
+  currentYear: string,
+  currentMonth: string
+): { year: string; month: string; usedFallbackMonth: boolean } => {
+  const cYear = String(currentYear).padStart(4, '0');
+  const cMonth = String(currentMonth).padStart(2, '0');
+  const allEntries: YearMonthEntry[] = [];
+
+  const pushDate = (value: unknown) => {
+    if (typeof value !== 'string') return;
+    const parsed = extractYearMonth(value);
+    if (parsed) allEntries.push(parsed);
+  };
+
+  if (data && typeof data === 'object') {
+    if (Array.isArray(data.manpower)) {
+      data.manpower.forEach((m: any) => pushDate(m?.startDate));
+    }
+    if (Array.isArray(data.incomeItems)) {
+      data.incomeItems.forEach((i: any) => pushDate(i?.date));
+    }
+    if (Array.isArray(data.subsidies)) {
+      data.subsidies.forEach((s: any) => pushDate(s?.date));
+    }
+    if (Array.isArray(data.expenses)) {
+      data.expenses.forEach((e: any) => pushDate(e?.date));
+    }
+    if (Array.isArray(data.storeItems)) {
+      data.storeItems.forEach((si: any) => pushDate(si?.date));
+    }
+    if (Array.isArray(data.storeOrders)) {
+      data.storeOrders.forEach((so: any) => pushDate(so?.date));
+    }
+    if (Array.isArray(data.refunds)) {
+      data.refunds.forEach((r: any) => {
+        pushDate(r?.stopDate);
+        pushDate(r?.returnDate);
+      });
+    }
+  }
+
+  if (allEntries.some(e => e.year === cYear && e.month === cMonth)) {
+    return { year: cYear, month: cMonth, usedFallbackMonth: false };
+  }
+
+  if (allEntries.length === 0) {
+    return { year: cYear, month: cMonth, usedFallbackMonth: false };
+  }
+
+  const latest = allEntries.reduce((best, cur) => (cur.sortKey > best.sortKey ? cur : best));
+  return { year: latest.year, month: latest.month, usedFallbackMonth: true };
+};
+
 export const signInWithAccessKey = async (
   rawKey: string,
   language: SupportedLanguage,
@@ -187,7 +259,6 @@ export const signInWithAccessKey = async (
     const currentSortKey = Number(cYear) * 100 + Number(cMonth);
 
     let chosenPath: string | undefined;
-    let usedFallbackMonth = false;
 
     const currentMonthCandidates = paths.filter(p => {
       const folder = p.split('/')[0] || '';
@@ -209,7 +280,6 @@ export const signInWithAccessKey = async (
           .filter(item => item.ym.sortKey === latestSortKey)
           .map(item => item.path);
         chosenPath = pickByPreferredFilename(latestEarlierPaths, preferredFileName);
-        usedFallbackMonth = true;
       } else if (payload.p && paths.includes(payload.p)) {
         chosenPath = payload.p;
       } else {
@@ -262,21 +332,18 @@ export const signInWithAccessKey = async (
     localStorage.setItem('arms_readonly_file_path', chosenPath);
     sessionStorage.setItem('arms_session_secret_key', kid);
 
-    let selMonth = cMonth;
-    let selYear = cYear;
-    const parsedFolder = parseFolderYearMonth(chosenPath.split('/')[0] || '');
-    if (parsedFolder) {
-      selMonth = parsedFolder.month;
-      selYear = parsedFolder.year;
-    }
+    const resolvedMonth = findLatestDataMonth(data, cYear, cMonth);
+    const selMonth = resolvedMonth.month;
+    const selYear = resolvedMonth.year;
+    const usedFallbackMonth = resolvedMonth.usedFallbackMonth;
 
     localStorage.setItem('arms_selected_month', selMonth);
     localStorage.setItem('arms_selected_year', selYear);
 
     const fallbackNotice = usedFallbackMonth
       ? (language === 'en'
-          ? 'The current month has not been published yet; showing the latest available month.'
-          : 'የአሁኑ ወር ገና አልታተመም፤ የሚገኘውን የቅርብ ጊዜ ወር እያሳየን ነው።')
+          ? 'No data for the current month yet; showing the latest month with data.'
+          : 'ለአሁኑ ወር ገና ምንም መረጃ የለም፤ መረጃ ያለውን የቅርብ ጊዜ ወር እያሳየን ነው።')
       : undefined;
 
     if (usedFallbackMonth) {

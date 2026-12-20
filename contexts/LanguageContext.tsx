@@ -1690,13 +1690,21 @@ export const dictionary: Translations = {
     en: "Ethiopian Air Force",
     am: "የኢትዮጵያ አየር ኃይል"
   },
+  qrPrintFullName: {
+    en: "ARMS — Auditing & Ration Management System",
+    am: "ARMS — Auditing & Ration Management System"
+  },
+  qrPrintPurpose: {
+    en: "ይህ ስርዓት የገቢ፣ የወጪ፣ የግዢ እና የራሽን ክምችት መዝገቦችን ለመከታተል የሚያገለግል ነው።",
+    am: "ይህ ስርዓት የገቢ፣ የወጪ፣ የግዢ እና የራሽን ክምችት መዝገቦችን ለመከታተል የሚያገለግል ነው።"
+  },
   qrPrintHeading: {
     en: "Dining Hall Transparency System",
-    am: "የምግብ ቤት ግልጽነት ስርዓት"
+    am: "የግብር ቤት ወጪና ገቢ መከታተያ ስርዓት"
   },
   qrPrintScanInstruction: {
     en: "Point your phone camera at the code and open the link.",
-    am: "ስልክዎን ካሜራ ወደ ኮዱ ያዙ፣ የሚመጣውን ሊንክ ይክፈቱ።"
+    am: "ኮዱን ስካን በማድረግ ወደሚመጣው ሊንክ ይሂዱ።"
   },
   qrPrintCanCheckTitle: {
     en: "What you can check",
@@ -1732,11 +1740,11 @@ export const dictionary: Translations = {
   },
   qrPrintMonthFilterNote: {
     en: "Use the filter on the dashboard to change the month.",
-    am: "ወር ለመቀየር በዳሽቦርዱ ላይ ያለውን ማጣሪያ ይጠቀሙ።"
+    am: "የእያንዳንዱን ወር ሪፖርት ለማየት ከዳሽቦርድ ገጽ ላይ ያለውን የወር ማጣሪያ ይጠቀሙ።"
   },
   qrPrintIssuedBy: {
     en: "Issued by the office",
-    am: "በክፍሉ ኃላፊ የተሰጠ"
+    am: "በኦዲተር አንዱዓለም ኮሪያ የተሰራ"
   }
 };
 
