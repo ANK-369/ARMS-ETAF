@@ -1745,6 +1745,14 @@ export const dictionary: Translations = {
   qrPrintIssuedBy: {
     en: "Issued by the office",
     am: "በኦዲተር አንዱዓለም ኮሪያ የተሰራ"
+  },
+  viewModeOn: {
+    en: "View mode is ON",
+    am: "የማየት ሁነታ በርቷል"
+  },
+  viewModeExit: {
+    en: "Exit",
+    am: "ውጣ"
   }
 };
 

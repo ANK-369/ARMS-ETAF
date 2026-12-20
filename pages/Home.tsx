@@ -1120,11 +1120,12 @@ const Home: React.FC = () => {
           content = (
               <table className="w-full text-sm text-left text-gray-400">
                   <thead className="bg-black/40 text-gold-500 uppercase text-xs">
-                      <tr><th className="p-2 md:p-3">{t('rank')}</th><th className="p-2 md:p-3">{t('firstName')}</th><th className="p-2 md:p-3">{t('type')}</th><th className="p-2 md:p-3 text-right">{t('amount')}</th></tr>
+                      <tr><th className="p-1.5 md:p-2 w-8 text-center">{t('sno')}</th><th className="p-2 md:p-3">{t('rank')}</th><th className="p-2 md:p-3">{t('firstName')}</th><th className="p-2 md:p-3">{t('type')}</th><th className="p-2 md:p-3 text-right">{t('amount')}</th></tr>
                   </thead>
                   <tbody className="divide-y divide-gray-700">
                       {monthlyManpower.map((m, i) => (
                           <tr key={i} className="hover:bg-white/5">
+                              <td className="p-1.5 md:p-2 w-8 text-center text-gray-500 font-mono text-xs">{i + 1}</td>
                               <td className="p-2">{t(m.rank)}</td>
                               <td className="p-2 font-bold text-white">{m.firstName} {m.lastName}</td>
                               <td className="p-2"><span className="bg-blue-900/50 text-blue-300 px-2 py-0.5 rounded text-[10px] md:text-xs whitespace-nowrap">{t(m.type)}</span></td>
@@ -1139,11 +1140,12 @@ const Home: React.FC = () => {
           content = (
               <table className="w-full text-sm text-left text-gray-400">
                   <thead className="bg-black/40 text-gold-500 uppercase text-xs">
-                      <tr><th className="p-2 md:p-3">{t('date')}</th><th className="p-2 md:p-3">{t('item')}</th><th className="p-2 md:p-3">{t('quantity')}</th><th className="p-2 md:p-3 text-right">{t('totalCost')}</th></tr>
+                      <tr><th className="p-1.5 md:p-2 w-8 text-center">{t('sno')}</th><th className="p-2 md:p-3">{t('date')}</th><th className="p-2 md:p-3">{t('item')}</th><th className="p-2 md:p-3">{t('quantity')}</th><th className="p-2 md:p-3 text-right">{t('totalCost')}</th></tr>
                   </thead>
                   <tbody className="divide-y divide-gray-700">
                       {thisMonthIncomeItems.map((item, i) => (
                           <tr key={i} className="hover:bg-white/5">
+                              <td className="p-1.5 md:p-2 w-8 text-center text-gray-500 font-mono text-xs">{i + 1}</td>
                               <td className="p-2 text-xs whitespace-nowrap">{formatEthiopianDate(item.date, language)}</td>
                               <td className="p-2 font-bold text-white">{item.name}</td>
                               <td className="p-2 whitespace-nowrap">{item.amount} {t(item.measurement)}</td>
@@ -1158,11 +1160,12 @@ const Home: React.FC = () => {
           content = (
               <table className="w-full text-sm text-left text-gray-400">
                   <thead className="bg-black/40 text-gold-500 uppercase text-xs">
-                      <tr><th className="p-2 md:p-3">{t('itemName')}</th><th className="p-2 md:p-3">{t('inStock')}</th><th className="p-2 md:p-3 text-right">{t('estimatedValue')}</th></tr>
+                      <tr><th className="p-1.5 md:p-2 w-8 text-center">{t('sno')}</th><th className="p-2 md:p-3">{t('itemName')}</th><th className="p-2 md:p-3">{t('inStock')}</th><th className="p-2 md:p-3 text-right">{t('estimatedValue')}</th></tr>
                   </thead>
                   <tbody className="divide-y divide-gray-700">
                       {inventoryItems.map((item, i) => (
                           <tr key={i} className="hover:bg-white/5">
+                              <td className="p-1.5 md:p-2 w-8 text-center text-gray-500 font-mono text-xs">{i + 1}</td>
                               <td className="p-2 font-bold text-white">{item.name}</td>
                               <td className="p-2 whitespace-nowrap">{item.amount} {t(item.measurement)}</td>
                               <td className="p-2 text-right font-mono text-green-400">{(Number(item.amount) * Number(item.singlePrice)).toLocaleString()}</td>
@@ -1176,11 +1179,12 @@ const Home: React.FC = () => {
           content = (
               <table className="w-full text-sm text-left text-gray-400">
                   <thead className="bg-black/40 text-gold-500 uppercase text-xs">
-                      <tr><th className="p-2 md:p-3">{t('date')}</th><th className="p-2 md:p-3">{t('manpower')}</th><th className="p-2 md:p-3">{t('description')}</th><th className="p-2 md:p-3 text-right">{t('amount')}</th></tr>
+                      <tr><th className="p-1.5 md:p-2 w-8 text-center">{t('sno')}</th><th className="p-2 md:p-3">{t('date')}</th><th className="p-2 md:p-3">{t('manpower')}</th><th className="p-2 md:p-3">{t('description')}</th><th className="p-2 md:p-3 text-right">{t('amount')}</th></tr>
                   </thead>
                   <tbody className="divide-y divide-gray-700">
                       {thisMonthRefunds.map((r, i) => (
                           <tr key={i} className="hover:bg-white/5">
+                              <td className="p-1.5 md:p-2 w-8 text-center text-gray-500 font-mono text-xs">{i + 1}</td>
                               <td className="p-2 text-xs whitespace-nowrap">{formatEthiopianDate(r.stopDate, language)}</td>
                               <td className="p-2 font-bold text-white">{t(r.rank)} {r.firstName}</td>
                               <td className="p-2 text-xs max-w-[100px] md:max-w-[150px] truncate">{r.description}</td>

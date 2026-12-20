@@ -64,7 +64,6 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
     localStorage.removeItem('arms_guest_config_baseline');
     localStorage.removeItem('arms_guest_selected_file');
     sessionStorage.removeItem('arms_session_manual_file');
-    sessionStorage.removeItem('arms_readonly_month_notice');
     setIsReadOnly(false);
     window.dispatchEvent(new Event('arms_readonly_update'));
     window.location.reload();
@@ -534,34 +533,20 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
         <div className="flex-1 overflow-auto p-4 md:p-8 scrollbar-thin scrollbar-thumb-military-700 scrollbar-track-transparent flex flex-col">
              <div ref={pageContentRef} className="flex-1 max-w-7xl mx-auto w-full animate-in fade-in slide-in-from-bottom-2 duration-300">
                  {isReadOnly && (
-                     <div className="mb-6 bg-amber-950/40 border border-amber-600/40 rounded-xl p-3 md:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-amber-200 shadow-[0_0_15px_rgba(217,119,6,0.15)] shrink-0 animate-in fade-in slide-in-from-top-1">
-                         <div className="flex items-center gap-3">
-                             <div className="bg-amber-600/20 p-2 rounded-lg text-amber-400 shrink-0">
-                                 <Activity size={20} className="animate-pulse" />
+                     <div className="mb-3 bg-amber-950/40 border border-amber-600/40 rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 text-amber-200 shadow-[0_0_15px_rgba(217,119,6,0.15)] shrink-0 animate-in fade-in slide-in-from-top-1">
+                         <div className="flex items-center gap-2 min-w-0">
+                             <div className="bg-amber-600/20 p-1 rounded text-amber-400 shrink-0">
+                                 <Activity size={16} className="animate-pulse" />
                              </div>
-                             <div>
-                                 <h4 className="font-bold text-sm tracking-wide">
-                                     {language === 'en' ? 'READ-ONLY CONNECTION ACTIVE' : 'የንባብ-ብቻ ግንኙነት ነቅቷል'}
-                                 </h4>
-                                 <p className="text-xs text-amber-300/80 mt-0.5">
-                                     {language === 'en' 
-                                         ? 'Viewing remote system data via Secret Key. Data modification is disabled.' 
-                                         : 'በምስጢር ቁልፍ የርቀት ስርዓት መረጃዎችን እያዩ ነው። መረጃ ማሻሻል ተሰናክሏል።'}
-                                 </p>
-                                 {sessionStorage.getItem('arms_readonly_month_notice') === 'true' && (
-                                     <p className="text-[11px] text-amber-100/90 mt-1">
-                                         {language === 'en'
-                                             ? 'No data for the current month yet; showing the latest month with data.'
-                                             : 'ለአሁኑ ወር ገና ምንም መረጃ የለም፤ መረጃ ያለውን የቅርብ ጊዜ ወር እያሳየን ነው።'}
-                                     </p>
-                                 )}
-                             </div>
+                             <h4 className="font-bold text-xs sm:text-sm tracking-wide truncate">
+                                 {t('viewModeOn')}
+                             </h4>
                          </div>
                          <button 
                              onClick={handleExitReadOnly}
-                             className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-black text-xs font-bold rounded-lg transition active:scale-95 shrink-0"
+                             className="px-3 py-1 bg-amber-600 hover:bg-amber-500 text-black text-xs font-bold rounded-md transition active:scale-95 shrink-0 cursor-pointer"
                          >
-                             {language === 'en' ? 'Disconnect / Go Local' : 'ግንኙነት አቋርጥ / ወደ አካባቢያዊ ተመለስ'}
+                             {t('viewModeExit')}
                          </button>
                      </div>
                  )}
