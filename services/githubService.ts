@@ -811,6 +811,8 @@ export interface FindFilesProgress {
 export interface FindFilesOptions {
   preferredPath?: string;
   currentMonthFolder?: string;
+  currentYear?: string;
+  currentMonth?: string;
   onProgress?: (info: FindFilesProgress) => void;
 }
 
@@ -887,9 +889,29 @@ export const findFilesBySecretKey = async (
       }
     };
 
-    // Fast path: check preferredPath (payload.p) first and verify key ID before skipping full scan
+    const isCurrentMonthFolder = (folder: string): boolean => {
+      if (!folder) return false;
+      if (options?.currentYear && options?.currentMonth) {
+        return isSameMonthFolder(folder, options.currentYear, options.currentMonth);
+      }
+      if (options?.currentMonthFolder) {
+        return folder.trim().toLowerCase() === options.currentMonthFolder.trim().toLowerCase();
+      }
+      return false;
+    };
+
     const preferredPath = options?.preferredPath?.trim();
-    if (preferredPath) {
+    const preferredFolder = preferredPath && preferredPath.includes('/')
+      ? preferredPath.split('/')[0]
+      : '';
+    const preferredFileName = preferredPath
+      ? (preferredPath.split('/').pop() || '').trim().toLowerCase()
+      : '';
+
+    // Fast path: check preferredPath (payload.p) ONLY when it belongs to the current month's folder
+    let fastPathChecked = false;
+    if (preferredPath && isCurrentMonthFolder(preferredFolder)) {
+      fastPathChecked = true;
       options?.onProgress?.({ phase: 'checking_target' });
       const fastRes = await checkFile(preferredPath);
       if (fastRes.fatalCode) {
@@ -914,10 +936,27 @@ export const findFilesBySecretKey = async (
       return { paths: [], error, errorCode: listErrCode || 'READ_ERROR' };
     }
 
-    const filesToScan = preferredPath ? files.filter(f => f.path !== preferredPath) : files;
+    const baseFiles = fastPathChecked && preferredPath
+      ? files.filter(f => f.path !== preferredPath)
+      : files;
+
+    const getPriorityTier = (f: RepoFileDetail): number => {
+      if (isCurrentMonthFolder(f.folder)) {
+        if (preferredFileName && f.name.trim().toLowerCase() === preferredFileName) {
+          return 0;
+        }
+        return 1;
+      }
+      return 2;
+    };
+
+    const filesToScan = [...baseFiles].sort((a, b) => getPriorityTier(a) - getPriorityTier(b));
+    let preferredInCurrentMonthPending = filesToScan.filter(f => getPriorityTier(f) === 0).length;
+
     const total = filesToScan.length;
     const matchingPaths: string[] = [];
     let currentMonthMatch: { path: string; data: AppData } | undefined;
+    let currentMonthMatchIsPreferred = false;
     let fatalError: string | null = null;
     let fatalCode: GitHubLookupErrorCode | null = null;
     let checked = 0;
@@ -929,8 +968,12 @@ export const findFilesBySecretKey = async (
       while (!stopEarly && nextIdx < filesToScan.length) {
         const idx = nextIdx++;
         const file = filesToScan[idx];
+        const tier = getPriorityTier(file);
         const res = await checkFile(file.path);
         checked++;
+        if (tier === 0 && preferredInCurrentMonthPending > 0) {
+          preferredInCurrentMonthPending--;
+        }
         options?.onProgress?.({ phase: 'scanning', checked, total });
 
         if (res.fatalCode) {
@@ -943,14 +986,24 @@ export const findFilesBySecretKey = async (
           unreadablePaths.push(file.path);
         } else if (res.matched) {
           matchingPaths.push(file.path);
-          if (
-            options?.currentMonthFolder &&
-            file.folder.toLowerCase() === options.currentMonthFolder.toLowerCase()
-          ) {
+          if (tier === 0) {
             currentMonthMatch = res.parsedData ? { path: file.path, data: res.parsedData } : undefined;
+            currentMonthMatchIsPreferred = true;
             stopEarly = true;
             return;
           }
+          if (tier === 1 && !currentMonthMatchIsPreferred) {
+            if (!currentMonthMatch && res.parsedData) {
+              currentMonthMatch = { path: file.path, data: res.parsedData };
+            }
+            if (preferredInCurrentMonthPending === 0) {
+              stopEarly = true;
+              return;
+            }
+          }
+        } else if (tier === 0 && preferredInCurrentMonthPending === 0 && currentMonthMatch) {
+          stopEarly = true;
+          return;
         }
       }
     };

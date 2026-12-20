@@ -64,6 +64,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
     localStorage.removeItem('arms_guest_config_baseline');
     localStorage.removeItem('arms_guest_selected_file');
     sessionStorage.removeItem('arms_session_manual_file');
+    sessionStorage.removeItem('arms_readonly_month_notice');
     setIsReadOnly(false);
     window.dispatchEvent(new Event('arms_readonly_update'));
     window.location.reload();
@@ -547,6 +548,13 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
                                          ? 'Viewing remote system data via Secret Key. Data modification is disabled.' 
                                          : 'በምስጢር ቁልፍ የርቀት ስርዓት መረጃዎችን እያዩ ነው። መረጃ ማሻሻል ተሰናክሏል።'}
                                  </p>
+                                 {sessionStorage.getItem('arms_readonly_month_notice') === 'true' && (
+                                     <p className="text-[11px] text-amber-100/90 mt-1">
+                                         {language === 'en'
+                                             ? 'The current month has not been published yet; showing the latest available month.'
+                                             : 'የአሁኑ ወር ገና አልታተመም፤ የሚገኘውን የቅርብ ጊዜ ወር እያሳየን ነው።'}
+                                     </p>
+                                 )}
                              </div>
                          </div>
                          <button 

@@ -1683,6 +1683,60 @@ export const dictionary: Translations = {
   levelSuggestionDisclaimerNote: {
     en: "This suggestion comes only from recipe item price changes and ignores supply, season, or anything else.",
     am: "ይህ ጥቆማ ከሬሲፒ ዕቃዎች የዋጋ ለውጥ ብቻ የተገኘ ሲሆን አቅርቦትን፣ ወቅትን ወይም ሌላ ነገር አያካትትም።"
+  },
+
+  // --- QR ACCESS PRINT SHEET ---
+  qrPrintOrg: {
+    en: "Ethiopian Air Force",
+    am: "የኢትዮጵያ አየር ኃይል"
+  },
+  qrPrintHeading: {
+    en: "Dining Hall Transparency System",
+    am: "የምግብ ቤት ግልጽነት ስርዓት"
+  },
+  qrPrintScanInstruction: {
+    en: "Point your phone camera at the code and open the link.",
+    am: "ስልክዎን ካሜራ ወደ ኮዱ ያዙ፣ የሚመጣውን ሊንክ ይክፈቱ።"
+  },
+  qrPrintCanCheckTitle: {
+    en: "What you can check",
+    am: "በዚህ ስርዓት ማየት የሚችሉት"
+  },
+  qrPrintCheckManpower: {
+    en: "Manpower list, your name & registration",
+    am: "የሰው ኃይል ዝርዝር፣ ስምዎ እና ምዝገባዎ"
+  },
+  qrPrintCheckPaid: {
+    en: "Whether a person has paid",
+    am: "አንድ ሰው መክፈሉን ወይም አለመክፈሉን"
+  },
+  qrPrintCheckFinance: {
+    en: "Money in hand, income & expense lists",
+    am: "በእጅ ያለ ገንዘብ፣ የገቢ እና ወጪ ዝርዝር"
+  },
+  qrPrintCheckMarket: {
+    en: "Market purchases & participating buyers",
+    am: "የገበያ ግዢዎች እና የተሳተፉ ገዢዎች"
+  },
+  qrPrintCheckStore: {
+    en: "Stock & ration records",
+    am: "የግምጃ ቤት እና የሬሽን መዝገቦች"
+  },
+  qrPrintCheckAudit: {
+    en: "Monthly audit report",
+    am: "ወርሃዊ የኦዲት ሪፖርት"
+  },
+  qrPrintViewOnlyNote: {
+    en: "This is view-only; nothing can be changed.",
+    am: "ይህ ለማየት ብቻ ነው፤ መረጃ መቀየር አይቻልም።"
+  },
+  qrPrintMonthFilterNote: {
+    en: "Use the filter on the dashboard to change the month.",
+    am: "ወር ለመቀየር በዳሽቦርዱ ላይ ያለውን ማጣሪያ ይጠቀሙ።"
+  },
+  qrPrintIssuedBy: {
+    en: "Issued by the office",
+    am: "በክፍሉ ኃላፊ የተሰጠ"
   }
 };
 

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { Printer, X, AlertTriangle, ShieldAlert } from 'lucide-react';
 import { decodeAccessKey, isAccessKey } from '../services/accessKey';
+import { dictionary } from '../contexts/LanguageContext';
 
 const QR_SITE_URL_DEVICE_KEY = 'arms_qr_site_url';
 const VIEWER_TOKEN_DEVICE_KEY = 'arms_viewer_token_device';
@@ -154,17 +155,6 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
     };
   }, [isOpen, cleanKey, viewerToken, writeToken, normalizedSite, fullAccessUrl, language]);
 
-  useEffect(() => {
-    const cleanup = () => {
-      document.body.classList.remove('arms-printing-qr');
-    };
-    window.addEventListener('afterprint', cleanup);
-    return () => {
-      window.removeEventListener('afterprint', cleanup);
-      cleanup();
-    };
-  }, []);
-
   if (!isOpen || typeof document === 'undefined') return null;
 
   const handleSiteUrlChange = (value: string) => {
@@ -181,77 +171,37 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
     }
   };
 
+  const canPrint = blockedReason === 'none' && !qrError && Boolean(qrDataUrl);
+
   const handlePrint = () => {
-    document.body.classList.add('arms-printing-qr');
+    if (!document.getElementById('printable-qr-access')) return;
     window.print();
-    setTimeout(() => {
-      document.body.classList.remove('arms-printing-qr');
-    }, 500);
   };
 
   const handleClose = () => {
-    document.body.classList.remove('arms-printing-qr');
     onClose();
   };
 
-  return createPortal(
-    <div
-      className="arms-qr-print-portal fixed inset-0 z-[500] bg-white text-slate-900 overflow-y-auto flex flex-col"
-      role="dialog"
-      aria-modal="true"
-      aria-label={language === 'en' ? 'View-only access QR code' : 'ለማየት ብቻ መዳረሻ QR ኮድ'}
-    >
-      <style>{`
-        @media print {
-          body.arms-printing-qr > *:not(.arms-qr-print-portal) {
-            display: none !important;
-          }
-          body.arms-printing-qr .arms-qr-print-portal,
-          body.arms-printing-qr .arms-qr-print-portal * {
-            visibility: visible !important;
-          }
-          body.arms-printing-qr .arms-qr-no-print {
-            display: none !important;
-          }
-          body.arms-printing-qr .arms-qr-print-portal {
-            position: static !important;
-            inset: auto !important;
-            width: 100% !important;
-            height: auto !important;
-            min-height: 0 !important;
-            overflow: visible !important;
-            background: #ffffff !important;
-            color: #0f172a !important;
-            display: flex !important;
-            flex-direction: column !important;
-            align-items: center !important;
-            justify-content: center !important;
-            padding: 4mm 2mm !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-          }
-          body.arms-printing-qr .arms-qr-print-card {
-            padding: 0 !important;
-            max-width: 100% !important;
-            gap: 4mm !important;
-          }
-          body.arms-printing-qr .arms-qr-image-box {
-            width: 140mm !important;
-            height: 140mm !important;
-            max-width: 100% !important;
-            border: 1px solid #cbd5e1 !important;
-            padding: 3mm !important;
-          }
-          body.arms-printing-qr .arms-qr-image-box img {
-            width: 100% !important;
-            height: 100% !important;
-            object-fit: contain !important;
-          }
-        }
-      `}</style>
+  const checkItems = [
+    dictionary.qrPrintCheckManpower,
+    dictionary.qrPrintCheckPaid,
+    dictionary.qrPrintCheckFinance,
+    dictionary.qrPrintCheckMarket,
+    dictionary.qrPrintCheckStore,
+    dictionary.qrPrintCheckAudit,
+  ];
 
-      {/* Top action bar (hidden when printing) */}
-      <div className="arms-qr-no-print sticky top-0 z-10 bg-white/95 border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+  return (
+    <>
+      {createPortal(
+        <div
+          className="fixed inset-0 z-[500] bg-white text-slate-900 overflow-y-auto flex flex-col"
+          role="dialog"
+          aria-modal="true"
+          aria-label={language === 'en' ? 'View-only access QR code' : 'ለማየት ብቻ መዳረሻ QR ኮድ'}
+        >
+          {/* Top action bar */}
+          <div className="sticky top-0 z-10 bg-white/95 border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
         <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
           {language === 'en' ? 'QR Access Code' : 'የመዳረሻ QR ኮድ'}
         </span>
@@ -259,7 +209,7 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
           <button
             type="button"
             onClick={handlePrint}
-            disabled={!qrDataUrl || blockedReason !== 'none'}
+            disabled={!canPrint}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             <Printer size={15} />
@@ -276,104 +226,231 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
         </div>
       </div>
 
-      {/* Main content (centered & printable on 1 A4 page) */}
-      <div className="arms-qr-print-card flex-1 w-full max-w-2xl mx-auto px-4 py-6 flex flex-col items-center justify-center text-center gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">ARMS</h1>
-          <p className="text-base sm:text-lg font-semibold text-slate-700">
-            {language === 'en' ? 'View-only access' : 'ለማየት ብቻ መዳረሻ'}
-          </p>
-          <p className="text-xs sm:text-sm text-slate-500">
-            {language === 'en'
-              ? 'Scan to open in view-only mode'
-              : 'ለማየት ብቻ በሆነ ሁኔታ ለመክፈት ይቃኙ'}
-          </p>
-        </div>
+          {/* Main content */}
+          <div className="flex-1 w-full max-w-2xl mx-auto px-4 py-6 flex flex-col items-center justify-center text-center gap-4">
+            <div className="space-y-1">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">ARMS</h1>
+              <p className="text-base sm:text-lg font-semibold text-slate-700">
+                {language === 'en' ? 'View-only access' : 'ለማየት ብቻ መዳረሻ'}
+              </p>
+              <p className="text-xs sm:text-sm text-slate-500">
+                {language === 'en'
+                  ? 'Scan to open in view-only mode'
+                  : 'ለማየት ብቻ በሆነ ሁኔታ ለመክፈት ይቃኙ'}
+              </p>
+            </div>
 
-        {/* Editable site address (screen only, remembered on this device) */}
-        <div className="arms-qr-no-print w-full max-w-md text-left space-y-1">
-          <label
-            htmlFor="arms-qr-site-url-input"
-            className="block text-[11px] font-bold uppercase tracking-wide text-slate-600"
-          >
-            {language === 'en' ? 'Site address (saved on this device)' : 'የድረ-ገጽ አድራሻ (በዚህ መሣሪያ ላይ ተቀምጧል)'}
-          </label>
-          <input
-            id="arms-qr-site-url-input"
-            type="url"
-            value={siteUrl}
-            onChange={(e) => handleSiteUrlChange(e.target.value)}
-            placeholder="https://example.com"
-            spellCheck={false}
-            autoComplete="off"
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-          />
-        </div>
-
-        {/* QR Area or refusal/error states */}
-        {blockedReason === 'missing' && (
-          <div className="w-full max-w-md rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900 text-sm flex flex-col items-center gap-2">
-            <AlertTriangle size={24} className="text-amber-600 shrink-0" />
-            <p className="font-semibold">
-              {language === 'en'
-                ? 'No saved full access key was found on this device. Generate and save an Access Key first.'
-                : 'በዚህ መሣሪያ ላይ የተቀመጠ ሙሉ የመዳረሻ ቁልፍ አልተገኘም። መጀመሪያ የመዳረሻ ቁልፍ ያመንጩ እና ያስቀምጡ።'}
-            </p>
-          </div>
-        )}
-
-        {blockedReason === 'write_token' && (
-          <div className="w-full max-w-md rounded-xl border border-red-300 bg-red-50 p-4 text-red-900 text-sm flex flex-col items-center gap-2">
-            <ShieldAlert size={24} className="text-red-600 shrink-0" />
-            <p className="font-semibold">
-              {language === 'en'
-                ? 'QR code blocked: the viewer token matches your GitHub sync/write token. Create a new key using a read-only viewer token first.'
-                : 'QR ኮድ ተከልክሏል፦ የአንባቢ ቶክኑ ከGitHub የመጻፊያ/ማመሳሰያ ቶክንዎ ጋር ተመሳሳይ ነው። መጀመሪያ ንባብ-ብቻ ቶክን ተጠቅመው አዲስ ቁልፍ ይፍጠሩ።'}
-            </p>
-          </div>
-        )}
-
-        {blockedReason === 'checking' && (
-          <p className="text-sm text-slate-500 py-8">
-            {language === 'en' ? 'Preparing QR code...' : 'QR ኮድ በማዘጋጀት ላይ...'}
-          </p>
-        )}
-
-        {blockedReason === 'none' && qrError && (
-          <div className="w-full max-w-md rounded-xl border border-red-300 bg-red-50 p-4 text-red-900 text-sm flex flex-col items-center gap-2">
-            <AlertTriangle size={24} className="text-red-600 shrink-0" />
-            <p className="font-semibold">{qrError}</p>
-          </div>
-        )}
-
-        {blockedReason === 'none' && !qrError && qrDataUrl && (
-          <>
-            <div className="arms-qr-image-box w-[min(78vw,62vh,460px)] h-[min(78vw,62vh,460px)] bg-white border-2 border-slate-200 rounded-xl p-3 flex items-center justify-center shadow-sm">
-              <img
-                src={qrDataUrl}
-                alt={language === 'en' ? 'ARMS view-only access QR code' : 'ARMS ለማየት ብቻ መዳረሻ QR ኮድ'}
-                className="w-full h-full object-contain"
+            {/* Editable site address (remembered on this device) */}
+            <div className="w-full max-w-md text-left space-y-1">
+              <label
+                htmlFor="arms-qr-site-url-input"
+                className="block text-[11px] font-bold uppercase tracking-wide text-slate-600"
+              >
+                {language === 'en' ? 'Site address (saved on this device)' : 'የድረ-ገጽ አድራሻ (በዚህ መሣሪያ ላይ ተቀምጧል)'}
+              </label>
+              <input
+                id="arms-qr-site-url-input"
+                type="url"
+                value={siteUrl}
+                onChange={(e) => handleSiteUrlChange(e.target.value)}
+                placeholder="https://example.com"
+                spellCheck={false}
+                autoComplete="off"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
             </div>
 
-            <p className="w-full max-w-md font-mono text-[11px] sm:text-xs text-slate-600 break-all bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              {shortenedDisplayUrl}
-            </p>
-          </>
-        )}
+            {/* QR Area or refusal/error states */}
+            {blockedReason === 'missing' && (
+              <div className="w-full max-w-md rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900 text-sm flex flex-col items-center gap-2">
+                <AlertTriangle size={24} className="text-amber-600 shrink-0" />
+                <p className="font-semibold">
+                  {language === 'en'
+                    ? 'No saved full access key was found on this device. Generate and save an Access Key first.'
+                    : 'በዚህ መሣሪያ ላይ የተቀመጠ ሙሉ የመዳረሻ ቁልፍ አልተገኘም። መጀመሪያ የመዳረሻ ቁልፍ ያመንጩ እና ያስቀምጡ።'}
+                </p>
+              </div>
+            )}
 
-        {/* Security warning (visible on screen and printed copy) */}
-        <div className="w-full max-w-md rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-[11px] sm:text-xs text-amber-900 leading-relaxed">
-          <strong className="font-bold">
-            {language === 'en' ? 'Security warning: ' : 'የደህንነት ማስጠንቀቂያ፦ '}
-          </strong>
-          {language === 'en'
-            ? 'Anyone who sees this QR code can read all data in the repository. Print or share it only if it was created with a read-only token.'
-            : 'ይህንን QR ኮድ የሚያይ ማንኛውም ሰው በሪፖዚቶሪው ውስጥ ያሉትን ሁሉንም መረጃዎች ማንበብ ይችላል። ንባብ-ብቻ ቶክን ተጠቅመው ከፈጠሩት ብቻ ያትሙት ወይም ያጋሩት።'}
-        </div>
-      </div>
-    </div>,
-    document.body
+            {blockedReason === 'write_token' && (
+              <div className="w-full max-w-md rounded-xl border border-red-300 bg-red-50 p-4 text-red-900 text-sm flex flex-col items-center gap-2">
+                <ShieldAlert size={24} className="text-red-600 shrink-0" />
+                <p className="font-semibold">
+                  {language === 'en'
+                    ? 'QR code blocked: the viewer token matches your GitHub sync/write token. Create a new key using a read-only viewer token first.'
+                    : 'QR ኮድ ተከልክሏል፦ የአንባቢ ቶክኑ ከGitHub የመጻፊያ/ማመሳሰያ ቶክንዎ ጋር ተመሳሳይ ነው። መጀመሪያ ንባብ-ብቻ ቶክን ተጠቅመው አዲስ ቁልፍ ይፍጠሩ።'}
+                </p>
+              </div>
+            )}
+
+            {blockedReason === 'checking' && (
+              <p className="text-sm text-slate-500 py-8">
+                {language === 'en' ? 'Preparing QR code...' : 'QR ኮድ በማዘጋጀት ላይ...'}
+              </p>
+            )}
+
+            {blockedReason === 'none' && qrError && (
+              <div className="w-full max-w-md rounded-xl border border-red-300 bg-red-50 p-4 text-red-900 text-sm flex flex-col items-center gap-2">
+                <AlertTriangle size={24} className="text-red-600 shrink-0" />
+                <p className="font-semibold">{qrError}</p>
+              </div>
+            )}
+
+            {canPrint && (
+              <>
+                <div className="w-[min(78vw,62vh,460px)] h-[min(78vw,62vh,460px)] bg-white border-2 border-slate-200 rounded-xl p-3 flex items-center justify-center shadow-sm">
+                  <img
+                    src={qrDataUrl}
+                    alt={language === 'en' ? 'ARMS view-only access QR code' : 'ARMS ለማየት ብቻ መዳረሻ QR ኮድ'}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+
+                <p className="w-full max-w-md font-mono text-[11px] sm:text-xs text-slate-600 break-all bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  {shortenedDisplayUrl}
+                </p>
+              </>
+            )}
+
+            {/* Security warning */}
+            <div className="w-full max-w-md rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-[11px] sm:text-xs text-amber-900 leading-relaxed">
+              <strong className="font-bold">
+                {language === 'en' ? 'Security warning: ' : 'የደህንነት ማስጠንቀቂያ፦ '}
+              </strong>
+              {language === 'en'
+                ? 'Anyone who sees this QR code can read all data in the repository. Print or share it only if it was created with a read-only token.'
+                : 'ይህንን QR ኮድ የሚያይ ማንኛውም ሰው በሪፖዚቶሪው ውስጥ ያሉትን ሁሉንም መረጃዎች ማንበብ ይችላል። ንባብ-ብቻ ቶክን ተጠቅመው ከፈጠሩት ብቻ ያትሙት ወይም ያጋሩት።'}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Separate hidden-on-screen A4 print sheet rendered outside #root */}
+      {canPrint && createPortal(
+        <div
+          id="printable-qr-access"
+          className="hidden bg-white text-black font-sans"
+          style={{ width: '100%', boxSizing: 'border-box' }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '176mm',
+              margin: '0 auto',
+              color: '#000000',
+              backgroundColor: '#ffffff',
+              textAlign: 'center',
+              fontFamily: 'sans-serif',
+            }}
+          >
+            {/* Header */}
+            <div style={{ borderBottom: '1.5pt solid #000000', paddingBottom: '4mm', marginBottom: '6mm' }}>
+              <div style={{ fontSize: '20pt', fontWeight: 800, letterSpacing: '0.14em', lineHeight: 1.15 }}>
+                ARMS
+              </div>
+              <div style={{ fontSize: '10pt', fontWeight: 700, marginTop: '1mm', lineHeight: 1.3 }}>
+                {dictionary.qrPrintOrg.am} &bull; {dictionary.qrPrintOrg.en}
+              </div>
+              <div style={{ fontSize: '12pt', fontWeight: 700, marginTop: '2.5mm', lineHeight: 1.35 }}>
+                <div>{dictionary.qrPrintHeading.am}</div>
+                <div style={{ fontSize: '10.5pt', fontWeight: 600 }}>{dictionary.qrPrintHeading.en}</div>
+              </div>
+            </div>
+
+            {/* Centered QR Code (~9.6 cm) */}
+            <div
+              style={{
+                width: '96mm',
+                height: '96mm',
+                margin: '0 auto 5mm auto',
+                padding: '2.5mm',
+                border: '1pt solid #000000',
+                backgroundColor: '#ffffff',
+                boxSizing: 'border-box',
+              }}
+            >
+              <img
+                src={qrDataUrl}
+                alt="ARMS QR Code"
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+              />
+            </div>
+
+            {/* Scan instruction (Amharic first, English below) */}
+            <div style={{ marginBottom: '6mm', lineHeight: 1.4 }}>
+              <div style={{ fontSize: '11.5pt', fontWeight: 700 }}>
+                {dictionary.qrPrintScanInstruction.am}
+              </div>
+              <div style={{ fontSize: '9.5pt', marginTop: '0.8mm' }}>
+                {dictionary.qrPrintScanInstruction.en}
+              </div>
+            </div>
+
+            {/* What you can check */}
+            <div
+              style={{
+                textAlign: 'left',
+                border: '1pt solid #000000',
+                padding: '4mm 5mm',
+                marginBottom: '5mm',
+                breakInside: 'avoid',
+                pageBreakInside: 'avoid',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: '10.5pt',
+                  fontWeight: 700,
+                  borderBottom: '0.75pt solid #000000',
+                  paddingBottom: '1.5mm',
+                  marginBottom: '2.5mm',
+                }}
+              >
+                {dictionary.qrPrintCanCheckTitle.am} / {dictionary.qrPrintCanCheckTitle.en}
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '5mm', listStyleType: 'disc' }}>
+                {checkItems.map((item, idx) => (
+                  <li key={idx} style={{ fontSize: '8.8pt', lineHeight: 1.45, marginBottom: '1.4mm' }}>
+                    <strong>{item.am}</strong> — {item.en}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* View-only & month-filter notes */}
+            <div style={{ fontSize: '8.8pt', lineHeight: 1.45, marginBottom: '6mm' }}>
+              <div style={{ marginBottom: '1.5mm' }}>
+                <strong>{dictionary.qrPrintViewOnlyNote.am}</strong> — {dictionary.qrPrintViewOnlyNote.en}
+              </div>
+              <div>
+                <strong>{dictionary.qrPrintMonthFilterNote.am}</strong> — {dictionary.qrPrintMonthFilterNote.en}
+              </div>
+            </div>
+
+            {/* Footer (site address only — NO key) */}
+            <div
+              style={{
+                borderTop: '1pt solid #000000',
+                paddingTop: '3mm',
+                fontSize: '8.5pt',
+                lineHeight: 1.4,
+              }}
+            >
+              {normalizedSite && (
+                <div style={{ fontFamily: 'monospace', fontWeight: 600, marginBottom: '1mm', wordBreak: 'break-all' }}>
+                  {normalizedSite}
+                </div>
+              )}
+              <div style={{ fontWeight: 700 }}>
+                {dictionary.qrPrintIssuedBy.am} / {dictionary.qrPrintIssuedBy.en}
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
   );
 };
 

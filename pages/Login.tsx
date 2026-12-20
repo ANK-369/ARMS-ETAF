@@ -291,8 +291,10 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
       if (result.ok) {
         setSecretKeyMessage({ 
-          text: language === 'en' ? "Ledger loaded successfully. Transitioning to Read-Only Workspace..." : "መዝገቡ በትክክል ተጭኗል። ወደ ንባብ-ብቻ እይታ በመቀየር ላይ...", 
-          type: "success" 
+          text: result.usedFallbackMonth && result.fallbackNotice
+            ? result.fallbackNotice
+            : (language === 'en' ? "Ledger loaded successfully. Transitioning to Read-Only Workspace..." : "መዝገቡ በትክክል ተጭኗል። ወደ ንባብ-ብቻ እይታ በመቀየር ላይ..."), 
+          type: result.usedFallbackMonth ? "info" : "success" 
         });
 
         setTimeout(() => {

@@ -76,9 +76,11 @@ const AccessKeyRouteHandler: React.FC<AccessKeyRouteHandlerProps> = ({
 
     if (result.ok) {
       setStatusMessage(
-        language === 'en'
-          ? 'Ledger loaded successfully. Transitioning to Read-Only Workspace...'
-          : 'መዝገቡ በትክክል ተጭኗል። ወደ ንባብ-ብቻ እይታ በመቀየር ላይ...'
+        result.usedFallbackMonth && result.fallbackNotice
+          ? result.fallbackNotice
+          : (language === 'en'
+              ? 'Ledger loaded successfully. Transitioning to Read-Only Workspace...'
+              : 'መዝገቡ በትክክል ተጭኗል። ወደ ንባብ-ብቻ እይታ በመቀየር ላይ...')
       );
       onLogin('user');
       navigate('/home', { replace: true });

@@ -82,7 +82,41 @@ export interface AccessKeySignInResult {
   ok: boolean;
   chosenPath?: string;
   errorMessage?: string;
+  usedFallbackMonth?: boolean;
+  fallbackNotice?: string;
 }
+
+const FOLDER_MONTH_MAP: Record<string, string> = {
+  "september": "01", "meskerem": "01",
+  "october": "02", "tikimt": "02",
+  "november": "03", "hidar": "03",
+  "december": "04", "tahsas": "04",
+  "january": "05", "tir": "05",
+  "february": "06", "yekatit": "06",
+  "march": "07", "megabit": "07",
+  "april": "08", "miazia": "08",
+  "may": "09", "genbot": "09",
+  "june": "10", "sene": "10",
+  "july": "11", "hamle": "11",
+  "august": "12", "nehasse": "12",
+  "pagume": "13",
+};
+
+const parseFolderYearMonth = (folderName: string): { year: string; month: string; sortKey: number } | null => {
+  const match = (folderName || '').trim().toLowerCase().match(/^([a-z]+)(\d{4})$/);
+  if (!match || !FOLDER_MONTH_MAP[match[1]]) return null;
+  const month = FOLDER_MONTH_MAP[match[1]];
+  const year = match[2];
+  return { year, month, sortKey: Number(year) * 100 + Number(month) };
+};
+
+const pickByPreferredFilename = (candidates: string[], preferredFileName: string): string => {
+  if (preferredFileName) {
+    const exactName = candidates.find(p => (p.split('/').pop() || '').trim().toLowerCase() === preferredFileName);
+    if (exactName) return exactName;
+  }
+  return candidates[0];
+};
 
 export const signInWithAccessKey = async (
   rawKey: string,
@@ -114,6 +148,8 @@ export const signInWithAccessKey = async (
       {
         preferredPath: payload.p,
         currentMonthFolder,
+        currentYear: cYear,
+        currentMonth: cMonth,
         onProgress: (info) => {
           if (onSearchProgress) {
             onSearchProgress(info);
@@ -141,20 +177,43 @@ export const signInWithAccessKey = async (
       };
     }
 
-    // Choose key path p first if present in paths; otherwise current Eth month; otherwise most recent
+    // Choose file in strict priority order:
+    // (a) Current Ethiopian month's folder (prefer matching basename of payload.p)
+    // (b) Most recent earlier month (numeric year/month, prefer matching basename of payload.p)
+    // (c) payload.p only if nothing else matches
+    const preferredFileName = payload.p
+      ? (payload.p.split('/').pop() || '').trim().toLowerCase()
+      : '';
+    const currentSortKey = Number(cYear) * 100 + Number(cMonth);
+
     let chosenPath: string | undefined;
+    let usedFallbackMonth = false;
 
-    if (payload.p && paths.includes(payload.p)) {
-      chosenPath = payload.p;
+    const currentMonthCandidates = paths.filter(p => {
+      const folder = p.split('/')[0] || '';
+      return isSameMonthFolder(folder, cYear, cMonth);
+    });
+
+    if (currentMonthCandidates.length > 0) {
+      chosenPath = pickByPreferredFilename(currentMonthCandidates, preferredFileName);
     } else {
-      chosenPath = paths.find(p => {
-        const folder = p.split('/')[0] || '';
-        return isSameMonthFolder(folder, cYear, cMonth);
-      });
+      const earlierWithKeys = paths
+        .map(p => ({ path: p, ym: parseFolderYearMonth(p.split('/')[0] || '') }))
+        .filter((item): item is { path: string; ym: { year: string; month: string; sortKey: number } } =>
+          Boolean(item.ym && item.ym.sortKey < currentSortKey)
+        );
 
-      if (!chosenPath) {
-        const sorted = [...paths].sort((a, b) => b.localeCompare(a));
-        chosenPath = sorted[0];
+      if (earlierWithKeys.length > 0) {
+        const latestSortKey = Math.max(...earlierWithKeys.map(item => item.ym.sortKey));
+        const latestEarlierPaths = earlierWithKeys
+          .filter(item => item.ym.sortKey === latestSortKey)
+          .map(item => item.path);
+        chosenPath = pickByPreferredFilename(latestEarlierPaths, preferredFileName);
+        usedFallbackMonth = true;
+      } else if (payload.p && paths.includes(payload.p)) {
+        chosenPath = payload.p;
+      } else {
+        chosenPath = paths[0];
       }
     }
 
@@ -205,36 +264,30 @@ export const signInWithAccessKey = async (
 
     let selMonth = cMonth;
     let selYear = cYear;
-    const folder = chosenPath.split('/')[0] || '';
-    const match = folder.toLowerCase().match(/^([a-z]+)(\d{4})$/);
-    if (match) {
-      const monthMap: Record<string, string> = {
-        "september": "01", "meskerem": "01",
-        "october": "02", "tikimt": "02",
-        "november": "03", "hidar": "03",
-        "december": "04", "tahsas": "04",
-        "january": "05", "tir": "05",
-        "february": "06", "yekatit": "06",
-        "march": "07", "megabit": "07",
-        "april": "08", "miazia": "08",
-        "may": "09", "genbot": "09",
-        "june": "10", "sene": "10",
-        "july": "11", "hamle": "11",
-        "august": "12", "nehasse": "12",
-        "pagume": "13",
-      };
-      if (monthMap[match[1]]) {
-        selMonth = monthMap[match[1]];
-        selYear = match[2];
-      }
+    const parsedFolder = parseFolderYearMonth(chosenPath.split('/')[0] || '');
+    if (parsedFolder) {
+      selMonth = parsedFolder.month;
+      selYear = parsedFolder.year;
     }
 
     localStorage.setItem('arms_selected_month', selMonth);
     localStorage.setItem('arms_selected_year', selYear);
 
+    const fallbackNotice = usedFallbackMonth
+      ? (language === 'en'
+          ? 'The current month has not been published yet; showing the latest available month.'
+          : 'የአሁኑ ወር ገና አልታተመም፤ የሚገኘውን የቅርብ ጊዜ ወር እያሳየን ነው።')
+      : undefined;
+
+    if (usedFallbackMonth) {
+      sessionStorage.setItem('arms_readonly_month_notice', 'true');
+    } else {
+      sessionStorage.removeItem('arms_readonly_month_notice');
+    }
+
     window.dispatchEvent(new Event('arms_readonly_update'));
 
-    return { ok: true, chosenPath };
+    return { ok: true, chosenPath, usedFallbackMonth, fallbackNotice };
   } catch {
     return {
       ok: false,
