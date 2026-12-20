@@ -1749,12 +1749,14 @@ type LanguageContextType = {
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export const LanguageProvider: React.FC<PropsWithChildren<{}>> = ({ children }) => {
-  const [language, setLanguage] = useState<Language>('en');
-
-  useEffect(() => {
-    const saved = localStorage.getItem('arms_lang') as Language;
-    if (saved) setLanguage(saved);
-  }, []);
+  const [language, setLanguage] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem('arms_lang');
+      return saved === 'en' || saved === 'am' ? saved : 'am';
+    } catch {
+      return 'am';
+    }
+  });
 
   const toggleLanguage = () => {
     const newLang = language === 'en' ? 'am' : 'en';
