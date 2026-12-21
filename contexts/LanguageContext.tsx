@@ -662,34 +662,28 @@ export const dictionary: Translations = {
   transfer: { en: "Transfer", am: "ዝውውር" },
 
   // --- ABOUT PAGE ---
-  name_andualem: { en: "ANdualem Koriya", am: "አንዱዓለም ኮሪያ" },
+  name_andualem: { en: "Andualem Koriya", am: "አንዱዓለም ኮሪያ" },
   developer_bio: { en: "Developer Bio", am: "ስለ አዘጋጁ" },
-  tech_portfolio: { en: "Technical Portfolio & Ambitions", am: "ቴክኒካል ልምድ እና ራዕይ" },
-  past_projects: { en: "Complete Projects", am: "የተሰሩ ፕሮጀክቶች" },
-  adv_interests: { en: "Advanced Interests", am: "ልዩ ፍላጎቶች" },
+  aboutSystemTitle: { en: "What this system does", am: "ይህ ሲስተም ምን ይሠራል?" },
   
   bio_p1: { 
-    en: "I am a passionate Solution Architect, Cybersecurity related Tool Developer and AI Prompt Engineer. Currently, I am a 2nd-year degree student in Cybersecurity(2018 E.C.), while actively advancing my skills in AI Prompt Engineering and Full Stack Development.", 
-    am: "እኔ በሶሉሽን አርክቴክቸር፣ የሳይበርሴኪሪቲ ሶፍትወር ብልፀጋ  እና AI ፕሮምት ምህንድስና ላይ ከፍተኛ ፍላጎት ያለኝ ባለሙያ ነኝ። በአሁኑ ወቅት በሳይበር ደህንነት የ2ኛ ዓመት የዲግሪ ተማሪ ስሆን(2018)፣ ጎን ለጎን በAI እና ፉል ስታክ ዴቨሎፕመንት ክህሎቴን እያሳደግኩ እገኛለሁ።" 
+    en: "I am a soldier, a Cybersecurity degree student and an AI Prompt Engineer. I always use AI to solve the problems around me.", 
+    am: "እኔ ወታደር፣ የሳይበር ደህንነት ዲግሪ ተማሪ እና የ AI ፕሮምፕት መሐንዲስ ነኝ። ሁልጊዜም AIን በመጠቀም በአቅራቢያዬ የሚገኙ ችግሮችን እፈታለሁ።" 
   },
   bio_p2: { 
-    en: "My journey began as a soldier where I was assigned duties as an Auditor, Store Man, and Buyer. While logistics wasn't my chosen profession, I adapted to the mission. I combined this hands-on field experience with my technical expertise to create ARMS (Auditing and Ration Management System).", 
-    am: "ጉዞዬ የጀመረው እንደ ወታደር ሲሆን፣ በኦዲተርነት፣ በግምጃ ቤት ኃላፊነት እና በግዢ ሰራተኛነት ተመድቤ ሰርቻለሁ። ሎጅስቲክስ የመረጥኩት ሙያ ባይሆንም፣ ከተልዕኮው ጋር ራሴን አስተካክዬ ሰርቻለሁ። ይህን የመስክ ላይ ልምድ ከቴክኒካል እውቀቴ ጋር በማዋሃድ ARMS (የኦዲት እና ሬሽን አስተዳደር ሲስተም)ን መፍጠር ችያለሁ።" 
-  },
-  bio_p3: { 
-    en: "My goal is to digitalize military systems—bridging the gap between manual operations and automation to improve efficiency, minimize human errors, and save critical operational time.", 
-    am: "ዓላማዬ ወታደራዊ አሰራሮችን ወደ ዲጂታል መቀየር ሲሆን፣ በማኑዋል አሰራር እና በአውቶሜሽን መካከል ያለውን ክፍተት በመድፈን ቅልጥፍናን ለመጨመር፣ የሰው ስህተቶችን ለመቀነስ እና ወሳኝ የሆነውን የስራ ጊዜ ለመቆጠብ ነው።" 
+    en: "I built this system to solve the problems I met during working hours.", 
+    am: "ይህን ሲስተም እንድሠራ ያደረገኝ በሥራ ሰዓት የሚያጋጥሙ ችግሮችን ለመቅረፍ ስል ነው።" 
   },
 
-  proj_patient: { en: "Patient Registration System", am: "የታካሚዎች መመዝገቢያ ሲስተም" },
-  proj_library: { en: "Library Management System", am: "የቤተ-መጻሕፍት አስተዳደር ሲስተም" },
-  proj_ichat: { en: "i-Chat (Online Chatting System)", am: "i-Chat (የኦንላይን መልዕክት መለዋወጫ)" },
-  proj_cloner: { en: "Python Web Cloner (File Structure Copier)", am: "Python Web Cloner (የፋይል መዋቅር ኮፒ ማድረጊያ)" },
-
-  int_malware: { en: "Malware Development & Analysis", am: "ማልዌር ዴቨሎፕመንት እና ትንታኔ" },
-  int_reverse: { en: "Reverse Engineering", am: "ሪቨርስ ኢንጂነሪንግ" },
-  int_spyware: { en: "Spyware Tools & Ethical Hacking", am: "ስፓይዌር እና ኤቲካል ሀኪንግ" },
-  int_automation: { en: "C++, Python & Bash Automation", am: "C++, Python እና Bash አውቶሜሽን" },
+  aboutSys_1: { en: "Records manpower, sales, subsidy and transfer income", am: "የሰው ኃይል፣ የሽያጭ፣ የድጎማ እና የዝውውር ገቢ ይመዘግባል" },
+  aboutSys_2: { en: "Records expenses and refunds", am: "ወጪዎችን እና ተመላሾችን ይመዘግባል" },
+  aboutSys_3: { en: "Manages store stock and orders", am: "የዕቃ ቤት ክምችትን እና ትዕዛዞችን ያስተዳድራል" },
+  aboutSys_4: { en: "Plans the food program", am: "የምግብ ፕሮግራም ያቅዳል" },
+  aboutSys_5: { en: "Audits automatically from the entered data, without anyone's help", am: "በገባው መረጃ ብቻ ያለማንም እገዛ በራሱ ኦዲት ያደርጋል" },
+  aboutSys_6: { en: "Produces a printable audit report", am: "ለህትመት የተዘጋጀ የኦዲት ሪፖርት ያወጣል" },
+  aboutSys_7: { en: "Tracks market price changes", am: "የገበያ ዋጋ ለውጥን ይከታተላል" },
+  aboutSys_8: { en: "Backs up data and shares a view-only copy by QR", am: "መረጃን ባክአፕ ያደርጋል፤ ለተመልካቾች በ QR ያጋራል" },
+  aboutOtherWorks: { en: "View my other works", am: "ሌሎች ሥራዎቼን ለማየት ይንኩ" },
 
   // --- FIX: RECENT ACTIVITY TYPE BADGES (Home.tsx uses item.type.toLowerCase()) ---
   storeitem: { en: "Store Item", am: "የግምጃ ቤት ዕቃ" },
@@ -736,16 +730,13 @@ export const dictionary: Translations = {
 
   // --- ABOUT PAGE ---
   solutionArchitect: { en: "Solution Architect", am: "ሶሉሽን አርክቴክት" },
-  aiEngineerRole: { en: "AI Engineer", am: "የ AI መሐንዲስ" },
+  aiEngineerRole: { en: "AI Prompt Engineer", am: "የ AI ፕሮምፕት መሐንዲስ" },
   tagCyberSecurity: { en: "CYBER SECURITY", am: "የሳይበር ደህንነት" },
-  tagAiMl: { en: "AI & ML", am: "AI እና ML" },
-  tagFullStack: { en: "FULL STACK", am: "ፉል ስታክ" },
   emailLabel: { en: "Email", am: "ኢሜይል" },
   callLabel: { en: "Call / Phone", am: "ስልክ / ጥሪ" },
   smsLabel: { en: "SMS / Message", am: "ኤስኤምኤስ / መልዕክት" },
   locationLabel: { en: "Location", am: "አድራሻ" },
   aboutLocationText: { en: "Ethiopian Air Force, Bishoftu", am: "የኢትዮጵያ አየር ኃይል, ቢሾፍቱ" },
-  systemVersionStable: { en: "System Version 3.0.4 • Stable Build", am: "የሲስተም ስሪት 3.0.4 • የተረጋጋ ግንባታ" },
 
   // --- NOTEBOOK PAGE ---
   filteredTag: { en: "(Filtered)", am: "(ተጣርቷል)" },

@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { Mail, Github, Linkedin, Cpu, Code, ShieldCheck, MapPin, Terminal, Globe, Phone, MessageSquare } from 'lucide-react';
+import { Mail, Github, Linkedin, Cpu, Code, ShieldCheck, MapPin, Terminal, Phone, MessageSquare } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import andualemKoriyaPhoto from '../assets/images/andualem_koriya.png';
 
@@ -9,9 +9,9 @@ const About: React.FC = () => {
 
   return (
     <div className="h-full flex items-center justify-center p-4 overflow-y-auto">
-       <div className="max-w-6xl w-full bg-military-800 rounded-2xl shadow-2xl overflow-hidden border border-military-700 flex flex-col md:flex-row animate-in fade-in slide-in-from-bottom-4 duration-500 my-auto">
+       <div className="max-w-6xl w-full bg-military-800 rounded-2xl shadow-2xl overflow-hidden border border-military-700 flex flex-col xl:flex-row animate-in fade-in slide-in-from-bottom-4 duration-500 my-auto">
            {/* LEFT: VISUAL PROFILE */}
-           <div className="bg-slate-900 md:w-1/3 p-8 flex flex-col items-center justify-center text-center border-b md:border-b-0 md:border-r border-military-700 relative overflow-hidden">
+           <div className="bg-slate-900 xl:w-1/3 p-8 flex flex-col items-center justify-center text-center border-b xl:border-b-0 xl:border-r border-military-700 relative overflow-hidden">
                {/* Background Pattern */}
                <div className="absolute inset-0 opacity-5 bg-[radial-gradient(#d4af37_1px,transparent_1px)] [background-size:16px_16px]"></div>
                
@@ -36,18 +36,16 @@ const About: React.FC = () => {
 
                <div className="flex gap-2 mb-8 flex-wrap justify-center max-w-xs">
                    <span className="bg-blue-900/30 text-blue-400 text-[10px] px-2 py-1 rounded border border-blue-500/30 font-bold">{t('tagCyberSecurity')}</span>
-                   <span className="bg-purple-900/30 text-purple-400 text-[10px] px-2 py-1 rounded border border-purple-500/30 font-bold">{t('tagAiMl')}</span>
-                   <span className="bg-green-900/30 text-green-400 text-[10px] px-2 py-1 rounded border border-green-500/30 font-bold">{t('tagFullStack')}</span>
                </div>
 
                <div className="flex gap-4">
-                   <a href="https://github.com/ANK-369" target="_blank" rel="noopener noreferrer" className="p-3 bg-slate-800 rounded-full text-gray-400 hover:text-white hover:bg-black transition border border-gray-700 hover:border-white"><Github size={20}/></a>
-                   <a href="#" className="p-3 bg-slate-800 rounded-full text-gray-400 hover:text-white hover:bg-blue-600 transition border border-gray-700 hover:border-white"><Linkedin size={20}/></a>
+                   <a href="https://github.com/ANK-369/" target="_blank" rel="noopener noreferrer" aria-label="GitHub" className="p-3 bg-slate-800 rounded-full text-gray-400 hover:text-white hover:bg-black transition border border-gray-700 hover:border-white"><Github size={20}/></a>
+                   <a href="https://www.linkedin.com/in/andualem-koriya-03591a232" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" className="p-3 bg-slate-800 rounded-full text-gray-400 hover:text-white hover:bg-blue-600 transition border border-gray-700 hover:border-white"><Linkedin size={20}/></a>
                </div>
            </div>
 
            {/* RIGHT: INFO DOSSIER */}
-           <div className="md:w-2/3 p-8 md:p-10 bg-military-800 relative flex flex-col overflow-y-auto max-h-[90vh]">
+           <div className="xl:w-2/3 p-8 md:p-10 bg-military-800 relative flex flex-col xl:overflow-y-auto xl:max-h-[90vh]">
                <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
                    <Code size={120} className="text-white"/>
                </div>
@@ -59,31 +57,32 @@ const About: React.FC = () => {
                <div className="space-y-4 text-gray-300 text-sm leading-relaxed mb-8">
                     <p>{t('bio_p1')}</p>
                     <p>{t('bio_p2')}</p>
-                    <p>{t('bio_p3')}</p>
                </div>
 
                <h3 className="text-blue-400 font-bold uppercase tracking-widest text-sm mb-4 flex items-center gap-2 border-b border-gray-700 pb-2">
-                   <Terminal size={16}/> {t('tech_portfolio')}
+                   <Terminal size={16}/> {t('aboutSystemTitle')}
                </h3>
 
-               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-8">
-                    <div className="bg-black/20 p-4 rounded-lg border border-gray-700/50">
-                        <h4 className="text-white font-bold mb-2 flex items-center gap-2"><Globe size={14} className="text-green-400"/> {t('past_projects')}</h4>
-                        <ul className="list-disc list-inside text-xs text-gray-400 space-y-1">
-                            <li>{t('proj_patient')}</li>
-                            <li>{t('proj_library')}</li>
-                            <li>{t('proj_ichat')}</li>
-                            <li>{t('proj_cloner')}</li>
-                        </ul>
-                    </div>
-                    <div className="bg-black/20 p-4 rounded-lg border border-gray-700/50">
-                        <h4 className="text-white font-bold mb-2 flex items-center gap-2"><ShieldCheck size={14} className="text-red-400"/> {t('adv_interests')}</h4>
-                        <ul className="list-disc list-inside text-xs text-gray-400 space-y-1">
-                            <li>{t('int_malware')}</li>
-                            <li>{t('int_reverse')}</li>
-                            <li>{t('int_spyware')}</li>
-                            <li>{t('int_automation')}</li>
-                        </ul>
+               <div className="mb-8">
+                    <ul className="list-disc list-inside text-xs text-gray-300 space-y-2 leading-relaxed">
+                        <li>{t('aboutSys_1')}</li>
+                        <li>{t('aboutSys_2')}</li>
+                        <li>{t('aboutSys_3')}</li>
+                        <li>{t('aboutSys_4')}</li>
+                        <li>{t('aboutSys_5')}</li>
+                        <li>{t('aboutSys_6')}</li>
+                        <li>{t('aboutSys_7')}</li>
+                        <li>{t('aboutSys_8')}</li>
+                    </ul>
+                    <div className="mt-4">
+                        <a
+                          href="https://andualem-koriya.vercel.app/arsenal.html"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center min-h-[40px] text-xs font-bold text-gold-400 hover:text-gold-300 underline underline-offset-4 transition"
+                        >
+                            {t('aboutOtherWorks')}
+                        </a>
                     </div>
                </div>
 
@@ -116,12 +115,6 @@ const About: React.FC = () => {
                            <p className="text-xs text-white truncate">{t('aboutLocationText')}</p>
                        </div>
                    </a>
-               </div>
-               
-               <div className="mt-8 text-center">
-                   <p className="text-[10px] text-gray-400 font-mono uppercase bg-black/40 px-6 py-2 rounded-full border border-gold-500/20 shadow-inner inline-block">
-                       {t('systemVersionStable')}
-                   </p>
                </div>
            </div>
        </div>
