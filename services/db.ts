@@ -734,6 +734,10 @@ export const sanitizeSharedData = (data: AppData): AppData => {
   return sanitized;
 };
 
+export const prepareSharedDatabaseJson = (data: AppData): string => {
+  return JSON.stringify(sanitizeSharedData(data));
+};
+
 const syncCredentialsWithDb = (data: AppData) => {
   const incomingSecret = data.securityCredentials?.secretKey ?? data.secretKey;
   const incomingApiKeyId = data.securityCredentials?.apiKeyId ?? data.apiKeyId;

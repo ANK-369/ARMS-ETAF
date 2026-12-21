@@ -283,47 +283,79 @@ const classifyFetchError = (err: unknown): GitHubLookupErrorCode => {
   return 'READ_ERROR';
 };
 
-const parseGitHubJsonText = (text: string): AppData => JSON.parse(text) as AppData;
+export const parseGitHubJsonText = (text: string): AppData => JSON.parse(text) as AppData;
 
 const fetchFileTextFromGitHub = async (
   owner: string,
   repo: string,
   token: string,
-  filePath: string
+  filePath: string,
+  options?: {
+    ifNoneMatch?: string;
+    cachedSha?: string;
+    shortConditionalTimeout?: boolean;
+  }
 ): Promise<{
   text: string | null;
   sha: string | null;
+  etag: string | null;
+  notModified?: boolean;
   status?: number;
   error: string | null;
   errorCode: GitHubLookupErrorCode | null;
 }> => {
   const url = `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`;
+  const ifNoneMatch = options?.ifNoneMatch || '';
+  const cachedSha = options?.cachedSha || '';
+  const initialTimeoutMs = options?.shortConditionalTimeout ? GITHUB_META_TIMEOUT_MS : GITHUB_CONTENT_TIMEOUT_MS;
+  const headers: Record<string, string> = {
+    'Authorization': `token ${token}`,
+    'Accept': 'application/vnd.github.v3+json'
+  };
+  if (ifNoneMatch) {
+    headers['If-None-Match'] = ifNoneMatch;
+  }
+
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), initialTimeoutMs);
   try {
-    const res = await fetchWithTimeout(
-      url,
-      {
-        headers: {
-          'Authorization': `token ${token}`,
-          'Accept': 'application/vnd.github.v3+json'
-        }
-      },
-      GITHUB_CONTENT_TIMEOUT_MS
-    );
+    const res = await fetch(url, { headers, signal: controller.signal });
+
+    if (res.status === 304) {
+      return {
+        text: null,
+        sha: cachedSha || null,
+        etag: res.headers.get('etag') || ifNoneMatch || null,
+        notModified: true,
+        status: 304,
+        error: null,
+        errorCode: null
+      };
+    }
 
     if (!res.ok) {
       return {
         text: null,
         sha: null,
+        etag: null,
         status: res.status,
         error: res.statusText || `HTTP ${res.status}`,
         errorCode: classifyGitHubStatus(res)
       };
     }
 
+    // 200 OK with body: switch to the 60s content timeout for downloading the body.
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), GITHUB_CONTENT_TIMEOUT_MS);
+
+    const etag = res.headers.get('etag');
     const json = await res.json();
     const sha = typeof json?.sha === 'string' ? json.sha : null;
+    if (cachedSha && sha && sha === cachedSha) {
+      return { text: null, sha, etag, notModified: true, status: res.status, error: null, errorCode: null };
+    }
     if (typeof json?.content === 'string' && json.content.trim().length > 0 && json.encoding !== 'none') {
-      return { text: fromBase64(json.content), sha, status: res.status, error: null, errorCode: null };
+      return { text: fromBase64(json.content), sha, etag, status: res.status, error: null, errorCode: null };
     }
 
     // Large files (> 1 MB): fetch raw content first (works on private repos), fall back to download_url
@@ -340,12 +372,13 @@ const fetchFileTextFromGitHub = async (
     if (rawRes.ok) {
       const rawText = await rawRes.text();
       if (rawText.trim().length > 0) {
-        return { text: rawText, sha, status: rawRes.status, error: null, errorCode: null };
+        return { text: rawText, sha, etag, status: rawRes.status, error: null, errorCode: null };
       }
     } else if (classifyGitHubStatus(rawRes) !== 'NOT_FOUND' && !json?.download_url) {
       return {
         text: null,
         sha,
+        etag,
         status: rawRes.status,
         error: rawRes.statusText || `HTTP ${rawRes.status}`,
         errorCode: classifyGitHubStatus(rawRes)
@@ -357,12 +390,13 @@ const fetchFileTextFromGitHub = async (
       if (dlRes.ok) {
         const dlText = await dlRes.text();
         if (dlText.trim().length > 0) {
-          return { text: dlText, sha, status: dlRes.status, error: null, errorCode: null };
+          return { text: dlText, sha, etag, status: dlRes.status, error: null, errorCode: null };
         }
       } else {
         return {
           text: null,
           sha,
+          etag,
           status: dlRes.status,
           error: dlRes.statusText || `HTTP ${dlRes.status}`,
           errorCode: classifyGitHubStatus(dlRes)
@@ -370,14 +404,60 @@ const fetchFileTextFromGitHub = async (
       }
     }
 
-    return { text: null, sha, error: 'File content could not be read', errorCode: 'READ_ERROR' };
+    return { text: null, sha, etag, error: 'File content could not be read', errorCode: 'READ_ERROR' };
   } catch (err) {
     return {
       text: null,
       sha: null,
+      etag: null,
       error: err instanceof Error ? err.message : String(err),
       errorCode: classifyFetchError(err)
     };
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+export const fetchFileConditionalFromGitHub = async (
+  owner: string,
+  repo: string,
+  token: string,
+  filePath: string,
+  ifNoneMatch?: string,
+  cachedSha?: string
+) => {
+  return fetchFileTextFromGitHub(owner, repo, token, filePath, {
+    ifNoneMatch,
+    cachedSha,
+    shortConditionalTimeout: true
+  });
+};
+
+export const fetchCloudFileLastUpdated = async (
+  owner: string,
+  repo: string,
+  token: string,
+  filePath: string
+): Promise<string | null> => {
+  try {
+    const url = `https://api.github.com/repos/${owner}/${repo}/commits?path=${encodeURIComponent(filePath)}&per_page=1`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'Authorization': `token ${token}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      },
+      GITHUB_META_TIMEOUT_MS
+    );
+    if (!res.ok) return null;
+    const commits = await res.json();
+    if (!Array.isArray(commits) || commits.length === 0) return null;
+    const date = commits[0]?.commit?.committer?.date || commits[0]?.commit?.author?.date;
+    return typeof date === 'string' && date.trim() ? date : null;
+  } catch {
+    return null;
   }
 };
 

@@ -51,6 +51,12 @@ const DataEditor: React.FC = () => {
     if (window.innerWidth < 768) setIsSidebarOpen(false);
   }, [selectedMonth, selectedYear]);
 
+  useEffect(() => {
+    const handleDataRefreshed = () => refreshData();
+    window.addEventListener('arms_data_refreshed', handleDataRefreshed);
+    return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
+  }, []);
+
   if (!data) return <div className="flex h-full items-center justify-center text-gold-500 animate-pulse">{t('loadingDatabase')}</div>;
 
   const COLLECTIONS = [

@@ -2148,10 +2148,12 @@ const Audit: React.FC = () => {
     const refreshAuditDB = () => setData(getDB());
     refreshAuditDB();
     window.addEventListener('arms_readonly_update', refreshAuditDB);
+    window.addEventListener('arms_data_refreshed', refreshAuditDB);
     window.addEventListener('storage', refreshAuditDB);
     window.addEventListener('focus', refreshAuditDB);
     return () => {
       window.removeEventListener('arms_readonly_update', refreshAuditDB);
+      window.removeEventListener('arms_data_refreshed', refreshAuditDB);
       window.removeEventListener('storage', refreshAuditDB);
       window.removeEventListener('focus', refreshAuditDB);
     };

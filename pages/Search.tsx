@@ -117,6 +117,9 @@ const Search: React.FC = () => {
 
   useEffect(() => {
     setData(getDB());
+    const handleDataRefreshed = () => setData(getDB());
+    window.addEventListener('arms_data_refreshed', handleDataRefreshed);
+    return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
   }, []);
 
   // Handle Tab Switch from Navigation and Query Parameter (?tab=...)

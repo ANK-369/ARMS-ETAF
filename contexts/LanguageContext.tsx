@@ -1753,6 +1753,90 @@ export const dictionary: Translations = {
   viewModeExit: {
     en: "Exit",
     am: "ውጣ"
+  },
+  refreshDataFailed: {
+    en: "Could not refresh data",
+    am: "ዳታውን ማዘመን አልተቻለም"
+  },
+  updatedAtLabel: {
+    en: "Updated",
+    am: "ተዘምኗል"
+  },
+  refreshDataTooltip: {
+    en: "Refresh data",
+    am: "ዳታ አዘምን"
+  },
+  backupNowTitle: {
+    en: "Backup Now",
+    am: "ባካፕ አሁን"
+  },
+  restoreNowTitle: {
+    en: "Restore Now",
+    am: "መልስ አሁን"
+  },
+  undoLastRestoreBtn: {
+    en: "Undo last restore",
+    am: "የመጨረሻውን መልስ ቀልብስ"
+  },
+  backupNowExplain: {
+    en: "The data on this device will REPLACE the file on GitHub. Newer data on GitHub will be lost.",
+    am: "በዚህ መሣሪያ ላይ ያለው ዳታ በGitHub ላይ ያለውን ፋይል ይተካል። በGitHub ላይ ያለው አዲስ ዳታ ከዚህ ያነሰ ከሆነ ይጠፋል።"
+  },
+  restoreNowExplain: {
+    en: "The file on GitHub will REPLACE the data on this device. Unsynced changes on this device will be lost.",
+    am: "በGitHub ላይ ያለው ፋይል በዚህ መሣሪያ ላይ ያለውን ዳታ ይተካል። ያልተመሳሰሉ የዚህ መሣሪያ ለውጦች ይጠፋሉ።"
+  },
+  undoLastRestoreExplain: {
+    en: "The copy of this device's data saved before the last restore will REPLACE the current data on this device.",
+    am: "ከመጨረሻው መልስ በፊት የተቀመጠው የዚህ መሣሪያ ዳታ አሁን ያለውን ዳታ ይተካል።"
+  },
+  comparisonCloud: {
+    en: "Cloud",
+    am: "Cloud"
+  },
+  comparisonThisDevice: {
+    en: "This device",
+    am: "ይህ መሣሪያ"
+  },
+  comparisonSavedCopy: {
+    en: "Saved copy",
+    am: "የተቀመጠ ቅጂ"
+  },
+  comparisonRecord: {
+    en: "Records",
+    am: "መዝገብ"
+  },
+  cloudLastUpdated: {
+    en: "Last cloud update",
+    am: "የመጨረሻ Cloud ማሻሻያ"
+  },
+  cloudMetaLoading: {
+    en: "Loading cloud info...",
+    am: "የCloud መረጃ በመጫን ላይ..."
+  },
+  cloudMetaUnavailable: {
+    en: "Could not load cloud info. You can still continue.",
+    am: "የCloud መረጃ ማንበብ አልተቻለም። አሁንም መቀጠል ይችላሉ።"
+  },
+  backupFewerRecordsWarning: {
+    en: "This device has fewer records than Cloud in:",
+    am: "ይህ መሣሪያ ከCloud ያነሱ መዝገቦች አሉት:"
+  },
+  restoreMoreRecordsWarning: {
+    en: "This device has more records than Cloud in:",
+    am: "ይህ መሣሪያ ከCloud የበለጡ መዝገቦች አሉት:"
+  },
+  backupRestoreReadOnlyNote: {
+    en: "Backup and restore are not available in view-only mode.",
+    am: "ባካፕ እና መልስ በማየት ሁነታ ላይ አይገኙም።"
+  },
+  undoRestoreSuccess: {
+    en: "Previous local data restored successfully.",
+    am: "የቀደመው የመሣሪያ ዳታ በተሳካ ሁኔታ ተመልሷል።"
+  },
+  undoRestoreMissing: {
+    en: "No saved pre-restore copy found.",
+    am: "ከመልስ በፊት የተቀመጠ ቅጂ አልተገኘም።"
   }
 };
 

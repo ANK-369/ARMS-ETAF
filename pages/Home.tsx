@@ -1,9 +1,10 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getDB, sanitizeSharedData, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
+import { getDB, prepareSharedDatabaseJson, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
+import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
 import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
 import { 
@@ -13,7 +14,7 @@ import {
   TrendingUp, Users, Wallet, ArrowRight, 
   ShoppingCart, Clock, ShieldCheck, Zap,
   RotateCcw, Package, Activity, X, ChevronRight, AlertTriangle, Scale, Percent, Calendar, Filter,
-  UserPlus, Edit, Trash2, User
+  UserPlus, Edit, Trash2, User, RefreshCw
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
@@ -120,6 +121,7 @@ const Home: React.FC = () => {
   const [activeSecretKeys, setActiveSecretKeys] = useState<string[]>(() => getActiveLookupKeys());
   const activeSecretKeysToken = activeSecretKeys.join('|');
   const [isReadOnlyMode, setIsReadOnlyMode] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
+  const [refreshStatus, setRefreshStatus] = useState(() => getReadOnlyRefreshState());
 
   // Listen for read-only / secret key state changes
   useEffect(() => {
@@ -129,9 +131,16 @@ const Home: React.FC = () => {
       setIsReadOnlyMode(localStorage.getItem('arms_readonly_mode') === 'true');
       setData(getDB());
     };
+    const handleRefreshStatus = () => {
+      setRefreshStatus(getReadOnlyRefreshState());
+    };
 
     window.addEventListener('arms_readonly_update', handleReadonlyUpdate);
-    return () => window.removeEventListener('arms_readonly_update', handleReadonlyUpdate);
+    window.addEventListener(READONLY_REFRESH_STATUS_EVENT, handleRefreshStatus);
+    return () => {
+      window.removeEventListener('arms_readonly_update', handleReadonlyUpdate);
+      window.removeEventListener(READONLY_REFRESH_STATUS_EVENT, handleRefreshStatus);
+    };
   }, []);
 
   useEffect(() => {
@@ -416,7 +425,7 @@ const Home: React.FC = () => {
             if (error) {
               setFileError(error);
             } else if (fetchedData) {
-              localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(fetchedData)));
+              localStorage.setItem('arms_shared_database', prepareSharedDatabaseJson(fetchedData));
               localStorage.setItem('arms_readonly_mode', 'true');
               localStorage.setItem('arms_readonly_file_path', targetPath);
               if (isGuest) {
@@ -496,7 +505,7 @@ const Home: React.FC = () => {
       if (error) {
         setFileError(error);
       } else if (fetchedData) {
-        localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(fetchedData)));
+        localStorage.setItem('arms_shared_database', prepareSharedDatabaseJson(fetchedData));
         localStorage.setItem('arms_readonly_mode', 'true');
         localStorage.setItem('arms_readonly_file_path', filePath);
         
@@ -1461,9 +1470,31 @@ const Home: React.FC = () => {
 
       {/* FILTER BAR */}
       <div className="bg-military-900 p-4 rounded-xl border border-military-700 flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between shadow-lg min-w-0">
-          <div className="flex items-center gap-2 text-gold-500 shrink-0">
-              <Filter size={20} />
-              <span className="font-bold text-sm uppercase tracking-wide">{t('filters')}</span>
+          <div className="flex flex-wrap items-center justify-between lg:justify-start gap-2 w-full lg:w-auto shrink-0">
+              <div className="flex items-center gap-2 text-gold-500">
+                  <Filter size={20} />
+                  <span className="font-bold text-sm uppercase tracking-wide">{t('filters')}</span>
+              </div>
+              {isReadOnlyMode && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-gray-400 font-mono">
+                      <span>
+                          {t('updatedAtLabel')}:{' '}
+                          {refreshStatus.lastCheckedAt
+                            ? new Date(refreshStatus.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+                            : '--:--'}
+                      </span>
+                      <button
+                          type="button"
+                          onClick={() => void refreshReadOnlyData({ manual: true })}
+                          disabled={refreshStatus.isManualRefreshing}
+                          title={t('refreshDataTooltip')}
+                          aria-label={t('refreshDataTooltip')}
+                          className="p-1 rounded hover:bg-military-800 text-gray-400 hover:text-gold-500 transition disabled:opacity-60 cursor-pointer"
+                      >
+                          <RefreshCw size={13} className={refreshStatus.isManualRefreshing ? 'animate-spin' : ''} />
+                      </button>
+                  </div>
+              )}
           </div>
           <div className="flex flex-col sm:flex-row sm:flex-wrap md:flex-row lg:flex-nowrap gap-3 w-full lg:w-auto items-stretch lg:items-end min-w-0">
               <div className="flex gap-3 w-full sm:w-auto md:w-full md:flex-1 lg:w-auto min-w-0">

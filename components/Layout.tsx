@@ -12,6 +12,12 @@ import ConfirmDialog from './ConfirmDialog';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useSidebar } from '../contexts/SidebarContext';
 import etafLogo from '../assets/images/etaf_logo.png';
+import {
+  getReadOnlyRefreshState,
+  resetReadOnlyRefreshState,
+  startReadOnlyAutoRefresh,
+  READONLY_REFRESH_STATUS_EVENT
+} from '../services/readOnlyAutoRefresh';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -39,6 +45,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {}, isDanger: false });
 
   const [isReadOnly, setIsReadOnly] = useState(false);
+  const [refreshAuthError, setRefreshAuthError] = useState<boolean>(() => getReadOnlyRefreshState().authError);
 
   useEffect(() => {
     const checkReadOnly = () => {
@@ -53,9 +60,29 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
     };
   }, []);
 
+  useEffect(() => {
+    const syncRefreshStatus = () => {
+      setRefreshAuthError(getReadOnlyRefreshState().authError);
+    };
+    syncRefreshStatus();
+    window.addEventListener(READONLY_REFRESH_STATUS_EVENT, syncRefreshStatus);
+    return () => {
+      window.removeEventListener(READONLY_REFRESH_STATUS_EVENT, syncRefreshStatus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isReadOnly) {
+      setRefreshAuthError(false);
+      return;
+    }
+    return startReadOnlyAutoRefresh();
+  }, [isReadOnly]);
+
   const pageContentRef = useRef<HTMLDivElement>(null);
 
   const handleExitReadOnly = () => {
+    resetReadOnlyRefreshState();
     localStorage.removeItem('arms_readonly_mode');
     localStorage.removeItem('arms_readonly_secret_key');
     localStorage.removeItem('arms_readonly_key_path');
@@ -532,24 +559,31 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
         {/* Page Content Area */}
         <div className="flex-1 overflow-auto p-4 md:p-8 scrollbar-thin scrollbar-thumb-military-700 scrollbar-track-transparent flex flex-col">
              <div ref={pageContentRef} className="flex-1 max-w-7xl mx-auto w-full animate-in fade-in slide-in-from-bottom-2 duration-300">
-                 {isReadOnly && (
-                     <div className="mb-3 bg-amber-950/40 border border-amber-600/40 rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 text-amber-200 shadow-[0_0_15px_rgba(217,119,6,0.15)] shrink-0 animate-in fade-in slide-in-from-top-1">
-                         <div className="flex items-center gap-2 min-w-0">
-                             <div className="bg-amber-600/20 p-1 rounded text-amber-400 shrink-0">
-                                 <Activity size={16} className="animate-pulse" />
-                             </div>
-                             <h4 className="font-bold text-xs sm:text-sm tracking-wide truncate">
-                                 {t('viewModeOn')}
-                             </h4>
-                         </div>
-                         <button 
-                             onClick={handleExitReadOnly}
-                             className="px-3 py-1 bg-amber-600 hover:bg-amber-500 text-black text-xs font-bold rounded-md transition active:scale-95 shrink-0 cursor-pointer"
-                         >
-                             {t('viewModeExit')}
-                         </button>
-                     </div>
-                 )}
+                  {isReadOnly && (
+                      <div className="mb-3 shrink-0 animate-in fade-in slide-in-from-top-1">
+                          <div className="bg-amber-950/40 border border-amber-600/40 rounded-lg px-3 py-1.5 flex items-center justify-between gap-2 text-amber-200 shadow-[0_0_15px_rgba(217,119,6,0.15)]">
+                              <div className="flex items-center gap-2 min-w-0">
+                                  <div className="bg-amber-600/20 p-1 rounded text-amber-400 shrink-0">
+                                      <Activity size={16} className="animate-pulse" />
+                                  </div>
+                                  <h4 className="font-bold text-xs sm:text-sm tracking-wide truncate">
+                                      {t('viewModeOn')}
+                                  </h4>
+                              </div>
+                              <button 
+                                  onClick={handleExitReadOnly}
+                                  className="px-3 py-1 bg-amber-600 hover:bg-amber-500 text-black text-xs font-bold rounded-md transition active:scale-95 shrink-0 cursor-pointer"
+                              >
+                                  {t('viewModeExit')}
+                              </button>
+                          </div>
+                          {refreshAuthError && (
+                              <p className="mt-1 px-1 text-[11px] text-amber-400/90">
+                                  {t('refreshDataFailed')}
+                              </p>
+                          )}
+                      </div>
+                  )}
                  {children}
              </div>
              

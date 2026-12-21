@@ -40,6 +40,12 @@ const Notebook: React.FC = () => {
 
   useEffect(() => { refreshNotes(); }, [forceUpdate, selectedMonth, selectedYear]);
 
+  useEffect(() => {
+    const handleDataRefreshed = () => setForceUpdate(prev => prev + 1);
+    window.addEventListener('arms_data_refreshed', handleDataRefreshed);
+    return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
+  }, []);
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title || !form.content) return;

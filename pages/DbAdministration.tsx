@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, createDefaultMealPlanner, normalizeAccessKeyHistory } from '../services/db';
-import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub } from '../services/githubService';
+import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub, fetchFileConditionalFromGitHub, parseGitHubJsonText, fetchCloudFileLastUpdated } from '../services/githubService';
 import { downloadFile, parseImportFile } from '../services/dataTransfer';
 import { generateAccessKey, decodeAccessKey, isAccessKey, getShareId } from '../services/accessKey';
 import { getOwnGeminiApiKey } from '../services/geminiService';
@@ -18,6 +18,48 @@ import {
 
 const VIEWER_TOKEN_DEVICE_KEY = 'arms_viewer_token_device';
 const FULL_KEY_VAULT_KEY = 'arms_access_key_full_history';
+const PRE_RESTORE_COPY_KEY = 'arms_pre_restore_copy';
+
+type ComparisonCollectionKey = 'manpower' | 'expenses' | 'incomeItems' | 'subsidies' | 'refunds' | 'storeItems';
+type ComparisonCounts = Record<ComparisonCollectionKey, number>;
+
+const COMPARISON_COLLECTIONS: Array<{ key: ComparisonCollectionKey; labelKey: string }> = [
+    { key: 'manpower', labelKey: 'db_manpower' },
+    { key: 'expenses', labelKey: 'db_expenses' },
+    { key: 'incomeItems', labelKey: 'db_incomeItems' },
+    { key: 'subsidies', labelKey: 'db_subsidies' },
+    { key: 'refunds', labelKey: 'db_refunds' },
+    { key: 'storeItems', labelKey: 'db_storeItems' },
+];
+
+const getCollectionCounts = (db: Partial<AppData> | null | undefined): ComparisonCounts => ({
+    manpower: Array.isArray(db?.manpower) ? db.manpower.length : 0,
+    expenses: Array.isArray(db?.expenses) ? db.expenses.length : 0,
+    incomeItems: Array.isArray(db?.incomeItems) ? db.incomeItems.length : 0,
+    subsidies: Array.isArray(db?.subsidies) ? db.subsidies.length : 0,
+    refunds: Array.isArray(db?.refunds) ? db.refunds.length : 0,
+    storeItems: Array.isArray(db?.storeItems) ? db.storeItems.length : 0,
+});
+
+interface PreRestoreCopy {
+    savedAt: string;
+    data: AppData;
+}
+
+const readPreRestoreCopy = (): PreRestoreCopy | null => {
+    try {
+        const raw = localStorage.getItem(PRE_RESTORE_COPY_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') return null;
+        return {
+            savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+            data: parsed.data as AppData,
+        };
+    } catch {
+        return null;
+    }
+};
 
 const readFullKeyVault = (): Record<string, string> => {
     try {
@@ -225,14 +267,28 @@ const DbAdministration: React.FC = () => {
     const [showFactoryResetConfirm, setShowFactoryResetConfirm] = useState(false);
 
     // Danger Zone Credential Verification Modal States
-    type DangerZoneAction = 'wipe' | 'freshStart' | 'factoryReset';
+    type DangerZoneAction = 'wipe' | 'freshStart' | 'factoryReset' | 'backupNow' | 'restoreNow' | 'undoRestore';
     const [dangerAuthAction, setDangerAuthAction] = useState<DangerZoneAction | null>(null);
     const [dangerAuthUsername, setDangerAuthUsername] = useState('');
     const [dangerAuthPassword, setDangerAuthPassword] = useState('');
     const [dangerAuthError, setDangerAuthError] = useState('');
     const [dangerAuthLoading, setDangerAuthLoading] = useState(false);
 
+    const [isReadOnlyView, setIsReadOnlyView] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
+    const [preRestoreCopy, setPreRestoreCopy] = useState<PreRestoreCopy | null>(() => readPreRestoreCopy());
+
+    const [cloudCompareLoading, setCloudCompareLoading] = useState(false);
+    const [cloudCompareError, setCloudCompareError] = useState(false);
+    const [cloudCompareCounts, setCloudCompareCounts] = useState<ComparisonCounts | null>(null);
+    const [cloudLastUpdated, setCloudLastUpdated] = useState<string | null>(null);
+    const [modalTargetPath, setModalTargetPath] = useState<string>('');
+    const [modalPathDiffers, setModalPathDiffers] = useState<boolean>(false);
+    const cloudCompareReqIdRef = React.useRef(0);
+
     const openDangerAuthModal = (action: DangerZoneAction) => {
+        if ((action === 'backupNow' || action === 'restoreNow' || action === 'undoRestore') && localStorage.getItem('arms_readonly_mode') === 'true') {
+            return;
+        }
         setShowWipeConfirm(false);
         setShowFreshStartConfirm(false);
         setShowFactoryResetConfirm(false);
@@ -240,15 +296,78 @@ const DbAdministration: React.FC = () => {
         setDangerAuthPassword('');
         setDangerAuthError('');
         setDangerAuthLoading(false);
+        setCloudCompareLoading(false);
+        setCloudCompareError(false);
+        setCloudCompareCounts(null);
+        setCloudLastUpdated(null);
+        setModalTargetPath('');
+        setModalPathDiffers(false);
+
+        const reqId = ++cloudCompareReqIdRef.current;
         setDangerAuthAction(action);
+
+        if (action === 'backupNow' || action === 'restoreNow') {
+            // Match the exact final target path that handleBackupNow / handleSyncNow use (including path reconnection).
+            const effectiveTargetPath = (pathInput || ghConfig.path || '').trim();
+            const configuredPath = (ghConfig.path || '').trim();
+            const differs = Boolean(effectiveTargetPath) && effectiveTargetPath !== configuredPath;
+            setModalTargetPath(effectiveTargetPath);
+            setModalPathDiffers(differs);
+
+            if (!ghConfig.owner?.trim() || !ghConfig.repo?.trim() || !ghConfig.token?.trim() || !effectiveTargetPath) {
+                setCloudCompareError(true);
+                return;
+            }
+
+            setCloudCompareLoading(true);
+            void (async () => {
+                try {
+                    const [fileRes, updatedAt] = await Promise.all([
+                        fetchFileConditionalFromGitHub(ghConfig.owner.trim(), ghConfig.repo.trim(), ghConfig.token.trim(), effectiveTargetPath),
+                        fetchCloudFileLastUpdated(ghConfig.owner.trim(), ghConfig.repo.trim(), ghConfig.token.trim(), effectiveTargetPath),
+                    ]);
+                    if (reqId !== cloudCompareReqIdRef.current) return;
+                    setCloudLastUpdated(updatedAt);
+                    if (fileRes.error || fileRes.text === null) {
+                        setCloudCompareError(true);
+                        return;
+                    }
+                    const parsed = parseGitHubJsonText(fileRes.text);
+                    setCloudCompareCounts(getCollectionCounts(parsed));
+                } catch {
+                    if (reqId !== cloudCompareReqIdRef.current) return;
+                    setCloudCompareError(true);
+                } finally {
+                    if (reqId === cloudCompareReqIdRef.current) {
+                        setCloudCompareLoading(false);
+                    }
+                }
+            })();
+        } else if (action === 'undoRestore') {
+            const copy = readPreRestoreCopy();
+            setPreRestoreCopy(copy);
+            if (copy) {
+                setCloudCompareCounts(getCollectionCounts(copy.data));
+                setCloudLastUpdated(copy.savedAt || null);
+            } else {
+                setCloudCompareError(true);
+            }
+        }
     };
 
     const closeDangerAuthModal = () => {
+        cloudCompareReqIdRef.current += 1;
         setDangerAuthAction(null);
         setDangerAuthUsername('');
         setDangerAuthPassword('');
         setDangerAuthError('');
         setDangerAuthLoading(false);
+        setCloudCompareLoading(false);
+        setCloudCompareError(false);
+        setCloudCompareCounts(null);
+        setCloudLastUpdated(null);
+        setModalTargetPath('');
+        setModalPathDiffers(false);
     };
 
     const handleDangerAuthSubmit = async (e: React.FormEvent) => {
@@ -303,6 +422,12 @@ const DbAdministration: React.FC = () => {
                 await executeFreshStart();
             } else if (actionToRun === 'factoryReset') {
                 await executeFactoryReset();
+            } else if (actionToRun === 'backupNow') {
+                await handleBackupNow();
+            } else if (actionToRun === 'restoreNow') {
+                await handleSyncNow();
+            } else if (actionToRun === 'undoRestore') {
+                handleUndoLastRestore();
             }
         } catch (err) {
             console.error("Danger zone credential verification failed:", err);
@@ -312,7 +437,21 @@ const DbAdministration: React.FC = () => {
     };
 
     useEffect(() => {
+        const syncReadOnlyFlag = () => {
+            setIsReadOnlyView(localStorage.getItem('arms_readonly_mode') === 'true');
+        };
+        window.addEventListener('arms_readonly_update', syncReadOnlyFlag);
+        window.addEventListener('storage', syncReadOnlyFlag);
+        return () => {
+            window.removeEventListener('arms_readonly_update', syncReadOnlyFlag);
+            window.removeEventListener('storage', syncReadOnlyFlag);
+        };
+    }, []);
+
+    useEffect(() => {
         const isReadOnlyMode = localStorage.getItem('arms_readonly_mode') === 'true';
+        setIsReadOnlyView(isReadOnlyMode);
+        setPreRestoreCopy(readPreRestoreCopy());
         const activeViewKey = sessionStorage.getItem('arms_session_secret_key') || localStorage.getItem('arms_readonly_secret_key') || '';
         setViewOnlyKey(activeViewKey);
 
@@ -1072,6 +1211,7 @@ const DbAdministration: React.FC = () => {
     };
 
     const handleSyncNow = async () => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return;
         setGhLoading(true);
         let targetPath = pathInput;
         if (pathInput !== ghConfig.path) {
@@ -1080,6 +1220,16 @@ const DbAdministration: React.FC = () => {
         }
         const { data, error } = await fetchFromGitHub(targetPath, true);
         if (data) {
+            try {
+                const copy: PreRestoreCopy = {
+                    savedAt: new Date().toISOString(),
+                    data: getDB(),
+                };
+                localStorage.setItem(PRE_RESTORE_COPY_KEY, JSON.stringify(copy));
+                setPreRestoreCopy(copy);
+            } catch {
+                // Ignore localStorage quota failures so restore can still complete
+            }
             const dbToSave = prepareIncomingMasterDB(data, false);
             saveDB(dbToSave, true, true); 
             setMsg(t('restoreSuccess'));
@@ -1094,6 +1244,7 @@ const DbAdministration: React.FC = () => {
     };
 
     const handleBackupNow = async () => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return;
         setGhLoading(true);
         if (pathInput !== ghConfig.path) {
             await handleVerifyAndConnectPath(pathInput);
@@ -1112,6 +1263,22 @@ const DbAdministration: React.FC = () => {
         }
         setGhLoading(false);
         setTimeout(() => setMsg(''), 3000);
+    };
+
+    const handleUndoLastRestore = () => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return;
+        const copy = readPreRestoreCopy();
+        if (!copy) {
+            setMsg(t('undoRestoreMissing'));
+            setError(true);
+            setTimeout(() => setMsg(''), 4000);
+            return;
+        }
+        const dbToSave = prepareIncomingMasterDB(copy.data, false);
+        saveDB(dbToSave, true, true);
+        setMsg(t('undoRestoreSuccess'));
+        setError(false);
+        setTimeout(() => window.location.reload(), 1500);
     };
 
     const executeFreshStart = async () => {
@@ -1377,21 +1544,32 @@ const DbAdministration: React.FC = () => {
                         </div>
                         <div className="flex flex-col sm:flex-row flex-wrap gap-2 sm:gap-4 relative z-10 w-full">
                             <button onClick={saveGhConfig} className="bg-slate-800 hover:bg-slate-700 border border-gray-600 text-white font-bold py-2 px-4 md:py-3 md:px-6 rounded-lg transition shadow-lg text-xs md:text-sm">{t('save')}</button>
-                            <button onClick={handleBackupNow} disabled={ghLoading || !ghConfig.enabled} className="bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 px-4 md:py-3 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 text-xs md:text-sm">
+                            <button onClick={() => openDangerAuthModal('backupNow')} disabled={ghLoading || !ghConfig.enabled || isReadOnlyView} className="bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 px-4 md:py-3 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 text-xs md:text-sm">
                                 {ghLoading ? <RefreshCw className="animate-spin" size={16}/> : <Upload size={16}/>}
                                 {t('backup')} {t('nowLabel')}
                             </button>
-                            <button onClick={handleSyncNow} disabled={ghLoading || !ghConfig.enabled} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 md:py-3 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 text-xs md:text-sm">
+                            <button onClick={() => openDangerAuthModal('restoreNow')} disabled={ghLoading || !ghConfig.enabled || isReadOnlyView} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 md:py-3 md:px-6 rounded-lg transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 text-xs md:text-sm">
                                 {ghLoading ? <RefreshCw className="animate-spin" size={16}/> : <Download size={16}/>}
                                 {t('restore')} {t('nowLabel')}
                             </button>
+                            {preRestoreCopy && (
+                                <button onClick={() => openDangerAuthModal('undoRestore')} disabled={ghLoading || isReadOnlyView} className="bg-amber-700 hover:bg-amber-600 text-white font-bold py-2 px-4 md:py-3 md:px-5 rounded-lg transition shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 text-xs md:text-sm">
+                                    <RefreshCw size={14}/>
+                                    {t('undoLastRestoreBtn')}
+                                </button>
+                            )}
                         </div>
+                        {isReadOnlyView && (
+                            <p className="mt-2 text-xs text-amber-400/90 relative z-10">
+                                {t('backupRestoreReadOnlyNote')}
+                            </p>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                         <div className="bg-military-800 p-8 rounded-2xl border-l-8 border-green-500 shadow-2xl flex flex-col hover:bg-military-700 transition group">
                             <div className="flex items-center gap-4 mb-4">
-                                <div className="h-14 w-14 bg-green-900/50 rounded-full flex items-center justify-center text-green-400 group-hover:scale-110 transition"><Download size={28}/></div>
+                                <div className="h-14 w-14 bg-green-900/50 rounded-full flex items-center justify-center text-green-400 group-hover:scale-110 transition"><Upload size={28}/></div>
                                 <div>
                                      <h4 className="text-2xl font-bold text-white">{t('systemBackup')}</h4>
                                      <p className="text-xs text-green-400 font-bold uppercase tracking-wider">{t('safeZone')}</p>
@@ -1399,13 +1577,13 @@ const DbAdministration: React.FC = () => {
                             </div>
                             <p className="text-gray-400 text-sm mb-8 flex-1 leading-relaxed">{t('backupDesc')}</p>
                             <button onClick={handleBackup} className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 md:py-4 rounded-lg transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm">
-                                <Download size={18}/> {t('downloadBackup')}
+                                <Upload size={18}/> {t('downloadBackup')}
                             </button>
                         </div>
 
                         <div className="bg-military-800 p-8 rounded-2xl border-l-8 border-blue-500 shadow-2xl flex flex-col hover:bg-military-700 transition group">
                             <div className="flex items-center gap-4 mb-4">
-                                <div className="h-14 w-14 bg-blue-900/50 rounded-full flex items-center justify-center text-blue-400 group-hover:scale-110 transition"><Upload size={28}/></div>
+                                <div className="h-14 w-14 bg-blue-900/50 rounded-full flex items-center justify-center text-blue-400 group-hover:scale-110 transition"><Download size={28}/></div>
                                 <div>
                                      <h4 className="text-2xl font-bold text-white">{t('restoreData')}</h4>
                                      <p className="text-xs text-blue-400 font-bold uppercase tracking-wider">{t('overwriteMode')}</p>
@@ -1413,7 +1591,7 @@ const DbAdministration: React.FC = () => {
                             </div>
                             <p className="text-gray-400 text-sm mb-8 flex-1 leading-relaxed">{t('restoreDesc')}</p>
                             <label className="w-full block bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 md:py-4 rounded-lg text-center cursor-pointer transition shadow-lg flex items-center justify-center gap-2 text-xs md:text-sm">
-                                <Upload size={18}/> {t('selectBackup')}
+                                <Download size={18}/> {t('selectBackup')}
                                 <input type="file" accept=".json" className="hidden" onChange={handleRestoreChange} />
                             </label>
                         </div>
@@ -2020,9 +2198,43 @@ const DbAdministration: React.FC = () => {
             />
 
             {/* Danger Zone Credential Confirmation Popup Modal */}
-            {dangerAuthAction && (
+            {dangerAuthAction && (() => {
+              const isDataTransferAction = dangerAuthAction === 'backupNow' || dangerAuthAction === 'restoreNow' || dangerAuthAction === 'undoRestore';
+              const isCloudAction = dangerAuthAction === 'backupNow' || dangerAuthAction === 'restoreNow';
+              const localCounts = isDataTransferAction ? getCollectionCounts(getDB()) : null;
+              const diffWarnings = (() => {
+                if (!isCloudAction || !cloudCompareCounts || !localCounts) return [];
+                return COMPARISON_COLLECTIONS.filter(({ key }) =>
+                  dangerAuthAction === 'backupNow'
+                    ? localCounts[key] < cloudCompareCounts[key]
+                    : localCounts[key] > cloudCompareCounts[key]
+                ).map(({ key, labelKey }) => `${t(labelKey)} (${t('comparisonThisDevice')}: ${localCounts[key]}, ${t('comparisonCloud')}: ${cloudCompareCounts[key]})`);
+              })();
+
+              const modalTitle =
+                dangerAuthAction === 'backupNow'
+                  ? t('backupNowTitle')
+                  : dangerAuthAction === 'restoreNow'
+                    ? t('restoreNowTitle')
+                    : dangerAuthAction === 'undoRestore'
+                      ? t('undoLastRestoreBtn')
+                      : t('dangerZoneAuthTitle');
+
+              const modalDesc =
+                dangerAuthAction === 'backupNow'
+                  ? t('backupNowExplain')
+                  : dangerAuthAction === 'restoreNow'
+                    ? t('restoreNowExplain')
+                    : dangerAuthAction === 'undoRestore'
+                      ? t('undoLastRestoreExplain')
+                      : t('dangerZoneAuthDesc');
+
+              const isConfirmDisabled =
+                dangerAuthLoading || (isDataTransferAction && (!dangerAuthUsername.trim() || !dangerAuthPassword));
+
+              return (
               <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200 arms-modal-backdrop">
-                <div className="bg-slate-950 border border-red-500/40 rounded-2xl max-w-md w-full p-6 shadow-[0_0_50px_rgba(220,38,38,0.2)] relative arms-modal-panel overflow-y-auto">
+                <div className="bg-slate-950 border border-red-500/40 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-[0_0_50px_rgba(220,38,38,0.2)] relative arms-modal-panel max-h-[90vh] overflow-y-auto">
                   <button
                     type="button"
                     onClick={closeDangerAuthModal}
@@ -2031,19 +2243,89 @@ const DbAdministration: React.FC = () => {
                     <X size={18} />
                   </button>
 
-                  <div className="flex flex-col items-center text-center space-y-4 mb-6">
+                  <div className="flex flex-col items-center text-center space-y-3 mb-4">
                     <div className="p-3 bg-red-500/10 rounded-full border border-red-500/30 text-red-400">
-                      <Lock size={28} />
+                      <Lock size={26} />
                     </div>
-                    <div>
+                    <div className="w-full">
                       <h3 className="text-lg font-black text-gold-400 tracking-wider uppercase">
-                        {t('dangerZoneAuthTitle')}
+                        {modalTitle}
                       </h3>
-                      <p className="text-[11px] text-gray-400 mt-1 leading-normal">
-                        {t('dangerZoneAuthDesc')}
+                      {isCloudAction && modalPathDiffers && modalTargetPath && (
+                        <p className="mt-1 text-[11px] font-mono text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg px-2 py-1 break-all">
+                          {modalTargetPath}
+                        </p>
+                      )}
+                      <p className="text-xs text-gray-300 mt-1.5 leading-relaxed">
+                        {modalDesc}
                       </p>
                     </div>
                   </div>
+
+                  {isDataTransferAction && (
+                    <div className="mb-4 space-y-2.5">
+                      {cloudCompareLoading ? (
+                        <div className="flex items-center justify-center gap-2 text-xs text-gray-400 bg-slate-900/70 border border-white/10 rounded-xl py-3">
+                          <RefreshCw className="animate-spin" size={14} />
+                          <span>{t('cloudMetaLoading')}</span>
+                        </div>
+                      ) : (
+                        <>
+                          {cloudCompareError && (
+                            <p className="text-[11px] text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3 py-2">
+                              {t('cloudMetaUnavailable')}
+                            </p>
+                          )}
+                          <div className="overflow-hidden rounded-xl border border-white/10 bg-slate-900/60">
+                            <table className="w-full text-[11px] sm:text-xs text-left">
+                              <thead className="bg-slate-900 text-gray-400 uppercase text-[10px]">
+                                <tr>
+                                  <th className="px-2.5 py-2 font-bold">{t('comparisonRecord')}</th>
+                                  <th className="px-2.5 py-2 font-bold text-center">
+                                    {dangerAuthAction === 'undoRestore' ? t('comparisonSavedCopy') : t('comparisonCloud')}
+                                  </th>
+                                  <th className="px-2.5 py-2 font-bold text-center">{t('comparisonThisDevice')}</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-white/5 text-gray-200">
+                                {COMPARISON_COLLECTIONS.map(({ key, labelKey }) => {
+                                  const remoteVal = cloudCompareCounts ? cloudCompareCounts[key] : null;
+                                  const localVal = localCounts ? localCounts[key] : 0;
+                                  const isWarnRow =
+                                    isCloudAction && remoteVal !== null && (
+                                      dangerAuthAction === 'backupNow' ? localVal < remoteVal : localVal > remoteVal
+                                    );
+                                  return (
+                                    <tr key={key} className={isWarnRow ? 'bg-red-950/25 text-red-200' : ''}>
+                                      <td className="px-2.5 py-1.5 font-medium">{t(labelKey)}</td>
+                                      <td className="px-2.5 py-1.5 text-center font-mono">{remoteVal !== null ? remoteVal : '—'}</td>
+                                      <td className="px-2.5 py-1.5 text-center font-mono">{localVal}</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                          {cloudLastUpdated && (
+                            <p className="text-[11px] text-gray-400 text-center font-mono">
+                              {t('cloudLastUpdated')}: {new Date(cloudLastUpdated).toLocaleString()}
+                            </p>
+                          )}
+                          {diffWarnings.length > 0 && (
+                            <div className="text-[11px] text-red-300 bg-red-950/40 border border-red-500/40 rounded-xl px-3 py-2 flex items-start gap-2">
+                              <AlertTriangle size={14} className="shrink-0 mt-0.5 text-red-400" />
+                              <div>
+                                <span className="font-bold">
+                                  {dangerAuthAction === 'backupNow' ? t('backupFewerRecordsWarning') : t('restoreMoreRecordsWarning')}
+                                </span>{' '}
+                                <span>{diffWarnings.join(', ')}</span>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   <form onSubmit={handleDangerAuthSubmit} className="space-y-4">
                     <div>
@@ -2086,14 +2368,14 @@ const DbAdministration: React.FC = () => {
                       <button
                         type="button"
                         onClick={closeDangerAuthModal}
-                        className="py-2.5 bg-slate-900 hover:bg-slate-800 text-gray-300 hover:text-white rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer uppercase tracking-wider"
+                        className="py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition border border-white/30 cursor-pointer uppercase tracking-wider"
                       >
                         {t('cancel')}
                       </button>
 
                       <button
                         type="submit"
-                        disabled={dangerAuthLoading}
+                        disabled={isConfirmDisabled}
                         className="py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 uppercase tracking-wider border border-red-500"
                       >
                         {dangerAuthLoading ? <RefreshCw className="animate-spin" size={14} /> : t('confirm')}
@@ -2102,7 +2384,8 @@ const DbAdministration: React.FC = () => {
                   </form>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* Credential Proving Popup Modal */}
             {showProvingModal && (

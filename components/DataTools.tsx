@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { Download, Upload, AlertTriangle, CheckCircle } from 'lucide-react';
+import { Upload, Download, AlertTriangle, CheckCircle } from 'lucide-react';
 import { downloadFile, generateCSV, generateHTMLDoc, parseImportFile, mergeData } from '../services/dataTransfer';
 import { AppData } from '../types';
 import CustomSelect from './CustomSelect';
@@ -131,13 +131,13 @@ const DataTools: React.FC<Props> = ({ data, sectionName, dbKey, onImportSuccess 
         className="flex-1 md:flex-none flex items-center justify-center gap-1 md:gap-2 bg-military-800 hover:bg-gold-500 hover:text-black text-gold-500 px-2 py-2 md:px-3 md:py-2.5 rounded transition text-[10px] md:text-xs font-bold border border-gold-500/30 h-10 md:h-[46px] whitespace-nowrap min-w-0"
         title={t('export')}
       >
-        <Download size={14} className="shrink-0" />
+        <Upload size={14} className="shrink-0" />
         <span className="truncate">{t('export')}</span>
       </button>
 
       {/* Import Button */}
       <label className="flex-1 md:flex-none flex items-center justify-center gap-1 md:gap-2 bg-blue-900/30 hover:bg-blue-600 hover:text-white text-blue-400 px-2 py-2 md:px-3 md:py-2.5 rounded transition text-[10px] md:text-xs font-bold border border-blue-500/30 cursor-pointer h-10 md:h-[46px] whitespace-nowrap min-w-0">
-        <Upload size={14} className="shrink-0" />
+        <Download size={14} className="shrink-0" />
         <span className="truncate">{t('import')}</span>
         <input 
             type="file" 

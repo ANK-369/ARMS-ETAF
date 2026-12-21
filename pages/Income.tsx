@@ -24,6 +24,12 @@ const Income: React.FC = () => {
   const { t, language } = useLanguage();
   const { month: selectedMonth, year: selectedYear } = useDate();
 
+  React.useEffect(() => {
+    const handleDataRefreshed = () => setForceUpdate(prev => prev + 1);
+    window.addEventListener('arms_data_refreshed', handleDataRefreshed);
+    return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
+  }, []);
+
   // Read deep link 'tab' query parameter (e.g. #/income?tab=manpower)
   React.useEffect(() => {
     const params = new URLSearchParams(location.search);

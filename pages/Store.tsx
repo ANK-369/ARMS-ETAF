@@ -228,10 +228,15 @@ const Store: React.FC = () => {
     const syncReadOnly = () => {
       setIsReadOnly(localStorage.getItem('arms_readonly_mode') === 'true');
     };
+    const handleDataRefreshed = () => {
+      setForceUpdate(prev => prev + 1);
+    };
     window.addEventListener('arms_readonly_update', syncReadOnly);
+    window.addEventListener('arms_data_refreshed', handleDataRefreshed);
     window.addEventListener('storage', syncReadOnly);
     return () => {
       window.removeEventListener('arms_readonly_update', syncReadOnly);
+      window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
       window.removeEventListener('storage', syncReadOnly);
     };
   }, []);

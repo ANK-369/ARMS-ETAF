@@ -24,6 +24,12 @@ const Expenditure: React.FC = () => {
   const { t, language } = useLanguage();
   const { month: selectedMonth, year: selectedYear } = useDate();
 
+  React.useEffect(() => {
+    const handleDataRefreshed = () => setForceUpdate(prev => prev + 1);
+    window.addEventListener('arms_data_refreshed', handleDataRefreshed);
+    return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
+  }, []);
+
   const dbSnapshot = getDB();
   const committeeRoleMode: 'mixed' | 'strict' = dbSnapshot.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
   const activeCommitteeMembers = (dbSnapshot.committeeMembers || []).filter(m => !isCommitteeMemberExpired(m));
