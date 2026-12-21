@@ -861,8 +861,8 @@ const Store: React.FC = () => {
          onUpdatePlanner={handleUpdateMealPlanner}
        />
 
-       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-6 border-b border-military-700 pb-6 shrink-0">
-          <div>
+       <div className="flex flex-row flex-wrap justify-between items-center mb-6 gap-6 border-b border-military-700 pb-6 shrink-0">
+          <div className="w-full md:w-auto min-w-0">
               <h2 className="text-3xl text-gold-500 font-bold font-serif tracking-wide">{t('store')}</h2>
               <p className="text-gray-400 text-sm mt-1">{t('storeSubtitle')}</p>
           </div>

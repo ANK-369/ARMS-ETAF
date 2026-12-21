@@ -124,12 +124,12 @@ const Notebook: React.FC = () => {
        />
 
        {/* Header */}
-       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4 border-b border-military-700 pb-6">
-          <div>
+       <div className="flex flex-row flex-wrap justify-between items-center mb-8 gap-4 border-b border-military-700 pb-6">
+          <div className="w-full md:w-auto min-w-0">
               <h2 className="text-3xl text-gold-500 font-bold flex items-center gap-3 font-serif"><Book /> {t('fieldNotebook')}</h2>
               <p className="text-gray-400 text-sm mt-1">{t('notebookSubtitle')}</p>
           </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 w-full md:w-auto max-w-full min-w-0">
               <span className="text-gold-500 font-mono text-xs md:text-sm bg-military-900 px-3 py-2 rounded border border-military-700 text-center whitespace-nowrap sm:h-[46px] flex items-center justify-center">{formatEthiopianDate(`${selectedYear}-${selectedMonth}-01`, language).split(',')[0]} {t('filteredTag')}</span>
               <DataTools 
                 data={notes} 

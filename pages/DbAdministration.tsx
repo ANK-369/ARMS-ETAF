@@ -1628,7 +1628,7 @@ const DbAdministration: React.FC = () => {
             {/* SECTION 2: System Access and AI Configuration */}
             {activeSection === 'access_ai' && (
                 <div className="space-y-8 animate-in fade-in duration-300">
-                    <div className="bg-slate-900 border border-military-600 p-8 rounded-2xl shadow-2xl space-y-8 relative overflow-hidden">
+                    <div className="bg-slate-900 border border-military-600 p-3 lg:p-8 rounded-2xl shadow-2xl space-y-8 relative overflow-hidden">
                         <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none"><KeyRound size={150}/></div>
                         
                         <h4 className="text-2xl font-bold text-gold-500 border-b border-military-700 pb-3 flex items-center gap-3 relative z-10">
@@ -1637,7 +1637,7 @@ const DbAdministration: React.FC = () => {
                         
                         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-8 relative z-10">
                             {/* Username & Password */}
-                            <div className="space-y-4 bg-black/20 p-6 rounded-xl border border-military-700">
+                            <div className="space-y-4 bg-black/20 p-4 lg:p-6 rounded-xl border border-military-700">
                                 <h5 className="text-lg font-bold text-white flex items-center gap-2"><Lock size={18} className="text-gold-500"/> {t('changeAdminCredentials')}</h5>
                                 <p className="text-xs text-gray-400">{t('updateAccessParams')}</p>
                                 
@@ -1701,7 +1701,7 @@ const DbAdministration: React.FC = () => {
                             </div>
 
                             {/* Gemini API Key */}
-                            <div className="space-y-4 bg-black/20 p-6 rounded-xl border border-military-700 flex flex-col justify-between">
+                            <div className="space-y-4 bg-black/20 p-4 lg:p-6 rounded-xl border border-military-700 flex flex-col justify-between">
                                 <div>
                                     <h5 className="text-lg font-bold text-white flex items-center gap-2"><Cpu size={18} className="text-purple-500"/> {t('geminiAiEngineApiKey')}</h5>
                                     <p className="text-xs text-gray-400">{t('geminiApiKeyDesc')}</p>
@@ -1757,7 +1757,7 @@ const DbAdministration: React.FC = () => {
                             </div>
 
                             {/* Secret Key Sharing */}
-                            <div className="space-y-4 bg-black/20 p-6 rounded-xl border border-military-700 flex flex-col justify-between">
+                            <div className="space-y-4 bg-black/20 p-4 lg:p-6 rounded-xl border border-military-700 flex flex-col justify-between">
                                 <div>
                                     <div className="flex gap-2 mb-3">
                                         <button

@@ -116,7 +116,7 @@ const DataTools: React.FC<Props> = ({ data, sectionName, dbKey, onImportSuccess 
       )}
       
       {/* Format Select */}
-      <div className="w-20 md:w-32 relative z-[70] shrink-0">
+      <div className="w-28 md:w-32 relative z-[70] shrink-0">
           <CustomSelect 
             value={format} 
             onChange={val => setFormat(val)} 
