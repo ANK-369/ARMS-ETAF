@@ -1695,8 +1695,8 @@ export const dictionary: Translations = {
     am: "ARMS — Auditing & Ration Management System"
   },
   qrPrintPurpose: {
-    en: "ይህ ስርዓት የገቢ፣ የወጪ፣ የግዢ እና የራሽን ክምችት መዝገቦችን ለመከታተል የሚያገለግል ነው።",
-    am: "ይህ ስርዓት የገቢ፣ የወጪ፣ የግዢ እና የራሽን ክምችት መዝገቦችን ለመከታተል የሚያገለግል ነው።"
+    en: "ይህ ስርዓት የገቢ፣ የወጪ፣ የግዢ እና የሬሽን ክምችት መዝገቦችን ለመከታተል የሚያገለግል ነው።",
+    am: "ይህ ስርዓት የገቢ፣ የወጪ፣ የግዢ እና የሬሽን ክምችት መዝገቦችን ለመከታተል የሚያገለግል ነው።"
   },
   qrPrintHeading: {
     en: "Dining Hall Transparency System",
