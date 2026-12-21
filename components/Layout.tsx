@@ -588,7 +588,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
              </div>
              
              <footer className="mt-8 pt-6 border-t border-military-700 text-center text-xs text-gray-500 pb-2 no-print">
-                <p className="font-mono">2018 • ARMS • {language === 'am' ? 'በ፲/አለቃ አንዱዓለም ኮሪያ' : 'By CPL Andualem Koriya'}</p>
+                <p className="font-mono">2018 • ARMS • {language === 'am' ? '፲/አለቃ አንዱዓለም ኮሪያ' : 'CPL Andualem Koriya'}</p>
              </footer>
         </div>
       </main>
