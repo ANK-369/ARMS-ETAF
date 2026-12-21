@@ -182,13 +182,35 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
     onClose();
   };
 
-  const checkItems = [
-    dictionary.qrPrintCheckManpower,
-    dictionary.qrPrintCheckPaid,
-    dictionary.qrPrintCheckFinance,
-    dictionary.qrPrintCheckMarket,
-    dictionary.qrPrintCheckStore,
-    dictionary.qrPrintCheckAudit,
+  const checkGroups = [
+    {
+      title: dictionary.qrPrintGroup1Title,
+      items: [
+        dictionary.qrPrintGroup1_1,
+        dictionary.qrPrintGroup1_2,
+        dictionary.qrPrintGroup1_3,
+        dictionary.qrPrintGroup1_4,
+        dictionary.qrPrintGroup1_5,
+        dictionary.qrPrintGroup1_6,
+      ],
+    },
+    {
+      title: dictionary.qrPrintGroup2Title,
+      items: [
+        dictionary.qrPrintGroup2_1,
+        dictionary.qrPrintGroup2_2,
+        dictionary.qrPrintGroup2_3,
+        dictionary.qrPrintGroup2_4,
+      ],
+    },
+    {
+      title: dictionary.qrPrintGroup3Title,
+      items: [
+        dictionary.qrPrintGroup3_1,
+        dictionary.qrPrintGroup3_2,
+        dictionary.qrPrintGroup3_3,
+      ],
+    },
   ];
 
   return (
@@ -345,7 +367,7 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
             }}
           >
             {/* Header */}
-            <div style={{ borderBottom: '1.5pt solid #000000', paddingBottom: '4mm', marginBottom: '6mm' }}>
+            <div style={{ borderBottom: '1.5pt solid #000000', paddingBottom: '2.5mm', marginBottom: '3.5mm' }}>
               <div style={{ fontSize: '20pt', fontWeight: 800, letterSpacing: '0.14em', lineHeight: 1.15 }}>
                 ARMS
               </div>
@@ -363,13 +385,13 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
               </div>
             </div>
 
-            {/* Centered QR Code (~9.6 cm) */}
+            {/* Centered QR Code (~7.2 cm) */}
             <div
               style={{
-                width: '96mm',
-                height: '96mm',
-                margin: '0 auto 5mm auto',
-                padding: '2.5mm',
+                width: '72mm',
+                height: '72mm',
+                margin: '0 auto 3mm auto',
+                padding: '2mm',
                 border: '1pt solid #000000',
                 backgroundColor: '#ffffff',
                 boxSizing: 'border-box',
@@ -383,45 +405,61 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
             </div>
 
             {/* Scan instruction */}
-            <div style={{ marginBottom: '6mm', lineHeight: 1.4 }}>
+            <div style={{ marginBottom: '3mm', lineHeight: 1.3 }}>
               <div style={{ fontSize: '11.5pt', fontWeight: 700 }}>
                 {dictionary.qrPrintScanInstruction.am}
               </div>
             </div>
 
-            {/* What you can check */}
+            {/* Why scan / what you can check */}
             <div
               style={{
                 textAlign: 'left',
                 border: '1pt solid #000000',
-                padding: '4mm 5mm',
-                marginBottom: '5mm',
+                padding: '3mm 4.5mm',
+                marginBottom: '3mm',
                 breakInside: 'avoid',
                 pageBreakInside: 'avoid',
               }}
             >
               <div
                 style={{
-                  fontSize: '10.5pt',
+                  fontSize: '11pt',
                   fontWeight: 700,
                   borderBottom: '0.75pt solid #000000',
-                  paddingBottom: '1.5mm',
-                  marginBottom: '2.5mm',
+                  paddingBottom: '1.2mm',
+                  marginBottom: '1.8mm',
+                  lineHeight: 1.25,
                 }}
               >
                 {dictionary.qrPrintCanCheckTitle.am}
               </div>
-              <ul style={{ margin: 0, paddingLeft: '5mm', listStyleType: 'disc' }}>
-                {checkItems.map((item, idx) => (
-                  <li key={idx} style={{ fontSize: '8.8pt', lineHeight: 1.45, marginBottom: '1.4mm' }}>
-                    <strong>{item.am}</strong>
-                  </li>
-                ))}
-              </ul>
+              <div style={{ fontSize: '9.5pt', lineHeight: 1.3, marginBottom: '2.2mm' }}>
+                {dictionary.qrPrintWhyAnswer.am}
+              </div>
+              {checkGroups.map((group, gIdx) => (
+                <div key={gIdx} style={{ marginTop: gIdx === 0 ? 0 : '2mm' }}>
+                  <div style={{ fontSize: '9.5pt', fontWeight: 700, lineHeight: 1.25, marginBottom: '0.6mm' }}>
+                    {group.title.am}
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: '5mm', listStyleType: 'disc' }}>
+                    {group.items.map((item, idx) => (
+                      <li key={idx} style={{ fontSize: '8.8pt', lineHeight: 1.4, marginBottom: '0.4mm' }}>
+                        {item.am}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            {/* Report notice */}
+            <div style={{ fontSize: '10pt', fontWeight: 700, lineHeight: 1.35, textAlign: 'center', marginBottom: '2mm' }}>
+              {dictionary.qrPrintReportNotice.am}
             </div>
 
             {/* Month-filter note */}
-            <div style={{ fontSize: '8.8pt', lineHeight: 1.45, marginBottom: '6mm' }}>
+            <div style={{ fontSize: '8.8pt', lineHeight: 1.35, marginBottom: '3mm' }}>
               <div>
                 <strong>{dictionary.qrPrintMonthFilterNote.am}</strong>
               </div>
@@ -431,9 +469,9 @@ const AccessKeyQRModal: React.FC<AccessKeyQRModalProps> = ({
             <div
               style={{
                 borderTop: '1pt solid #000000',
-                paddingTop: '3mm',
+                paddingTop: '2.5mm',
                 fontSize: '8.5pt',
-                lineHeight: 1.4,
+                lineHeight: 1.35,
               }}
             >
               {normalizedSite && (

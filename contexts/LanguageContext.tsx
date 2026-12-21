@@ -1695,35 +1695,83 @@ export const dictionary: Translations = {
   },
   qrPrintScanInstruction: {
     en: "Point your phone camera at the code and open the link.",
-    am: "ኮዱን ስካን በማድረግ ወደሚመጣው ሊንክ ይሂዱ።"
+    am: "QR ኮዱን ስካን በማድረግ ወደሚመጣው ሊንክ ይሂዱ"
   },
   qrPrintCanCheckTitle: {
-    en: "What you can check",
-    am: "በዚህ ስርዓት ማየት የሚችሉት"
+    en: "Why should I scan this QR code?",
+    am: "የ QR ኮዱን ለምን ስካን አደርጋለሁ?"
   },
-  qrPrintCheckManpower: {
-    en: "Manpower list, your name & registration",
-    am: "የሰው ኃይል ዝርዝር፣ ስምዎ እና ምዝገባዎ"
+  qrPrintWhyAnswer: {
+    en: "So that as a diner you can follow the committee's overall operations and activities.",
+    am: "ተመጋቢ እንደመሆንዎ መጠን የኮሚቴውን አጠቃላይ አሠራርና እንቅስቃሴ መከታተል እንዲችሉ ነው።"
   },
-  qrPrintCheckPaid: {
-    en: "Whether a person has paid",
-    am: "አንድ ሰው መክፈሉን ወይም አለመክፈሉን"
+  qrPrintGroup1Title: {
+    en: "1. Income Activity",
+    am: "1. የገቢ እንቅስቃሴ"
   },
-  qrPrintCheckFinance: {
-    en: "Money in hand, income & expense lists",
-    am: "በእጅ ያለ ገንዘብ፣ የገቢ እና ወጪ ዝርዝር"
+  qrPrintGroup1_1: {
+    en: "To see the total income collected from manpower",
+    am: "ከሰው ኃይል የተገኘውን አጠቃላይ ገቢ ለማየት"
   },
-  qrPrintCheckMarket: {
-    en: "Market purchases & participating buyers",
-    am: "የገበያ ግዢዎች እና የተሳተፉ ገዢዎች"
+  qrPrintGroup1_2: {
+    en: "To confirm your name is on the diners list and check others",
+    am: "ስምዎ በተመጋቢዎች ዝርዝር ውስጥ መኖሩን ለማረጋገጥና የሌሎችንም ለማጣራት"
   },
-  qrPrintCheckStore: {
-    en: "Stock & ration records",
-    am: "የግምጃ ቤት እና የሬሽን መዝገቦች"
+  qrPrintGroup1_3: {
+    en: "To know the total manpower currently dining",
+    am: "አሁን እየተመገበ ያለውን አጠቃላይ የሰው ኃይል ለማወቅ"
   },
-  qrPrintCheckAudit: {
-    en: "Monthly audit report",
-    am: "ወርሃዊ የኦዲት ሪፖርት"
+  qrPrintGroup1_4: {
+    en: "To see the budget each diner submitted (relative to days dined)",
+    am: "እያንዳንዱ ተመጋቢ ያስረከበውን በጀት (ከተመገበባቸው ቀናት አኳያ) ለማየት"
+  },
+  qrPrintGroup1_5: {
+    en: "To see transit diners",
+    am: "የትራንዚት ተመጋቢዎችን ለማየት"
+  },
+  qrPrintGroup1_6: {
+    en: "To see sales, subsidy, and budget transfer income",
+    am: "የሽያጭ፣ የድጎማና የበጀት ዝውውር ገቢዎችን ለማየት"
+  },
+  qrPrintGroup2Title: {
+    en: "2. Expenditure Activity",
+    am: "2. የወጪ እንቅስቃሴ"
+  },
+  qrPrintGroup2_1: {
+    en: "To see the list of purchased items and their prices",
+    am: "የተገዙ ዕቃዎችን ዝርዝርና ዋጋቸውን ለማየት"
+  },
+  qrPrintGroup2_2: {
+    en: "To know by whom and when they were purchased",
+    am: "በማንና መቼ እንደተገዙ ለማወቅ"
+  },
+  qrPrintGroup2_3: {
+    en: "To see budget refunds given to those going on duty",
+    am: "ለሥራ ለሚሄዱ የሚሰጥ የበጀት ተመላሽን ለማየት"
+  },
+  qrPrintGroup2_4: {
+    en: "To know store stock and cash on hand",
+    am: "የዕቃ ቤት ክምችትንና በእጅ ያለውን ገንዘብ ለማወቅ"
+  },
+  qrPrintGroup3Title: {
+    en: "3. Completed Audits",
+    am: "3. የተሠሩ ኦዲቶች"
+  },
+  qrPrintGroup3_1: {
+    en: "To see the overall monthly audit",
+    am: "የወሩን አጠቃላይ ኦዲት ለማየት"
+  },
+  qrPrintGroup3_2: {
+    en: "To see audits done on periodic buyers",
+    am: "በየጊዜው ስለሚገዙ ገዥዎች የተሠራ ኦዲትን ለማየት"
+  },
+  qrPrintGroup3_3: {
+    en: "To see audits of past months",
+    am: "ያለፉ ወራትን ኦዲት ለማየት"
+  },
+  qrPrintReportNotice: {
+    en: "If you notice anything unusual, we remind you to report it to the committee or the concerned body.",
+    am: "የተለየ ነገር ካስተዋሉ ለኮሚቴው ወይም ለሚመለከተው አካል እንዲያመላክቱ እናሳስባለን።"
   },
   qrPrintViewOnlyNote: {
     en: "This is view-only; nothing can be changed.",
