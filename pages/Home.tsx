@@ -1,10 +1,22 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getDB, prepareSharedDatabaseJson, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
+import { getDB, prepareSharedDatabaseJson, analyzeManpowerIssues, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
+import {
+  STATUS_CHECK_INTERVAL_MS,
+  TOKEN_EXPIRY_WARNING_DAYS,
+  RATE_LIMIT_WARNING_THRESHOLD,
+  HealthSeverity,
+  RemoteHealthSnapshot,
+  getLastRemoteHealthSnapshot,
+  runGitHubHealthCheck,
+  readLastSyncStatus,
+  estimateAppLocalStorageUsage,
+  getDaysUntilExpiry
+} from '../services/systemStatusService';
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
 import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
 import { 
@@ -122,6 +134,33 @@ const Home: React.FC = () => {
   const activeSecretKeysToken = activeSecretKeys.join('|');
   const [isReadOnlyMode, setIsReadOnlyMode] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
   const [refreshStatus, setRefreshStatus] = useState(() => getReadOnlyRefreshState());
+  const [remoteHealth, setRemoteHealth] = useState<RemoteHealthSnapshot | null>(() => getLastRemoteHealthSnapshot());
+  const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
+  const [isStatusChecking, setIsStatusChecking] = useState(false);
+
+  const triggerHealthCheck = async (respectCooldown: boolean) => {
+    if (localStorage.getItem('arms_readonly_mode') === 'true') return;
+    if (document.hidden) return;
+    setIsStatusChecking(true);
+    try {
+      const snap = await runGitHubHealthCheck({ respectCooldown });
+      if (snap) setRemoteHealth(snap);
+    } finally {
+      setIsStatusChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isReadOnlyMode) return;
+    void triggerHealthCheck(true);
+
+    const intervalId = window.setInterval(() => {
+      if (document.hidden || navigator.onLine === false) return;
+      void triggerHealthCheck(true);
+    }, STATUS_CHECK_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [isReadOnlyMode]);
 
   // Listen for read-only / secret key state changes
   useEffect(() => {
@@ -1560,20 +1599,443 @@ const Home: React.FC = () => {
           </div>
 
           {/* Card 2: System Status */}
-          <div className="bg-black/20 rounded-xl p-3 md:p-4 border border-military-700 flex flex-row items-center justify-between lg:flex-row lg:items-center lg:justify-between gap-3 shadow-lg min-w-0">
-               <div className="flex items-center gap-3 min-w-0">
-                   <div className="bg-green-500/20 p-2 md:p-3 rounded-full text-green-500 shrink-0">
-                       <Zap size={20} className="md:w-6 md:h-6" />
-                   </div>
-                   <div className="min-w-0">
-                       <h4 className="text-white font-bold text-xs sm:text-sm md:text-sm lg:text-base truncate">{t('systemStatus')}</h4>
-                       <p className="text-[10px] md:text-[11px] lg:text-xs text-gray-400 truncate">{t('dbIntegrity')}</p>
-                   </div>
-               </div>
-               <div className="text-green-500 font-bold text-[11px] sm:text-xs md:text-xs lg:text-sm flex items-center gap-1 bg-green-900/20 px-2.5 py-1 rounded-full border border-green-500/30 whitespace-nowrap shrink-0 ml-auto md:ml-11 lg:ml-auto">
-                   <ShieldCheck size={14} className="md:w-4 md:h-4" /> {t('online')}
-               </div>
-          </div>
+          {(() => {
+            type StatusCheckRow = {
+              id: string;
+              label: string;
+              message: string;
+              severity: HealthSeverity;
+            };
+
+            const isOnlineBrowser = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+            const ghCfg = getGitHubConfig();
+            const isSyncConfigured = Boolean(
+              ghCfg && ghCfg.enabled && ghCfg.owner?.trim() && ghCfg.repo?.trim() && ghCfg.token?.trim()
+            );
+
+            const isRawDataUnreadable = (() => {
+              const key = isReadOnlyMode ? 'arms_shared_database' : 'arms_db';
+              try {
+                const raw = localStorage.getItem(key);
+                if (!raw) return false;
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== 'object') return true;
+                return false;
+              } catch {
+                return true;
+              }
+            })();
+
+            const hasExpectedCollections =
+              !isRawDataUnreadable &&
+              Array.isArray(data.manpower) &&
+              Array.isArray(data.incomeItems) &&
+              Array.isArray(data.subsidies) &&
+              Array.isArray(data.transfers) &&
+              Array.isArray(data.expenses) &&
+              Array.isArray(data.refunds) &&
+              Array.isArray(data.storeItems) &&
+              Array.isArray(data.storeOrders);
+
+            const monthHasRecords = monthlyManpower.length > 0 || thisMonthExpenses.length > 0;
+            const mpIssues = analyzeManpowerIssues(monthlyManpower);
+            const crossMonthCount = mpIssues.crossMonthRecords.filter(i => i.reason === 'cross_month').length;
+            const duplicateGroupCount = mpIssues.duplicateGroups.length;
+            const hasDataProblems = crossMonthCount > 0 || duplicateGroupCount > 0;
+            const storageUsage = estimateAppLocalStorageUsage();
+
+            const checks: StatusCheckRow[] = [];
+
+            // 1. Internet
+            const networkOffline = !isOnlineBrowser || (!isReadOnlyMode && isSyncConfigured && (remoteHealth?.repoStatus === 'OFFLINE' || remoteHealth?.repoStatus === 'NETWORK'));
+            checks.push({
+              id: 'internet',
+              label: t('statusInternetLabel'),
+              message: networkOffline ? t('statusOffline') : t('statusInternetOk'),
+              severity: networkOffline ? 'problem' : 'ok'
+            });
+
+            if (isReadOnlyMode) {
+              // View-only mode: do not call GitHub; use existing auto-refresh service state
+              const refreshTimeText = refreshStatus.lastCheckedAt
+                ? new Date(refreshStatus.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+                : null;
+              checks.push({
+                id: 'viewOnlyRefresh',
+                label: t('statusLastRefreshLabel'),
+                message: refreshStatus.authError
+                  ? t('statusViewOnlyAuthError')
+                  : refreshTimeText
+                    ? refreshTimeText
+                    : t('statusViewOnlyRefreshPending'),
+                severity: refreshStatus.authError ? 'problem' : 'ok'
+              });
+            } else if (!isSyncConfigured) {
+              // Normal state when sync is not configured / not enabled
+              checks.push({
+                id: 'syncNotConfigured',
+                label: t('statusGitHubLabel'),
+                message: t('statusSyncNotConfigured'),
+                severity: 'neutral'
+              });
+            } else {
+              // 2. GitHub connection
+              const repoStatus = remoteHealth?.repoStatus;
+              if (!repoStatus) {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubChecking'),
+                  severity: 'neutral'
+                });
+              } else if (repoStatus === 'OK') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubOk'),
+                  severity: 'ok'
+                });
+              } else if (repoStatus === 'UNAUTHORIZED') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubUnauthorized'),
+                  severity: 'problem'
+                });
+              } else if (repoStatus === 'RATE_LIMIT') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubRateLimit'),
+                  severity: 'warning'
+                });
+              } else if (repoStatus === 'FORBIDDEN') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubForbidden'),
+                  severity: 'problem'
+                });
+              } else if (repoStatus === 'NOT_FOUND') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubNotFound'),
+                  severity: 'problem'
+                });
+              } else if (repoStatus === 'TIMEOUT') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubTimeout'),
+                  severity: 'warning'
+                });
+              } else if (repoStatus === 'OFFLINE' || repoStatus === 'NETWORK') {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusOffline'),
+                  severity: 'problem'
+                });
+              } else {
+                checks.push({
+                  id: 'github',
+                  label: t('statusGitHubLabel'),
+                  message: t('statusGitHubError'),
+                  severity: 'problem'
+                });
+              }
+
+              // 3. Write permission
+              if (remoteHealth?.repoStatus === 'OK' && remoteHealth.canPush !== null) {
+                checks.push({
+                  id: 'writePerm',
+                  label: t('statusWritePermLabel'),
+                  message: remoteHealth.canPush ? t('statusWritePermOk') : t('statusWritePermWarn'),
+                  severity: remoteHealth.canPush ? 'ok' : 'warning'
+                });
+              }
+
+              // 4. Data file
+              if (remoteHealth?.repoStatus === 'OK' && remoteHealth.fileStatus !== 'SKIPPED') {
+                checks.push({
+                  id: 'dataFile',
+                  label: t('statusDataFileLabel'),
+                  message:
+                    remoteHealth.fileStatus === 'OK'
+                      ? t('statusDataFileOk')
+                      : remoteHealth.fileStatus === 'NOT_FOUND'
+                        ? t('statusDataFileNotFound')
+                        : t('statusDataFileReadError'),
+                  severity: remoteHealth.fileStatus === 'OK' ? 'ok' : 'problem'
+                });
+              }
+
+              // 5. Token expiry (only when header or manual date exists)
+              if (remoteHealth?.tokenExpiryDate) {
+                const daysLeft = getDaysUntilExpiry(remoteHealth.tokenExpiryDate);
+                if (daysLeft !== null) {
+                  if (daysLeft < 0) {
+                    checks.push({
+                      id: 'tokenExpiry',
+                      label: t('statusTokenExpiryLabel'),
+                      message: t('statusTokenExpired'),
+                      severity: 'problem'
+                    });
+                  } else if (daysLeft <= TOKEN_EXPIRY_WARNING_DAYS) {
+                    checks.push({
+                      id: 'tokenExpiry',
+                      label: t('statusTokenExpiryLabel'),
+                      message: `${t('statusTokenExpiresSoon')} ${daysLeft}`,
+                      severity: 'warning'
+                    });
+                  } else {
+                    checks.push({
+                      id: 'tokenExpiry',
+                      label: t('statusTokenExpiryLabel'),
+                      message: `${t('statusTokenExpiryOkDays')} ${daysLeft}`,
+                      severity: 'ok'
+                    });
+                  }
+                }
+              }
+
+              // 6. Rate limit
+              if (remoteHealth?.rateLimitRemaining !== null && remoteHealth?.rateLimitRemaining !== undefined) {
+                const isLow = remoteHealth.rateLimitRemaining < RATE_LIMIT_WARNING_THRESHOLD;
+                checks.push({
+                  id: 'rateLimit',
+                  label: t('statusRateLimitLabel'),
+                  message: isLow
+                    ? `${t('statusRateLimitLow')} ${remoteHealth.rateLimitRemaining}`
+                    : `${t('statusRateLimitRemaining')} ${remoteHealth.rateLimitRemaining}`,
+                  severity: isLow ? 'warning' : 'ok'
+                });
+              }
+
+              // 7. Last sync
+              const lastSync = readLastSyncStatus();
+              const formattedSyncTime = lastSync.lastSuccessAt
+                ? new Date(lastSync.lastSuccessAt).toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' })
+                : null;
+              checks.push({
+                id: 'lastSync',
+                label: t('statusLastSyncLabel'),
+                message: lastSync.lastFailed
+                  ? (formattedSyncTime ? `${t('statusLastSyncFailed')} (${formattedSyncTime})` : t('statusLastSyncFailed'))
+                  : (formattedSyncTime || t('statusLastSyncNever')),
+                severity: lastSync.lastFailed ? 'warning' : 'ok'
+              });
+            }
+
+            // 9. Data available (all modes)
+            checks.push({
+              id: 'dataAvailable',
+              label: t('statusDataAvailableLabel'),
+              message: !hasExpectedCollections
+                ? t('statusDataUnreadable')
+                : !monthHasRecords
+                  ? t('statusNoDataThisMonth')
+                  : t('statusDataAvailableOk'),
+              severity: !hasExpectedCollections ? 'problem' : !monthHasRecords ? 'warning' : 'ok'
+            });
+
+            // 10. Data problems for selected month (all modes)
+            const problemParts: string[] = [];
+            if (crossMonthCount > 0) problemParts.push(`${t('statusCrossMonthCount')} ${crossMonthCount}`);
+            if (duplicateGroupCount > 0) problemParts.push(`${t('statusDuplicatePeopleCount')} ${duplicateGroupCount}`);
+            checks.push({
+              id: 'dataProblems',
+              label: t('statusDataProblemsLabel'),
+              message: hasDataProblems ? problemParts.join(' • ') : t('statusDataProblemsOk'),
+              severity: hasDataProblems ? 'warning' : 'ok'
+            });
+
+            // 11. Local storage (all modes)
+            checks.push({
+              id: 'localStorage',
+              label: t('statusLocalStorageLabel'),
+              message: storageUsage.isWarning
+                ? `${t('statusLocalStorageHigh')} (${storageUsage.percent}%)`
+                : `${storageUsage.percent}%`,
+              severity: storageUsage.isWarning ? 'warning' : 'ok'
+            });
+
+            const firstProblem = checks.find(c => c.severity === 'problem');
+            const firstWarning = checks.find(c => c.severity === 'warning');
+            const overallState: 'problem' | 'warning' | 'ok' = firstProblem
+              ? 'problem'
+              : firstWarning
+                ? 'warning'
+                : 'ok';
+
+            const summaryText = firstProblem
+              ? firstProblem.message
+              : firstWarning
+                ? firstWarning.message
+                : (!isReadOnlyMode && !isSyncConfigured ? t('statusSyncNotConfigured') : t('statusAllChecksOk'));
+
+            const badgeLabel =
+              overallState === 'problem'
+                ? t('statusProblem')
+                : overallState === 'warning'
+                  ? t('statusNeedsAttention')
+                  : t('statusOk');
+
+            const iconWrapClass =
+              overallState === 'problem'
+                ? 'bg-red-500/20 text-red-500'
+                : overallState === 'warning'
+                  ? 'bg-amber-500/20 text-amber-400'
+                  : 'bg-green-500/20 text-green-500';
+
+            const badgeClass =
+              overallState === 'problem'
+                ? 'text-red-400 bg-red-900/20 border-red-500/30'
+                : overallState === 'warning'
+                  ? 'text-amber-400 bg-amber-900/20 border-amber-500/30'
+                  : 'text-green-500 bg-green-900/20 border-green-500/30';
+
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsStatusModalOpen(true);
+                    if (!isReadOnlyMode) {
+                      void triggerHealthCheck(true);
+                    }
+                  }}
+                  className="bg-black/20 hover:bg-black/30 rounded-xl p-3 md:p-4 border border-military-700 flex flex-row items-center justify-between lg:flex-row lg:items-center lg:justify-between gap-3 shadow-lg min-w-0 text-left transition cursor-pointer w-full"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`p-2 md:p-3 rounded-full shrink-0 ${iconWrapClass}`}>
+                      <Zap size={20} className="md:w-6 md:h-6" />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-white font-bold text-xs sm:text-sm md:text-sm lg:text-base truncate">{t('systemStatus')}</h4>
+                      <p className="text-[10px] md:text-[11px] lg:text-xs text-gray-400 truncate">{summaryText}</p>
+                    </div>
+                  </div>
+                  <div className={`font-bold text-[11px] sm:text-xs md:text-xs lg:text-sm flex items-center gap-1 px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ml-auto md:ml-11 lg:ml-auto ${badgeClass}`}>
+                    {overallState === 'problem' ? (
+                      <AlertTriangle size={14} className="md:w-4 md:h-4" />
+                    ) : overallState === 'warning' ? (
+                      <AlertTriangle size={14} className="md:w-4 md:h-4" />
+                    ) : (
+                      <ShieldCheck size={14} className="md:w-4 md:h-4" />
+                    )}
+                    {badgeLabel}
+                  </div>
+                </button>
+
+                {isStatusModalOpen && (
+                  <div
+                    className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 arms-modal-backdrop"
+                    onClick={() => setIsStatusModalOpen(false)}
+                  >
+                    <div
+                      className="bg-slate-950 border border-military-700 rounded-2xl max-w-md w-full p-5 shadow-2xl relative max-h-[90vh] overflow-y-auto arms-modal-panel"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setIsStatusModalOpen(false)}
+                        className="absolute top-4 right-4 text-gray-400 hover:text-white transition cursor-pointer"
+                        aria-label={t('close')}
+                      >
+                        <X size={18} />
+                      </button>
+
+                      <div className="flex items-center gap-2.5 mb-4 pr-8">
+                        <div className={`p-2 rounded-full shrink-0 ${iconWrapClass}`}>
+                          <ShieldCheck size={18} />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-base font-bold text-white truncate">{t('systemStatus')}</h3>
+                          <p className="text-[11px] text-gray-400">{badgeLabel}</p>
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-white/5 border border-white/10 rounded-xl bg-slate-900/50 overflow-hidden">
+                        {checks.map(check => {
+                          const markClass =
+                            check.severity === 'problem'
+                              ? 'text-red-400'
+                              : check.severity === 'warning'
+                                ? 'text-amber-400'
+                                : check.severity === 'neutral'
+                                  ? 'text-gray-400'
+                                  : 'text-green-400';
+                          const markLabel =
+                            check.severity === 'problem'
+                              ? t('statusProblem')
+                              : check.severity === 'warning'
+                                ? t('statusNeedsAttention')
+                                : check.severity === 'neutral'
+                                  ? '—'
+                                  : t('statusOk');
+                          return (
+                            <div key={check.id} className="px-3 py-2.5 flex items-start justify-between gap-3 text-xs">
+                              <div className="min-w-0">
+                                <div className="text-gray-200 font-semibold">{check.label}</div>
+                                <div className="text-[11px] text-gray-400 break-words">{check.message}</div>
+                              </div>
+                              <span className={`text-[10px] font-bold uppercase shrink-0 pt-0.5 ${markClass}`}>
+                                {markLabel}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {hasDataProblems && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsStatusModalOpen(false);
+                            navigate('/editor');
+                          }}
+                          className="mt-3 w-full py-2 px-3 bg-amber-600 hover:bg-amber-500 text-black text-xs font-bold rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit size={14} />
+                          {t('goToDataEditor')}
+                        </button>
+                      )}
+
+                      <div className="mt-4 flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                        <span className="font-mono truncate">
+                          {remoteHealth?.checkedAt && !isReadOnlyMode
+                            ? `${t('statusLastCheckedLabel')}: ${new Date(remoteHealth.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
+                            : ''}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {!isReadOnlyMode && isSyncConfigured && (
+                            <button
+                              type="button"
+                              onClick={() => void triggerHealthCheck(true)}
+                              disabled={isStatusChecking}
+                              className="px-3 py-1.5 bg-military-800 hover:bg-military-700 text-gray-200 rounded-lg font-bold transition border border-military-700 flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                            >
+                              <RefreshCw size={12} className={isStatusChecking ? 'animate-spin' : ''} />
+                              {t('statusRecheckBtn')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setIsStatusModalOpen(false)}
+                            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg font-bold transition border border-white/20 cursor-pointer"
+                          >
+                            {t('close')}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
       </div>
          
       <div className="bg-gradient-to-r from-military-900 to-military-800 rounded-2xl p-6 md:p-8 border border-military-700 shadow-2xl relative overflow-hidden group">

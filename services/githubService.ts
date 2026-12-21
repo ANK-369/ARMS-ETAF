@@ -545,6 +545,9 @@ export const fetchFromGitHub = async (
 export const pushToGitHub = async (data: AppData, customPath?: string, force: boolean = false): Promise<{ success: boolean, error: string | null }> => {
   const config = getGitHubConfig();
   if ((!config.enabled && !force) || !config.token || !config.owner || !config.repo) {
+    try {
+      localStorage.setItem('arms_last_sync_failed', 'true');
+    } catch {}
     return { success: false, error: 'GitHub Sync not configured' };
   }
 
@@ -655,8 +658,15 @@ export const pushToGitHub = async (data: AppData, customPath?: string, force: bo
       saveGitHubConfig({ ...config, sha: json.content.sha });
     }
 
+    try {
+      localStorage.setItem('arms_last_sync_success_at', new Date().toISOString());
+      localStorage.setItem('arms_last_sync_failed', 'false');
+    } catch {}
     return { success: true, error: null };
   } catch (error) {
+    try {
+      localStorage.setItem('arms_last_sync_failed', 'true');
+    } catch {}
     return { success: false, error: error instanceof Error ? error.message : String(error) };
   }
 };

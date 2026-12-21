@@ -19,6 +19,7 @@ import {
 const VIEWER_TOKEN_DEVICE_KEY = 'arms_viewer_token_device';
 const FULL_KEY_VAULT_KEY = 'arms_access_key_full_history';
 const PRE_RESTORE_COPY_KEY = 'arms_pre_restore_copy';
+const TOKEN_EXPIRY_STORAGE_KEY = 'arms_token_expiry_date';
 
 type ComparisonCollectionKey = 'manpower' | 'expenses' | 'incomeItems' | 'subsidies' | 'refunds' | 'storeItems';
 type ComparisonCounts = Record<ComparisonCollectionKey, number>;
@@ -276,6 +277,13 @@ const DbAdministration: React.FC = () => {
 
     const [isReadOnlyView, setIsReadOnlyView] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
     const [preRestoreCopy, setPreRestoreCopy] = useState<PreRestoreCopy | null>(() => readPreRestoreCopy());
+    const [tokenExpiryDate, setTokenExpiryDate] = useState<string>(() => {
+        try {
+            return localStorage.getItem(TOKEN_EXPIRY_STORAGE_KEY) || '';
+        } catch {
+            return '';
+        }
+    });
 
     const [cloudCompareLoading, setCloudCompareLoading] = useState(false);
     const [cloudCompareError, setCloudCompareError] = useState(false);
@@ -1534,6 +1542,24 @@ const DbAdministration: React.FC = () => {
                             <div>
                                 <label className="text-xs text-gray-400 uppercase font-bold block mb-1">{t('patToken')}</label>
                                 <input type="password" className="w-full bg-black/40 border border-gray-600 rounded p-3 text-white" value={ghConfig.token} onChange={e => setGhConfig({...ghConfig, token: e.target.value})} placeholder="ghp_..." />
+                                <div className="mt-3">
+                                    <label className="text-xs text-gray-400 uppercase font-bold block mb-1">
+                                        {t('tokenExpiryDateLabel')}
+                                    </label>
+                                    <input
+                                        type="date"
+                                        className="w-full sm:w-56 bg-black/40 border border-gray-600 rounded p-2 text-xs text-white"
+                                        value={tokenExpiryDate}
+                                        onChange={e => {
+                                            const val = e.target.value;
+                                            setTokenExpiryDate(val);
+                                            try {
+                                                if (val) localStorage.setItem(TOKEN_EXPIRY_STORAGE_KEY, val);
+                                                else localStorage.removeItem(TOKEN_EXPIRY_STORAGE_KEY);
+                                            } catch {}
+                                        }}
+                                    />
+                                </div>
                             </div>
                         </div>
                         <div className="flex items-center gap-4 mb-6 relative z-10">

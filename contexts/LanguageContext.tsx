@@ -1837,6 +1837,210 @@ export const dictionary: Translations = {
   undoRestoreMissing: {
     en: "No saved pre-restore copy found.",
     am: "ከመልስ በፊት የተቀመጠ ቅጂ አልተገኘም።"
+  },
+  tokenExpiryDateLabel: {
+    en: "Token expiry date",
+    am: "የቶክን ማብቂያ ቀን"
+  },
+  statusOk: {
+    en: "OK",
+    am: "ደህና"
+  },
+  statusNeedsAttention: {
+    en: "Needs attention",
+    am: "ትኩረት ይፈልጋል"
+  },
+  statusProblem: {
+    en: "Problem",
+    am: "ችግር አለ"
+  },
+  statusAllChecksOk: {
+    en: "All checks passed",
+    am: "ሁሉም ፍተሻዎች ደህና ናቸው"
+  },
+  statusSyncNotConfigured: {
+    en: "Sync not configured",
+    am: "ማመሳሰል አልተዋቀረም"
+  },
+  statusInternetLabel: {
+    en: "Internet",
+    am: "ኢንተርኔት"
+  },
+  statusInternetOk: {
+    en: "Connected",
+    am: "ተገናኝቷል"
+  },
+  statusOffline: {
+    en: "Offline",
+    am: "ከመስመር ውጭ"
+  },
+  statusGitHubLabel: {
+    en: "GitHub connection",
+    am: "የGitHub ግንኙነት"
+  },
+  statusGitHubChecking: {
+    en: "Checking...",
+    am: "በመፈተሽ ላይ..."
+  },
+  statusGitHubOk: {
+    en: "Connected",
+    am: "ተገናኝቷል"
+  },
+  statusGitHubUnauthorized: {
+    en: "Token invalid, expired, or revoked",
+    am: "ቶክኑ ልክ ያልሆነ፣ ጊዜው ያለፈበት ወይም የተሰረዘ ነው"
+  },
+  statusGitHubRateLimit: {
+    en: "GitHub rate limit reached",
+    am: "የGitHub ጥያቄ ገደብ ተደርሷል"
+  },
+  statusGitHubForbidden: {
+    en: "No permission for this repository",
+    am: "ለዚህ ሪፖዚቶሪ ፈቃድ የለም"
+  },
+  statusGitHubNotFound: {
+    en: "Repository not found or no access",
+    am: "ሪፖዚቶሪው አልተገኘም ወይም መዳረሻ የለም"
+  },
+  statusGitHubTimeout: {
+    en: "GitHub request timed out",
+    am: "የGitHub ጥያቄ ጊዜው አልፏል"
+  },
+  statusGitHubError: {
+    en: "Could not reach GitHub",
+    am: "GitHub ጋር መገናኘት አልተቻለም"
+  },
+  statusWritePermLabel: {
+    en: "Write permission",
+    am: "የመጻፍ ፈቃድ"
+  },
+  statusWritePermOk: {
+    en: "Token can write",
+    am: "ቶክኑ መጻፍ ይችላል"
+  },
+  statusWritePermWarn: {
+    en: "Token cannot write while sync is on",
+    am: "ማመሳሰል በርቶ ሳለ ቶክኑ መጻፍ አይችልም"
+  },
+  statusDataFileLabel: {
+    en: "Data file",
+    am: "የዳታ ፋይል"
+  },
+  statusDataFileOk: {
+    en: "Available",
+    am: "ይገኛል"
+  },
+  statusDataFileNotFound: {
+    en: "Data file not found at path",
+    am: "የዳታ ፋይሉ በተመረጠው መንገድ አልተገኘም"
+  },
+  statusDataFileReadError: {
+    en: "Could not read data file",
+    am: "የዳታ ፋይሉን ማንበብ አልተቻለም"
+  },
+  statusTokenExpiryLabel: {
+    en: "Token expiry",
+    am: "የቶክን ማብቂያ"
+  },
+  statusTokenExpired: {
+    en: "Token has expired",
+    am: "የቶክኑ ጊዜ አልፏል"
+  },
+  statusTokenExpiresSoon: {
+    en: "Token expires in days:",
+    am: "ቶክኑ የሚያበቃበት ቀሪ ቀናት:"
+  },
+  statusTokenExpiryOkDays: {
+    en: "Days remaining:",
+    am: "ቀሪ ቀናት:"
+  },
+  statusRateLimitLabel: {
+    en: "Rate limit",
+    am: "የጥያቄ ገደብ"
+  },
+  statusRateLimitRemaining: {
+    en: "Remaining:",
+    am: "ቀሪ:"
+  },
+  statusRateLimitLow: {
+    en: "Rate limit nearly used. Remaining:",
+    am: "የጥያቄ ገደብ ሊያልቅ ነው። ቀሪ:"
+  },
+  statusLastSyncLabel: {
+    en: "Last sync",
+    am: "የመጨረሻ ማመሳሰል"
+  },
+  statusLastSyncNever: {
+    en: "No sync recorded yet",
+    am: "እስካሁን ማመሳሰል አልተመዘገበም"
+  },
+  statusLastSyncFailed: {
+    en: "Last sync attempt failed",
+    am: "የመጨረሻው የማመሳሰል ሙከራ አልተሳካም"
+  },
+  statusLastRefreshLabel: {
+    en: "Last data refresh",
+    am: "የመጨረሻ የዳታ እድሳት"
+  },
+  statusViewOnlyAuthError: {
+    en: "Token or key is no longer valid (401/403)",
+    am: "ቶክኑ ወይም ቁልፉ ከአሁን በኋላ አይሰራም (401/403)"
+  },
+  statusViewOnlyRefreshPending: {
+    en: "Waiting for first refresh",
+    am: "የመጀመሪያውን እድሳት በመጠበቅ ላይ"
+  },
+  statusDataAvailableLabel: {
+    en: "Data available",
+    am: "ዳታ መኖር"
+  },
+  statusDataUnreadable: {
+    en: "Loaded data is unreadable",
+    am: "የተጫነው ዳታ ማንበብ አልተቻለም"
+  },
+  statusNoDataThisMonth: {
+    en: "No data for this month",
+    am: "ለዚህ ወር ዳታ የለም"
+  },
+  statusDataAvailableOk: {
+    en: "Loaded for this month",
+    am: "ለዚህ ወር ተጭኗል"
+  },
+  statusDataProblemsLabel: {
+    en: "Data problems",
+    am: "የዳታ ችግሮች"
+  },
+  statusDataProblemsOk: {
+    en: "No manpower date or duplicate issues",
+    am: "የሰው ኃይል ቀን ወይም ድግግሞሽ ችግር የለም"
+  },
+  statusCrossMonthCount: {
+    en: "Cross-month manpower:",
+    am: "ወር የዘለለ ሰው ኃይል:"
+  },
+  statusDuplicatePeopleCount: {
+    en: "Duplicate people:",
+    am: "የተደገሙ ሰዎች:"
+  },
+  goToDataEditor: {
+    en: "Open Data Editor",
+    am: "ዳታ አርታዒን ክፈት"
+  },
+  statusLocalStorageLabel: {
+    en: "Local storage",
+    am: "የመሣሪያ ማከማቻ"
+  },
+  statusLocalStorageHigh: {
+    en: "Local storage above 80%",
+    am: "የመሣሪያ ማከማቻ ከ80% በላይ ነው"
+  },
+  statusRecheckBtn: {
+    en: "Check again",
+    am: "እንደገና ፈትሽ"
+  },
+  statusLastCheckedLabel: {
+    en: "Checked at",
+    am: "የተፈተሸበት ሰዓት"
   }
 };
 
