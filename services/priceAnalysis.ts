@@ -56,6 +56,8 @@ export interface MarketVolatilityMonthSummary {
   unchangedCount: number;
   avgRisingPct: number | null;
   avgFallingPct: number | null;
+  weightedRisePct: number | null;
+  weightedFallPct: number | null;
   extraCost: number;
   saving: number;
   net: number;
@@ -188,6 +190,8 @@ export const analyzeMarketPriceChanges = (
   let monthFallingPctAbsSum = 0;
   let monthExtraCostSum = 0;
   let monthSavingSum = 0;
+  let monthRiseBaseSpendSum = 0;
+  let monthFallBaseSpendSum = 0;
 
   // Until-month accumulators (Home monthly view tiles & net line: all compared series up to end of targetYM)
   let untilComparedCount = 0;
@@ -198,6 +202,8 @@ export const analyzeMarketPriceChanges = (
   let untilFallingPctAbsSum = 0;
   let untilExtraCostSum = 0;
   let untilSavingSum = 0;
+  let untilRiseBaseSpendSum = 0;
+  let untilFallBaseSpendSum = 0;
 
   byItem.forEach((purchases, key) => {
     if (purchases.length < 2) {
@@ -267,8 +273,13 @@ export const analyzeMarketPriceChanges = (
       }
       monthPurchases.forEach((p) => {
         const impact = p.qty * (p.price - first.price);
-        if (impact > 0) monthExtraCostSum += impact;
-        else if (impact < 0) monthSavingSum += Math.abs(impact);
+        if (impact > 0) {
+          monthExtraCostSum += impact;
+          monthRiseBaseSpendSum += p.qty * first.price;
+        } else if (impact < 0) {
+          monthSavingSum += Math.abs(impact);
+          monthFallBaseSpendSum += p.qty * first.price;
+        }
       });
     }
 
@@ -284,8 +295,13 @@ export const analyzeMarketPriceChanges = (
     }
     purchases.forEach((p) => {
       const impact = p.qty * (p.price - first.price);
-      if (impact > 0) untilExtraCostSum += impact;
-      else if (impact < 0) untilSavingSum += Math.abs(impact);
+      if (impact > 0) {
+        untilExtraCostSum += impact;
+        untilRiseBaseSpendSum += p.qty * first.price;
+      } else if (impact < 0) {
+        untilSavingSum += Math.abs(impact);
+        untilFallBaseSpendSum += p.qty * first.price;
+      }
     });
 
     const extraGroups: ImpactGroupLine[] = Array.from(extraMap.entries())
@@ -418,6 +434,8 @@ export const analyzeMarketPriceChanges = (
       unchangedCount: monthUnchangedCount,
       avgRisingPct: monthRisingCount > 0 ? monthRisingPctSum / monthRisingCount : null,
       avgFallingPct: monthFallingCount > 0 ? monthFallingPctAbsSum / monthFallingCount : null,
+      weightedRisePct: monthRiseBaseSpendSum > 0 ? (monthExtraCostSum / monthRiseBaseSpendSum) * 100 : null,
+      weightedFallPct: monthFallBaseSpendSum > 0 ? (monthSavingSum / monthFallBaseSpendSum) * 100 : null,
       extraCost: roundedMonthExtra,
       saving: roundedMonthSaving,
       net: roundedMonthExtra - roundedMonthSaving,
@@ -429,6 +447,8 @@ export const analyzeMarketPriceChanges = (
       unchangedCount: untilUnchangedCount,
       avgRisingPct: untilRisingCount > 0 ? untilRisingPctSum / untilRisingCount : null,
       avgFallingPct: untilFallingCount > 0 ? untilFallingPctAbsSum / untilFallingCount : null,
+      weightedRisePct: untilRiseBaseSpendSum > 0 ? (untilExtraCostSum / untilRiseBaseSpendSum) * 100 : null,
+      weightedFallPct: untilFallBaseSpendSum > 0 ? (untilSavingSum / untilFallBaseSpendSum) * 100 : null,
       extraCost: roundedUntilExtra,
       saving: roundedUntilSaving,
       net: roundedUntilExtra - roundedUntilSaving,

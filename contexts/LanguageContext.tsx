@@ -2520,29 +2520,29 @@ export const dictionary: Translations = {
     en: "About market rise and fall",
     am: "ስለ ገበያ ጭማሪ እና ቅናሽ"
   },
-  mv_infoRise: {
-    en: "Market rise: average % increase of items whose price went up compared with their first purchase.",
-    am: "የገበያ ጭማሪ: ዋጋቸው የጨመሩ ዕቃዎች ከመጀመሪያ ግዥ ዋጋቸው በአማካይ የጨመሩበት %።"
+  mv_infoRiseDesc: {
+    en: "How much more (%) we paid for items whose price went up compared with their first purchase.",
+    am: "ዋጋቸው የጨመሩ ዕቃዎችን ከመጀመሪያ ዋጋቸው በስንት % ከፍ ብለን እንደገዛን።"
   },
-  mv_infoFall: {
-    en: "Market fall: average % decrease of items whose price went down.",
-    am: "የገበያ ቅናሽ: ዋጋቸው የቀነሱ ዕቃዎች በአማካይ የቀነሱበት %።"
+  mv_infoFallDesc: {
+    en: "How much less (%) we paid for items whose price went down compared with their first purchase.",
+    am: "ዋጋቸው የቀነሱ ዕቃዎችን ከመጀመሪያ ዋጋቸው በስንት % ዝቅ ብለን እንደገዛን።"
   },
-  mv_infoMoney: {
-    en: "Extra cost and saving: quantity bought × price difference (compared with the first purchase price).",
-    am: "ተጨማሪ ወጪ እና ቁጠባ: የገዛነው ብዛት × የዋጋ ልዩነት (ከመጀመሪያ ግዥ ዋጋ ጋር ሲነጻጸር)።"
+  mv_infoExtraDesc: {
+    en: "Extra birr paid due to price rises = quantity × price difference.",
+    am: "በጭማሪ ምክንያት ተጨማሪ የከፈልነው ብር = ብዛት × የዋጋ ልዩነት።"
   },
-  mv_infoWhyDiffer: {
-    en: "The % weights each item's change equally, while birr includes the quantity bought, so the two can differ.",
-    am: "መቶኛው የእያንዳንዱን ዕቃ ለውጥ በእኩል ያያል፤ ብሩ ግን የገዛነውን ብዛት ያካትታል፤ ስለዚህ ሁለቱ ሊለያዩ ይችላሉ።"
+  mv_infoSavingDesc: {
+    en: "Birr saved due to price drops = quantity × price difference.",
+    am: "በቅናሽ ምክንያት ያተረፍነው ብር = ብዛት × የዋጋ ልዩነት።"
   },
-  mv_infoChartVsTiles: {
-    en: "The chart compares items with their previous purchase, while the tiles compare with the first purchase, so the numbers can differ.",
-    am: "ግራፉ ዕቃዎችን ከቀዳሚው ግዥ ጋር ያነጻጽራል፤ ሳጥኖቹ ደግሞ ከመጀመሪያው ግዥ ጋር፤ ስለዚህ ቁጥሮቹ ሊለያዩ ይችላሉ።"
+  mv_infoNetDesc: {
+    en: "The result when extra cost is compared with saving.",
+    am: "ተጨማሪ ወጪ ከቁጠባ ሲነጻጸር ውጤቱ።"
   },
-  mv_legendDotExplain: {
-    en: "Dot = one day or month; average % compared with the previous purchase. A break in the line means there was no rise (or fall) on that day.",
-    am: "ነጥብ = አንድ ቀን ወይም ወር፤ ከቀዳሚው ግዥ ጋር የተነጻጸረ አማካይ %። መስመር ከተቋረጠ በዚያ ቀን ምንም ጭማሪ (ወይም ቅናሽ) አልነበረም።"
+  mv_infoFootnote: {
+    en: "The percent is weighted by money spent and compared with each item's first purchase price. Because the two sides hold different items, the birr and percent can differ. The chart compares items with their previous purchase.",
+    am: "መቶኛው በገንዘቡ መጠን የተመዘነ ነው፤ ከዕቃው የመጀመሪያ ግዥ ዋጋ ጋር ይነጻጸራል። ሁለቱ ጎኖች የተለያዩ ዕቃዎችን ስለሚይዙ ብሩና መቶኛው ሊለያዩ ይችላሉ። ግራፉ ግን ዕቃዎችን ከቀዳሚው ግዥ ጋር ያነጻጽራል።"
   }
 };
 

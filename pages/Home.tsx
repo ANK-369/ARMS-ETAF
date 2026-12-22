@@ -2697,22 +2697,22 @@ const Home: React.FC = () => {
                  <div className="grid grid-cols-2 gap-3 mb-2">
                      <div className="bg-military-900/50 p-2 rounded border border-red-900/30 min-w-0">
                          <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_marketRise')}</span>
-                         <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.avgRisingPct !== null ? 'text-red-500' : 'text-gray-500'}`}>
-                             {volatilitySummary.avgRisingPct !== null ? `${volatilitySummary.avgRisingPct.toFixed(1)}%` : '—'}
+                         <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.weightedRisePct !== null ? 'text-red-500' : 'text-gray-500'}`}>
+                             {volatilitySummary.weightedRisePct !== null ? `${volatilitySummary.weightedRisePct.toFixed(1)}%` : '—'}
                          </span>
-                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.avgRisingPct !== null ? 'text-red-400' : 'text-gray-500'}`}>
-                             {volatilitySummary.avgRisingPct !== null
+                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.weightedRisePct !== null ? 'text-red-400' : 'text-gray-500'}`}>
+                             {volatilitySummary.weightedRisePct !== null
                                  ? `${t('vf_paExtraShort')}: ${volatilitySummary.extraCost.toLocaleString()} ${t('birr')}`
                                  : '—'}
                          </span>
                      </div>
                      <div className="bg-military-900/50 p-2 rounded border border-green-900/30 min-w-0">
                          <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_marketFall')}</span>
-                         <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.avgFallingPct !== null ? 'text-green-500' : 'text-gray-500'}`}>
-                             {volatilitySummary.avgFallingPct !== null ? `${volatilitySummary.avgFallingPct.toFixed(1)}%` : '—'}
+                         <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.weightedFallPct !== null ? 'text-green-500' : 'text-gray-500'}`}>
+                             {volatilitySummary.weightedFallPct !== null ? `${volatilitySummary.weightedFallPct.toFixed(1)}%` : '—'}
                          </span>
-                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.avgFallingPct !== null ? 'text-green-400' : 'text-gray-500'}`}>
-                             {volatilitySummary.avgFallingPct !== null
+                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.weightedFallPct !== null ? 'text-green-400' : 'text-gray-500'}`}>
+                             {volatilitySummary.weightedFallPct !== null
                                  ? `${t('vf_paSavingShort')}: ${volatilitySummary.saving.toLocaleString()} ${t('birr')}`
                                  : '—'}
                          </span>
@@ -2720,12 +2720,35 @@ const Home: React.FC = () => {
                  </div>
 
                  {showVolatilityInfo && (
-                     <div className="mb-3 p-3 rounded-lg bg-slate-950/90 border border-gray-700 text-[11px] text-gray-300 leading-relaxed space-y-1.5 break-words whitespace-normal">
-                         <p>{t('mv_infoRise')}</p>
-                         <p>{t('mv_infoFall')}</p>
-                         <p>{t('mv_infoMoney')}</p>
-                         <p>{t('mv_infoWhyDiffer')}</p>
-                         <p>{t('mv_infoChartVsTiles')}</p>
+                     <div className="mb-3 p-3 rounded-lg bg-slate-950/90 border border-gray-700 text-sm text-gray-200 leading-relaxed space-y-2 break-words whitespace-normal min-w-0">
+                         <p>
+                             <span className="font-bold text-red-500">{t('mv_marketRise')}</span>
+                             {': '}
+                             <span>{t('mv_infoRiseDesc')}</span>
+                         </p>
+                         <p>
+                             <span className="font-bold text-green-500">{t('mv_marketFall')}</span>
+                             {': '}
+                             <span>{t('mv_infoFallDesc')}</span>
+                         </p>
+                         <p>
+                             <span className="font-bold text-red-500">{t('vf_paExtraShort')}</span>
+                             {': '}
+                             <span>{t('mv_infoExtraDesc')}</span>
+                         </p>
+                         <p>
+                             <span className="font-bold text-green-500">{t('vf_paSavingShort')}</span>
+                             {': '}
+                             <span>{t('mv_infoSavingDesc')}</span>
+                         </p>
+                         <p>
+                             <span className="font-bold text-white">{t('mv_netShort')}</span>
+                             {': '}
+                             <span>{t('mv_infoNetDesc')}</span>
+                         </p>
+                         <p className="text-xs text-gray-400 font-normal pt-1 leading-relaxed">
+                             {t('mv_infoFootnote')}
+                         </p>
                      </div>
                  )}
 
@@ -2756,7 +2779,6 @@ const Home: React.FC = () => {
                  <div className="mt-2 bg-military-900/50 p-3 rounded text-xs text-gray-400 border border-gray-800 space-y-1">
                      <div className="flex items-center gap-2"><div className="w-3 h-3 bg-red-500 rounded-full shrink-0"></div> <span className="break-words">{t('mv_marketRise')}</span></div>
                      <div className="flex items-center gap-2"><div className="w-3 h-3 bg-green-500 rounded-full shrink-0"></div> <span className="break-words">{t('mv_marketFall')}</span></div>
-                     <p className="text-[11px] text-gray-400 leading-relaxed pt-1 break-words">{t('mv_legendDotExplain')}</p>
                  </div>
 
                  <button onClick={() => navigate('/search', { state: { defaultTab: 'trends' } })} className="mt-4 text-xs text-blue-400 hover:text-white flex items-center gap-1 border border-blue-900/50 p-2 rounded hover:bg-blue-900/20 transition w-fit shrink-0">
