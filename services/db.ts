@@ -218,10 +218,18 @@ export const normalizeAccessKeyHistory = (raw: any): AccessKeyHistoryEntry[] => 
     if (!item || typeof item !== 'object') return;
     const kid = typeof item.kid === 'string' ? item.kid.trim() : '';
     if (!kid) return;
-    const status: 'active' | 'abandoned' = item.status === 'abandoned' ? 'abandoned' : 'active';
+    const status: 'active' | 'abandoned' | 'deleted' =
+      item.status === 'deleted'
+        ? 'deleted'
+        : item.status === 'abandoned'
+          ? 'abandoned'
+          : 'active';
     const createdAt = typeof item.createdAt === 'string' ? item.createdAt.trim() : '';
     const abandonedAt = typeof item.abandonedAt === 'string' && item.abandonedAt.trim()
       ? item.abandonedAt.trim()
+      : undefined;
+    const deletedAt = typeof item.deletedAt === 'string' && item.deletedAt.trim()
+      ? item.deletedAt.trim()
       : undefined;
     const rawHint = typeof item.tokenHint === 'string' ? item.tokenHint.trim() : '';
     const tokenHint = rawHint.length > 4 ? rawHint.slice(-4) : rawHint;
@@ -233,7 +241,8 @@ export const normalizeAccessKeyHistory = (raw: any): AccessKeyHistoryEntry[] => 
       status,
       tokenHint
     };
-    if (abandonedAt && status === 'abandoned') entry.abandonedAt = abandonedAt;
+    if (abandonedAt && (status === 'abandoned' || status === 'deleted')) entry.abandonedAt = abandonedAt;
+    if (deletedAt && status === 'deleted') entry.deletedAt = deletedAt;
     if (note) entry.note = note;
     entries.push(entry);
   });
@@ -266,11 +275,18 @@ export const mergeAccessKeyHistories = (
       merged.set(entry.kid, { ...entry });
       return;
     }
-    const status: 'active' | 'abandoned' =
-      existing.status === 'abandoned' || entry.status === 'abandoned' ? 'abandoned' : 'active';
+    const status: 'active' | 'abandoned' | 'deleted' =
+      existing.status === 'deleted' || entry.status === 'deleted'
+        ? 'deleted'
+        : existing.status === 'abandoned' || entry.status === 'abandoned'
+          ? 'abandoned'
+          : 'active';
     const createdAt = pickEarliest(existing.createdAt, entry.createdAt);
-    const abandonedAt = status === 'abandoned'
+    const abandonedAt = (status === 'abandoned' || status === 'deleted')
       ? pickLatest(existing.abandonedAt, entry.abandonedAt)
+      : undefined;
+    const deletedAt = status === 'deleted'
+      ? pickLatest(existing.deletedAt, entry.deletedAt)
       : undefined;
     const tokenHint = existing.tokenHint || entry.tokenHint || '';
     const note = entry.note || existing.note;
@@ -282,6 +298,7 @@ export const mergeAccessKeyHistories = (
       tokenHint
     };
     if (abandonedAt) next.abandonedAt = abandonedAt;
+    if (deletedAt) next.deletedAt = deletedAt;
     if (note) next.note = note;
     merged.set(entry.kid, next);
   };
@@ -908,23 +925,26 @@ export const saveDB = (
           const plannerChanged = Boolean(data.mealPlanner) && JSON.stringify(incomingPlanner) !== JSON.stringify(normalizeMealPlanner(masterDb.mealPlanner));
           let mergedKeyHistory = mergeAccessKeyHistories(masterDb.accessKeyHistory, data.accessKeyHistory);
           if (reactivatedKid) {
-            const nowIso = new Date().toISOString();
-            mergedKeyHistory = mergedKeyHistory.map(entry => {
-              if (entry.kid === reactivatedKid) {
-                const next: AccessKeyHistoryEntry = {
-                  kid: entry.kid,
-                  createdAt: entry.createdAt,
-                  status: 'active',
-                  tokenHint: entry.tokenHint
-                };
-                if (entry.note) next.note = entry.note;
-                return next;
-              }
-              if (entry.status === 'active') {
-                return { ...entry, status: 'abandoned', abandonedAt: nowIso };
-              }
-              return entry;
-            });
+            const targetIsDeleted = mergedKeyHistory.some(e => e.kid === reactivatedKid && e.status === 'deleted');
+            if (!targetIsDeleted) {
+              const nowIso = new Date().toISOString();
+              mergedKeyHistory = mergedKeyHistory.map(entry => {
+                if (entry.kid === reactivatedKid) {
+                  const next: AccessKeyHistoryEntry = {
+                    kid: entry.kid,
+                    createdAt: entry.createdAt,
+                    status: 'active',
+                    tokenHint: entry.tokenHint
+                  };
+                  if (entry.note) next.note = entry.note;
+                  return next;
+                }
+                if (entry.status === 'active') {
+                  return { ...entry, status: 'abandoned', abandonedAt: nowIso };
+                }
+                return entry;
+              });
+            }
           }
           const keyHistoryChanged = JSON.stringify(mergedKeyHistory) !== JSON.stringify(normalizeAccessKeyHistory(masterDb.accessKeyHistory));
 
@@ -950,23 +970,26 @@ export const saveDB = (
       const existingMaster = readMasterDBFromStorage();
       let mergedKeyHistory = mergeAccessKeyHistories(existingMaster?.accessKeyHistory, data.accessKeyHistory);
       if (reactivatedKid) {
-        const nowIso = new Date().toISOString();
-        mergedKeyHistory = mergedKeyHistory.map(entry => {
-          if (entry.kid === reactivatedKid) {
-            const next: AccessKeyHistoryEntry = {
-              kid: entry.kid,
-              createdAt: entry.createdAt,
-              status: 'active',
-              tokenHint: entry.tokenHint
-            };
-            if (entry.note) next.note = entry.note;
-            return next;
-          }
-          if (entry.status === 'active') {
-            return { ...entry, status: 'abandoned', abandonedAt: nowIso };
-          }
-          return entry;
-        });
+        const targetIsDeleted = mergedKeyHistory.some(e => e.kid === reactivatedKid && e.status === 'deleted');
+        if (!targetIsDeleted) {
+          const nowIso = new Date().toISOString();
+          mergedKeyHistory = mergedKeyHistory.map(entry => {
+            if (entry.kid === reactivatedKid) {
+              const next: AccessKeyHistoryEntry = {
+                kid: entry.kid,
+                createdAt: entry.createdAt,
+                status: 'active',
+                tokenHint: entry.tokenHint
+              };
+              if (entry.note) next.note = entry.note;
+              return next;
+            }
+            if (entry.status === 'active') {
+              return { ...entry, status: 'abandoned', abandonedAt: nowIso };
+            }
+            return entry;
+          });
+        }
       }
 
       syncCredentialsWithDb(data);

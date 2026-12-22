@@ -1,5 +1,15 @@
-import { fetchFileConditionalFromGitHub, getGitHubConfig, parseGitHubJsonText } from './githubService';
+import { fetchFileConditionalFromGitHub, parseGitHubJsonText } from './githubService';
 import { prepareSharedDatabaseJson } from './db';
+import {
+  checkViewerControl,
+  clearViewerSessionAndData,
+  extractFileKid,
+  getActiveViewerCredentials,
+  hashKeyId,
+  isAnyCandidateDeleted,
+  KEY_DELETED_EVENT,
+  READONLY_LINKED_KID_HASH_KEY,
+} from './armsControl';
 
 export const READONLY_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
 export const READONLY_FOCUS_COOLDOWN_MS = 60 * 1000;
@@ -44,28 +54,65 @@ export const resetReadOnlyRefreshState = () => {
 };
 
 const getReadOnlyCredentials = (): { owner: string; repo: string; token: string } | null => {
-  if (localStorage.getItem('arms_guest_login') === 'true') {
-    const raw = localStorage.getItem('arms_guest_access');
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.o && parsed.r && parsed.t) {
-          return { owner: parsed.o, repo: parsed.r, token: parsed.t };
-        }
-      } catch {
-        return null;
+  return getActiveViewerCredentials();
+};
+
+const getViewerKeyCandidates = (): { candidateKeys: string[]; extraHashes: string[] } => {
+  const candidates: string[] = [];
+  const extraHashes: string[] = [];
+
+  try {
+    const rawGuest = localStorage.getItem('arms_guest_access');
+    if (rawGuest) {
+      const parsed = JSON.parse(rawGuest);
+      if (parsed && typeof parsed.k === 'string' && parsed.k.trim()) {
+        candidates.push(parsed.k.trim());
       }
-      return null;
     }
+  } catch {
+    // Ignore parse errors
   }
 
-  // Matches Login.tsx secret-key sign-in and DB Administration view-only mode,
-  // which both fetch via getGitHubConfig() when arms_guest_access is absent.
-  const conf = getGitHubConfig();
-  if (conf.owner && conf.repo && conf.token) {
-    return { owner: conf.owner, repo: conf.repo, token: conf.token };
+  const roKey = (localStorage.getItem('arms_readonly_secret_key') || '').trim();
+  if (roKey) candidates.push(roKey);
+
+  const sessionKey = (sessionStorage.getItem('arms_session_secret_key') || '').trim();
+  if (sessionKey) candidates.push(sessionKey);
+
+  const linkedHash = (localStorage.getItem(READONLY_LINKED_KID_HASH_KEY) || '').trim();
+  if (linkedHash) extraHashes.push(linkedHash);
+
+  return { candidateKeys: candidates, extraHashes };
+};
+
+let controlInFlight = false;
+
+export const runLiveViewerControlCheck = async (): Promise<'allowed' | 'closed' | 'deleted' | 'error' | 'skipped'> => {
+  if (localStorage.getItem('arms_readonly_mode') !== 'true') return 'skipped';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'error';
+  if (controlInFlight) return 'skipped';
+
+  const creds = getReadOnlyCredentials();
+  if (!creds) return 'skipped';
+
+  const { candidateKeys, extraHashes } = getViewerKeyCandidates();
+  controlInFlight = true;
+  try {
+    const res = await checkViewerControl({
+      creds,
+      candidateKeys,
+      extraHashes,
+      persistViewClosed: true,
+    });
+    if (res.status === 'deleted') {
+      resetReadOnlyRefreshState();
+      clearViewerSessionAndData();
+      window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+    }
+    return res.status;
+  } finally {
+    controlInFlight = false;
   }
-  return null;
 };
 
 export const refreshReadOnlyData = async (options?: { manual?: boolean; respectingCooldown?: boolean }): Promise<void> => {
@@ -73,8 +120,6 @@ export const refreshReadOnlyData = async (options?: { manual?: boolean; respecti
   const respectingCooldown = Boolean(options?.respectingCooldown);
 
   if (localStorage.getItem('arms_readonly_mode') !== 'true') return;
-  const targetPath = (localStorage.getItem('arms_readonly_file_path') || '').trim();
-  if (!targetPath) return;
   if (typeof document !== 'undefined' && document.hidden && !manual) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (inFlight) return;
@@ -86,6 +131,9 @@ export const refreshReadOnlyData = async (options?: { manual?: boolean; respecti
 
   const creds = getReadOnlyCredentials();
   if (!creds) return;
+
+  const targetPath = (localStorage.getItem('arms_readonly_file_path') || '').trim();
+  const { candidateKeys, extraHashes } = getViewerKeyCandidates();
 
   if (cachedPath !== targetPath) {
     cachedPath = targetPath;
@@ -101,6 +149,27 @@ export const refreshReadOnlyData = async (options?: { manual?: boolean; respecti
   }
 
   try {
+    // Always check arms-control.json fresh BEFORE fetching ledger data
+    const controlRes = await checkViewerControl({
+      creds,
+      candidateKeys,
+      extraHashes,
+      persistViewClosed: true,
+    });
+
+    if (controlRes.status === 'deleted') {
+      resetReadOnlyRefreshState();
+      clearViewerSessionAndData();
+      window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+      return;
+    }
+
+    if (controlRes.status === 'closed') {
+      return;
+    }
+
+    if (!targetPath) return;
+
     const fileRes = await fetchFileConditionalFromGitHub(
       creds.owner,
       creds.repo,
@@ -137,6 +206,33 @@ export const refreshReadOnlyData = async (options?: { manual?: boolean; respecti
     }
 
     const parsedData = parseGitHubJsonText(fileRes.text);
+    const fileKid = extractFileKid(parsedData);
+    const fileShortSecret = ((parsedData.securityCredentials?.secretKey || parsedData.secretKey || '') as string).trim();
+
+    if (controlRes.status === 'allowed') {
+      const blockedByFileKey = await isAnyCandidateDeleted(
+        [fileKid, fileShortSecret],
+        controlRes.control.deletedKeyHashes
+      );
+      if (blockedByFileKey) {
+        resetReadOnlyRefreshState();
+        clearViewerSessionAndData();
+        window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+        return;
+      }
+    }
+
+    if (fileKid) {
+      try {
+        const linkedHash = await hashKeyId(fileKid);
+        if (linkedHash) {
+          localStorage.setItem(READONLY_LINKED_KID_HASH_KEY, linkedHash);
+        }
+      } catch {
+        // Ignore hashing errors
+      }
+    }
+
     const nextJson = prepareSharedDatabaseJson(parsedData);
     const currentJson = localStorage.getItem('arms_shared_database');
 
@@ -162,11 +258,18 @@ export const startReadOnlyAutoRefresh = (): (() => void) => {
 
   const handleVisibilityOrFocus = () => {
     if (document.hidden) return;
+    void runLiveViewerControlCheck();
     void refreshReadOnlyData({ respectingCooldown: true });
+  };
+
+  const handleOnline = () => {
+    void runLiveViewerControlCheck();
+    void refreshReadOnlyData();
   };
 
   document.addEventListener('visibilitychange', handleVisibilityOrFocus);
   window.addEventListener('focus', handleVisibilityOrFocus);
+  window.addEventListener('online', handleOnline);
 
   const intervalId = window.setInterval(() => {
     if (document.hidden || navigator.onLine === false) return;
@@ -176,6 +279,7 @@ export const startReadOnlyAutoRefresh = (): (() => void) => {
   return () => {
     document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     window.removeEventListener('focus', handleVisibilityOrFocus);
+    window.removeEventListener('online', handleOnline);
     window.clearInterval(intervalId);
   };
 };

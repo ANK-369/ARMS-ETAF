@@ -379,8 +379,9 @@ export interface MealPlannerData {
 export interface AccessKeyHistoryEntry {
   kid: string;
   createdAt: string;
-  status: 'active' | 'abandoned';
+  status: 'active' | 'abandoned' | 'deleted';
   abandonedAt?: string;
+  deletedAt?: string;
   tokenHint: string; // Last 4 characters of token only — never full key or token
   note?: string;
 }

@@ -285,6 +285,244 @@ const classifyFetchError = (err: unknown): GitHubLookupErrorCode => {
 
 export const parseGitHubJsonText = (text: string): AppData => JSON.parse(text) as AppData;
 
+export const ARMS_CONTROL_FILE_PATH = 'arms-control.json';
+
+export interface ArmsControlFileData {
+  viewEnabled: boolean;
+  deletedKeyHashes: string[];
+  updatedAt: string;
+}
+
+const normalizeControlData = (raw: any): ArmsControlFileData => {
+  const viewEnabled = typeof raw?.viewEnabled === 'boolean' ? raw.viewEnabled : true;
+  const deletedKeyHashes: string[] = Array.isArray(raw?.deletedKeyHashes)
+    ? Array.from(
+        new Set<string>(
+          raw.deletedKeyHashes
+            .filter((item: unknown): item is string => typeof item === 'string')
+            .map((item: string) => item.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      )
+    : [];
+  const updatedAt = typeof raw?.updatedAt === 'string' ? raw.updatedAt : '';
+  return { viewEnabled, deletedKeyHashes, updatedAt };
+};
+
+export const readControlFileFromGitHub = async (
+  creds?: { owner: string; repo: string; token: string }
+): Promise<{
+  status: 'ok' | 'missing' | 'error';
+  data: ArmsControlFileData | null;
+  sha: string | null;
+  error: string | null;
+  errorCode: GitHubLookupErrorCode | null;
+}> => {
+  const config = creds
+    ? { owner: creds.owner, repo: creds.repo, token: creds.token, enabled: true }
+    : getGitHubConfig();
+
+  if ((!config.enabled && !creds) || !config.token?.trim() || !config.owner?.trim() || !config.repo?.trim()) {
+    return { status: 'error', data: null, sha: null, error: 'GitHub Sync not configured', errorCode: 'NOT_CONFIGURED' };
+  }
+
+  const fileRes = await fetchFileTextFromGitHub(
+    config.owner.trim(),
+    config.repo.trim(),
+    config.token.trim(),
+    ARMS_CONTROL_FILE_PATH,
+    { noStore: true }
+  );
+
+  if (fileRes.errorCode === 'NOT_FOUND') {
+    return {
+      status: 'missing',
+      data: { viewEnabled: true, deletedKeyHashes: [], updatedAt: '' },
+      sha: null,
+      error: null,
+      errorCode: null
+    };
+  }
+
+  if (fileRes.error || fileRes.text === null) {
+    return {
+      status: 'error',
+      data: null,
+      sha: null,
+      error: fileRes.error || 'Unable to read control file',
+      errorCode: fileRes.errorCode || 'READ_ERROR'
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(fileRes.text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        status: 'error',
+        data: null,
+        sha: fileRes.sha,
+        error: 'Control file format is invalid',
+        errorCode: 'READ_ERROR'
+      };
+    }
+    return {
+      status: 'ok',
+      data: normalizeControlData(parsed),
+      sha: fileRes.sha,
+      error: null,
+      errorCode: null
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      data: null,
+      sha: fileRes.sha,
+      error: err instanceof Error ? err.message : 'Failed to parse control file',
+      errorCode: 'READ_ERROR'
+    };
+  }
+};
+
+export const writeControlFileToGitHub = async (
+  patch: {
+    viewEnabled?: boolean;
+    addDeletedKeyHashes?: string[];
+  }
+): Promise<{
+  success: boolean;
+  data: ArmsControlFileData | null;
+  error: string | null;
+  errorCode?: GitHubLookupErrorCode | null;
+}> => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') {
+    return {
+      success: false,
+      data: null,
+      error: 'Control file cannot be modified in view-only mode.',
+      errorCode: 'AUTH'
+    };
+  }
+
+  const config = getGitHubConfig();
+  if (!config.enabled || !config.token?.trim() || !config.owner?.trim() || !config.repo?.trim()) {
+    return {
+      success: false,
+      data: null,
+      error: 'GitHub Sync not configured',
+      errorCode: 'NOT_CONFIGURED'
+    };
+  }
+
+  const owner = config.owner.trim();
+  const repo = config.repo.trim();
+  const token = config.token.trim();
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/${ARMS_CONTROL_FILE_PATH}`;
+
+  const addHashes = (patch.addDeletedKeyHashes || [])
+    .filter((h): h is string => typeof h === 'string')
+    .map(h => h.trim().toLowerCase())
+    .filter(Boolean);
+
+  const MAX_RETRIES = 3;
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (attempt > 0) {
+      const backoffDelay = Math.pow(2, attempt) * 250 + Math.floor(Math.random() * 100);
+      await new Promise(resolve => setTimeout(resolve, backoffDelay));
+    }
+
+    const latest = await readControlFileFromGitHub({ owner, repo, token });
+    if (latest.status === 'error') {
+      return {
+        success: false,
+        data: null,
+        error: latest.error || 'Could not read current control file from GitHub.',
+        errorCode: latest.errorCode
+      };
+    }
+
+    const base: ArmsControlFileData = latest.data || {
+      viewEnabled: true,
+      deletedKeyHashes: [],
+      updatedAt: ''
+    };
+
+    const mergedHashes = Array.from(new Set([...base.deletedKeyHashes, ...addHashes]));
+    const nextData: ArmsControlFileData = {
+      viewEnabled: typeof patch.viewEnabled === 'boolean' ? patch.viewEnabled : base.viewEnabled,
+      deletedKeyHashes: mergedHashes,
+      updatedAt: new Date().toISOString()
+    };
+
+    const body: Record<string, unknown> = {
+      message: `ARMS Control Update: ${nextData.updatedAt}`,
+      content: toBase64(JSON.stringify(nextData, null, 2))
+    };
+    if (latest.sha) {
+      body.sha = latest.sha;
+    }
+
+    try {
+      const response = await fetchWithTimeout(
+        url,
+        {
+          method: 'PUT',
+          cache: 'no-store',
+          headers: {
+            'Authorization': `token ${token}`,
+            'Content-Type': 'application/json',
+            'Accept': 'application/vnd.github.v3+json'
+          },
+          body: JSON.stringify(body)
+        },
+        GITHUB_META_TIMEOUT_MS
+      );
+
+      if ((response.status === 409 || response.status === 422) && attempt < MAX_RETRIES) {
+        continue;
+      }
+
+      if (!response.ok) {
+        const errText = await response.text();
+        let errMsg = `GitHub Error ${response.status}: `;
+        try {
+          const parsed = JSON.parse(errText);
+          errMsg += parsed.message || errText;
+        } catch {
+          errMsg += errText || response.statusText;
+        }
+        return {
+          success: false,
+          data: null,
+          error: errMsg,
+          errorCode: classifyGitHubStatus(response)
+        };
+      }
+
+      return { success: true, data: nextData, error: null, errorCode: null };
+    } catch (err) {
+      return {
+        success: false,
+        data: null,
+        error: err instanceof Error ? err.message : String(err),
+        errorCode: classifyFetchError(err)
+      };
+    }
+  }
+
+  return {
+    success: false,
+    data: null,
+    error: 'Conflict updating control file on GitHub. Please try again.',
+    errorCode: 'READ_ERROR'
+  };
+};
+
+const isControlFilePath = (filePath: string): boolean => {
+  const normalized = (filePath || '').trim().replace(/^\/+/, '').toLowerCase();
+  return normalized === ARMS_CONTROL_FILE_PATH.toLowerCase();
+};
+
 const fetchFileTextFromGitHub = async (
   owner: string,
   repo: string,
@@ -294,6 +532,7 @@ const fetchFileTextFromGitHub = async (
     ifNoneMatch?: string;
     cachedSha?: string;
     shortConditionalTimeout?: boolean;
+    noStore?: boolean;
   }
 ): Promise<{
   text: string | null;
@@ -307,19 +546,25 @@ const fetchFileTextFromGitHub = async (
   const url = `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}`;
   const ifNoneMatch = options?.ifNoneMatch || '';
   const cachedSha = options?.cachedSha || '';
-  const initialTimeoutMs = options?.shortConditionalTimeout ? GITHUB_META_TIMEOUT_MS : GITHUB_CONTENT_TIMEOUT_MS;
+  const initialTimeoutMs = (options?.shortConditionalTimeout || options?.noStore)
+    ? GITHUB_META_TIMEOUT_MS
+    : GITHUB_CONTENT_TIMEOUT_MS;
   const headers: Record<string, string> = {
     'Authorization': `token ${token}`,
     'Accept': 'application/vnd.github.v3+json'
   };
-  if (ifNoneMatch) {
+  if (ifNoneMatch && !options?.noStore) {
     headers['If-None-Match'] = ifNoneMatch;
   }
 
   const controller = new AbortController();
   let timer = setTimeout(() => controller.abort(), initialTimeoutMs);
   try {
-    const res = await fetch(url, { headers, signal: controller.signal });
+    const fetchInit: RequestInit = { headers, signal: controller.signal };
+    if (options?.noStore) {
+      fetchInit.cache = 'no-store';
+    }
+    const res = await fetch(url, fetchInit);
 
     if (res.status === 304) {
       return {
@@ -870,7 +1115,7 @@ export const listAllRepositoryBackups = async (
           console.error(`Error scanning folder ${folderName}:`, err);
         });
         folderPromises.push(folderPromise);
-      } else if (item.type === 'file' && item.name.endsWith('.json')) {
+      } else if (item.type === 'file' && item.name.endsWith('.json') && !isControlFilePath(item.path)) {
         filesList.push({
           path: item.path,
           name: item.name,
@@ -1000,7 +1245,7 @@ export const findFilesBySecretKey = async (
 
     // Fast path: check preferredPath (payload.p) ONLY when it belongs to the current month's folder
     let fastPathChecked = false;
-    if (preferredPath && isCurrentMonthFolder(preferredFolder)) {
+    if (preferredPath && !isControlFilePath(preferredPath) && isCurrentMonthFolder(preferredFolder)) {
       fastPathChecked = true;
       options?.onProgress?.({ phase: 'checking_target' });
       const fastRes = await checkFile(preferredPath);
@@ -1026,9 +1271,10 @@ export const findFilesBySecretKey = async (
       return { paths: [], error, errorCode: listErrCode || 'READ_ERROR' };
     }
 
-    const baseFiles = fastPathChecked && preferredPath
+    const baseFiles = (fastPathChecked && preferredPath
       ? files.filter(f => f.path !== preferredPath)
-      : files;
+      : files
+    ).filter(f => !isControlFilePath(f.path));
 
     const getPriorityTier = (f: RepoFileDetail): number => {
       if (isCurrentMonthFolder(f.folder)) {

@@ -8,6 +8,16 @@ import { saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsern
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, findFilesBySecretKey, GitHubLookupErrorCode, FindFilesProgress } from '../services/githubService';
 import { isAccessKey } from '../services/accessKey';
 import { formatSecretLookupError as formatLookupErrorShared, formatSearchProgress, signInWithAccessKey } from '../services/accessKeySignIn';
+import {
+  checkViewerControl,
+  extractFileKid,
+  getKeyDeletedMessage,
+  getViewClosedMessage,
+  hashKeyId,
+  isAnyCandidateDeleted,
+  READONLY_LINKED_KID_HASH_KEY,
+  setViewClosedPersisted,
+} from '../services/armsControl';
 import etafLogo from '../assets/images/etaf_logo.png';
 
 interface LoginProps {
@@ -316,6 +326,28 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
     // 2. Existing flow for plain keys
     try {
+      const conf = getGitHubConfig();
+      const plainCreds = (conf.enabled && conf.owner && conf.repo && conf.token)
+        ? { owner: conf.owner, repo: conf.repo, token: conf.token }
+        : null;
+      if (plainCreds) {
+        const controlCheck = await checkViewerControl({
+          creds: plainCreds,
+          candidateKeys: [enteredSecretKey],
+          persistViewClosed: false,
+        });
+        if (controlCheck.status === 'deleted') {
+          setSecretKeyMessage({ text: getKeyDeletedMessage(language), type: "error" });
+          setLoading(false);
+          return;
+        }
+        if (controlCheck.status === 'closed') {
+          setSecretKeyMessage({ text: getViewClosedMessage(language), type: "error" });
+          setLoading(false);
+          return;
+        }
+      }
+
       const { paths, error, errorCode, unreadablePaths } = await findFilesBySecretKey(
         enteredSecretKey,
         undefined,
@@ -362,6 +394,29 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
     setLoading(true);
 
     try {
+      const conf = getGitHubConfig();
+      const plainCreds = (conf.enabled && conf.owner && conf.repo && conf.token)
+        ? { owner: conf.owner, repo: conf.repo, token: conf.token }
+        : null;
+      const controlCheck = plainCreds
+        ? await checkViewerControl({
+            creds: plainCreds,
+            candidateKeys: [enteredSecretKey],
+            persistViewClosed: false,
+          })
+        : ({ status: 'error' } as const);
+
+      if (controlCheck.status === 'deleted') {
+        setSecretKeyMessage({ text: getKeyDeletedMessage(language), type: "error" });
+        setLoading(false);
+        return;
+      }
+      if (controlCheck.status === 'closed') {
+        setSecretKeyMessage({ text: getViewClosedMessage(language), type: "error" });
+        setLoading(false);
+        return;
+      }
+
       const { data, error, errorCode } = await fetchFromGitHub(filePath);
       if (error) {
         setSecretKeyMessage({
@@ -369,11 +424,25 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
           type: "error"
         });
       } else if (data) {
+        const fileKid = extractFileKid(data);
+        const fileShortSecret = ((data.securityCredentials?.secretKey || data.secretKey || '') as string).trim();
+        if (controlCheck.status === 'allowed') {
+          const blockedByFileKey = await isAnyCandidateDeleted(
+            [enteredSecretKey, fileKid, fileShortSecret],
+            controlCheck.control.deletedKeyHashes
+          );
+          if (blockedByFileKey) {
+            setSecretKeyMessage({ text: getKeyDeletedMessage(language), type: "error" });
+            setLoading(false);
+            return;
+          }
+          setViewClosedPersisted(false);
+        }
+
         // Successfully fetched! Save into shared read-only database (arms_shared_database)
         localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
         localStorage.setItem('arms_guest_login', 'true');
         localStorage.removeItem('arms_guest_access');
-        const conf = getGitHubConfig();
         const baseline = `${conf.owner || ''}|${conf.repo || ''}|${conf.token || ''}|${conf.path || ''}`;
         localStorage.setItem('arms_guest_config_baseline', baseline);
         localStorage.setItem('arms_guest_selected_file', filePath);
@@ -382,6 +451,17 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         localStorage.setItem('arms_readonly_secret_key', enteredSecretKey);
         localStorage.setItem('arms_readonly_file_path', filePath);
         sessionStorage.setItem('arms_session_secret_key', enteredSecretKey);
+
+        if (fileKid) {
+          try {
+            const linkedHash = await hashKeyId(fileKid);
+            if (linkedHash) {
+              localStorage.setItem(READONLY_LINKED_KID_HASH_KEY, linkedHash);
+            }
+          } catch {
+            // Ignore hashing errors
+          }
+        }
         
         // Dispatch custom event to notify layout
         window.dispatchEvent(new Event('arms_readonly_update'));

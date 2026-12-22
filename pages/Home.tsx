@@ -6,6 +6,17 @@ import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
 import {
+  checkViewerControl,
+  clearViewerSessionAndData,
+  extractFileKid,
+  getKeyDeletedMessage,
+  getViewClosedMessage,
+  hashKeyId,
+  isAnyCandidateDeleted,
+  KEY_DELETED_EVENT,
+  READONLY_LINKED_KID_HASH_KEY,
+} from '../services/armsControl';
+import {
   STATUS_CHECK_INTERVAL_MS,
   TOKEN_EXPIRY_WARNING_DAYS,
   RATE_LIMIT_WARNING_THRESHOLD,
@@ -459,14 +470,55 @@ const Home: React.FC = () => {
           setFileError(null);
           try {
             const guestCreds = getGuestCreds();
+            const controlCheck = await checkViewerControl({
+              creds: guestCreds || undefined,
+              candidateKeys: activeSecretKeys,
+              extraHashes: [localStorage.getItem(READONLY_LINKED_KID_HASH_KEY)],
+              persistViewClosed: isGuest || localStorage.getItem('arms_readonly_mode') === 'true',
+            });
+            if (currentReqId !== loadFileReqIdRef.current) return;
+            if (controlCheck.status === 'deleted') {
+              clearViewerSessionAndData();
+              window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+              setFileError(getKeyDeletedMessage(language));
+              return;
+            }
+            if (controlCheck.status === 'closed') {
+              setFileError(getViewClosedMessage(language));
+              return;
+            }
+
             const { data: fetchedData, error } = await fetchFromGitHub(targetPath, false, guestCreds);
             if (currentReqId !== loadFileReqIdRef.current) return;
             if (error) {
               setFileError(error);
             } else if (fetchedData) {
+              const fileKid = extractFileKid(fetchedData);
+              const fileShortSecret = ((fetchedData.securityCredentials?.secretKey || fetchedData.secretKey || '') as string).trim();
+              if (controlCheck.status === 'allowed') {
+                const blockedByFileKey = await isAnyCandidateDeleted(
+                  [...activeSecretKeys, fileKid, fileShortSecret],
+                  controlCheck.control.deletedKeyHashes
+                );
+                if (blockedByFileKey) {
+                  clearViewerSessionAndData();
+                  window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+                  setFileError(getKeyDeletedMessage(language));
+                  return;
+                }
+              }
+
               localStorage.setItem('arms_shared_database', prepareSharedDatabaseJson(fetchedData));
               localStorage.setItem('arms_readonly_mode', 'true');
               localStorage.setItem('arms_readonly_file_path', targetPath);
+              if (fileKid) {
+                try {
+                  const linkedHash = await hashKeyId(fileKid);
+                  if (linkedHash) localStorage.setItem(READONLY_LINKED_KID_HASH_KEY, linkedHash);
+                } catch {
+                  // Ignore hashing errors
+                }
+              }
               if (isGuest) {
                 localStorage.setItem('arms_guest_selected_file', targetPath);
               }
@@ -539,14 +591,55 @@ const Home: React.FC = () => {
     setFileError(null);
     try {
       const guestCreds = getGuestCreds();
+      const controlCheck = await checkViewerControl({
+        creds: guestCreds || undefined,
+        candidateKeys: activeSecretKeys,
+        extraHashes: [localStorage.getItem(READONLY_LINKED_KID_HASH_KEY)],
+        persistViewClosed: isGuest || localStorage.getItem('arms_readonly_mode') === 'true',
+      });
+      if (currentReqId !== loadFileReqIdRef.current) return;
+      if (controlCheck.status === 'deleted') {
+        clearViewerSessionAndData();
+        window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+        setFileError(getKeyDeletedMessage(language));
+        return;
+      }
+      if (controlCheck.status === 'closed') {
+        setFileError(getViewClosedMessage(language));
+        return;
+      }
+
       const { data: fetchedData, error } = await fetchFromGitHub(filePath, false, guestCreds);
       if (currentReqId !== loadFileReqIdRef.current) return;
       if (error) {
         setFileError(error);
       } else if (fetchedData) {
+        const fileKid = extractFileKid(fetchedData);
+        const fileShortSecret = ((fetchedData.securityCredentials?.secretKey || fetchedData.secretKey || '') as string).trim();
+        if (controlCheck.status === 'allowed') {
+          const blockedByFileKey = await isAnyCandidateDeleted(
+            [...activeSecretKeys, fileKid, fileShortSecret],
+            controlCheck.control.deletedKeyHashes
+          );
+          if (blockedByFileKey) {
+            clearViewerSessionAndData();
+            window.dispatchEvent(new Event(KEY_DELETED_EVENT));
+            setFileError(getKeyDeletedMessage(language));
+            return;
+          }
+        }
+
         localStorage.setItem('arms_shared_database', prepareSharedDatabaseJson(fetchedData));
         localStorage.setItem('arms_readonly_mode', 'true');
         localStorage.setItem('arms_readonly_file_path', filePath);
+        if (fileKid) {
+          try {
+            const linkedHash = await hashKeyId(fileKid);
+            if (linkedHash) localStorage.setItem(READONLY_LINKED_KID_HASH_KEY, linkedHash);
+          } catch {
+            // Ignore hashing errors
+          }
+        }
         
         // Keep selected month and year in sync with the parsed path (non-guest only)
         if (!isGuest) {

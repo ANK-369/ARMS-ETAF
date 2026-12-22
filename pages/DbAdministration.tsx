@@ -1,9 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyAdminPassword, verifyUserPassword, updateStoredCredentials, getStoredSecurityQuestion, updateSecurityQuestion, isNewUser, sha256, createEmptyDatabase, createDefaultMealPlanner, normalizeAccessKeyHistory } from '../services/db';
-import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub, fetchFileConditionalFromGitHub, parseGitHubJsonText, fetchCloudFileLastUpdated } from '../services/githubService';
+import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, autoDetectGitHubPath, deleteFromGitHub, fetchFileConditionalFromGitHub, parseGitHubJsonText, fetchCloudFileLastUpdated, readControlFileFromGitHub, writeControlFileToGitHub } from '../services/githubService';
 import { downloadFile, parseImportFile } from '../services/dataTransfer';
 import { generateAccessKey, decodeAccessKey, isAccessKey, getShareId } from '../services/accessKey';
+import {
+  checkViewerControl,
+  extractFileKid,
+  getKeyDeletedMessage,
+  getViewClosedMessage,
+  hashKeyId,
+} from '../services/armsControl';
 import { getOwnGeminiApiKey } from '../services/geminiService';
 import { AppData, GitHubConfig, AccessKeyHistoryEntry } from '../types';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -94,6 +101,19 @@ const getStoredFullKeyForKid = (kid: string): string => {
     return '';
 };
 
+const removeFullKeyFromVault = (kid: string) => {
+    if (!kid) return;
+    try {
+        const vault = readFullKeyVault();
+        if (kid in vault) {
+            delete vault[kid];
+            localStorage.setItem(FULL_KEY_VAULT_KEY, JSON.stringify(vault));
+        }
+    } catch {
+        // Ignore storage errors
+    }
+};
+
 const formatShortDate = (iso?: string): string => {
     if (!iso) return '—';
     const d = iso.split('T')[0];
@@ -182,7 +202,12 @@ const DbAdministration: React.FC = () => {
         activeKid: string;
     } | null>(null);
     const [pendingReactivateEntry, setPendingReactivateEntry] = useState<AccessKeyHistoryEntry | null>(null);
+    const [pendingDeleteEntry, setPendingDeleteEntry] = useState<AccessKeyHistoryEntry | null>(null);
     const [showQrModal, setShowQrModal] = useState(false);
+    const [viewControlStatus, setViewControlStatus] = useState<'loading' | 'on' | 'off' | 'unknown'>('loading');
+    const [viewControlBusy, setViewControlBusy] = useState(false);
+    const [deletedKeyHashes, setDeletedKeyHashes] = useState<string[]>([]);
+    const [deletedKidMap, setDeletedKidMap] = useState<Record<string, boolean>>({});
 
     // Custom verify path modals
     const [pathVerificationState, setPathVerificationState] = useState<{
@@ -503,7 +528,65 @@ const DbAdministration: React.FC = () => {
         if (savedViewerToken && savedViewerToken !== (conf.token || '').trim()) {
             setViewerToken(savedViewerToken);
         }
+
+        if (conf.enabled && conf.owner?.trim() && conf.repo?.trim() && conf.token?.trim()) {
+            void loadControlState({ owner: conf.owner.trim(), repo: conf.repo.trim(), token: conf.token.trim() });
+        } else {
+            setViewControlStatus('unknown');
+        }
     }, []);
+
+    const loadControlState = async (creds?: { owner: string; repo: string; token: string }) => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return;
+        const targetCreds = creds || (
+            ghConfig.enabled && ghConfig.owner?.trim() && ghConfig.repo?.trim() && ghConfig.token?.trim()
+                ? { owner: ghConfig.owner.trim(), repo: ghConfig.repo.trim(), token: ghConfig.token.trim() }
+                : undefined
+        );
+        if (!targetCreds) {
+            setViewControlStatus('unknown');
+            return;
+        }
+        setViewControlStatus('loading');
+        try {
+            const res = await readControlFileFromGitHub(targetCreds);
+            if (res.status === 'error' || !res.data) {
+                setViewControlStatus('unknown');
+                return;
+            }
+            setDeletedKeyHashes(res.data.deletedKeyHashes);
+            setViewControlStatus(res.data.viewEnabled ? 'on' : 'off');
+        } catch {
+            setViewControlStatus('unknown');
+        }
+    };
+
+    useEffect(() => {
+        let cancelled = false;
+        const computeDeletedMap = async () => {
+            if (!keyHistory.length || !deletedKeyHashes.length) {
+                if (!cancelled) setDeletedKidMap({});
+                return;
+            }
+            const hashSet = new Set(deletedKeyHashes.map(h => h.trim().toLowerCase()));
+            const nextMap: Record<string, boolean> = {};
+            for (const entry of keyHistory) {
+                try {
+                    const h = await hashKeyId(entry.kid);
+                    if (h && hashSet.has(h)) {
+                        nextMap[entry.kid] = true;
+                    }
+                } catch {
+                    // Ignore hash error
+                }
+            }
+            if (!cancelled) setDeletedKidMap(nextMap);
+        };
+        void computeDeletedMap();
+        return () => {
+            cancelled = true;
+        };
+    }, [keyHistory, deletedKeyHashes]);
 
     // Sync local path input when config path changes from elsewhere
     useEffect(() => {
@@ -1014,6 +1097,7 @@ const DbAdministration: React.FC = () => {
         }
 
         let shareId = trimmed;
+        let controlCreds: { owner: string; repo: string; token: string } | null = null;
         if (isAccessKey(trimmed)) {
             const decoded = await decodeAccessKey(trimmed);
             if (!decoded || !decoded.k) {
@@ -1023,13 +1107,58 @@ const DbAdministration: React.FC = () => {
                 return;
             }
             shareId = decoded.k;
-            if (decoded.p && decoded.p.trim()) {
+            controlCreds = { owner: decoded.o, repo: decoded.r, token: decoded.t };
+        } else {
+            shareId = await getShareId(trimmed);
+            if (ghConfig.enabled && ghConfig.owner?.trim() && ghConfig.repo?.trim() && ghConfig.token?.trim()) {
+                controlCreds = {
+                    owner: ghConfig.owner.trim(),
+                    repo: ghConfig.repo.trim(),
+                    token: ghConfig.token.trim(),
+                };
+            }
+        }
+
+        if (controlCreds) {
+            const localDbKid = extractFileKid(getDB());
+            const localShortSecret = ((getDB().securityCredentials?.secretKey || getDB().secretKey || '') as string).trim();
+            const isMatchingLocalShort = Boolean(
+                !isAccessKey(trimmed) &&
+                localShortSecret &&
+                !localShortSecret.startsWith('K1-') &&
+                trimmed === localShortSecret
+            );
+            const candidates = isMatchingLocalShort
+                ? [trimmed, shareId, localDbKid]
+                : [trimmed, shareId];
+
+            const controlCheck = await checkViewerControl({
+                creds: controlCreds,
+                candidateKeys: candidates,
+                persistViewClosed: false,
+            });
+            if (controlCheck.status === 'deleted') {
+                setMsg(getKeyDeletedMessage(language));
+                setError(true);
+                setTimeout(() => setMsg(''), 5000);
+                return;
+            }
+            if (controlCheck.status === 'closed') {
+                setMsg(getViewClosedMessage(language));
+                setError(true);
+                setTimeout(() => setMsg(''), 5000);
+                return;
+            }
+        }
+
+        if (isAccessKey(trimmed)) {
+            const decoded = await decodeAccessKey(trimmed);
+            if (decoded?.p && decoded.p.trim()) {
                 localStorage.setItem('arms_readonly_key_path', decoded.p.trim());
             } else {
                 localStorage.removeItem('arms_readonly_key_path');
             }
         } else {
-            shareId = await getShareId(trimmed);
             localStorage.removeItem('arms_readonly_key_path');
         }
 
@@ -1040,6 +1169,190 @@ const DbAdministration: React.FC = () => {
         setMsg(t('viewOnlyStartedMsg'));
         setError(false);
         setTimeout(() => setMsg(''), 4000);
+    };
+
+    const handleToggleViewEnabled = async (nextEnabled: boolean) => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') {
+            setMsg(language === 'en' ? 'Cannot change this setting in view-only mode.' : 'በማየት-ብቻ ሁኔታ ይህን ማስተካከል አይቻልም።');
+            setError(true);
+            setTimeout(() => setMsg(''), 4000);
+            return;
+        }
+        if (!ghConfig.enabled || !ghConfig.owner?.trim() || !ghConfig.repo?.trim() || !ghConfig.token?.trim()) {
+            setMsg(t('configureGithubFirst'));
+            setError(true);
+            setTimeout(() => setMsg(''), 4000);
+            return;
+        }
+        setViewControlBusy(true);
+        try {
+            const res = await writeControlFileToGitHub({ viewEnabled: nextEnabled });
+            if (!res.success || !res.data) {
+                setMsg(
+                    language === 'en'
+                        ? `Could not update view-only access: ${res.error || 'GitHub write failed'}`
+                        : `የማየት-ብቻ መዳረሻን ማዘመን አልተቻለም፦ ${res.error || 'GitHub መጻፍ አልተሳካም'}`
+                );
+                setError(true);
+                setTimeout(() => setMsg(''), 6000);
+                return;
+            }
+            setDeletedKeyHashes(res.data.deletedKeyHashes);
+            setViewControlStatus(res.data.viewEnabled ? 'on' : 'off');
+            setMsg(
+                res.data.viewEnabled
+                    ? (language === 'en' ? 'View-only access turned ON.' : 'የማየት-ብቻ መዳረሻ ተከፍቷል (ON)።')
+                    : (language === 'en' ? 'View-only access turned OFF.' : 'የማየት-ብቻ መዳረሻ ተዘግቷል (OFF)።')
+            );
+            setError(false);
+            setTimeout(() => setMsg(''), 4000);
+        } catch (err: any) {
+            setMsg(
+                language === 'en'
+                    ? `Could not update view-only access: ${err?.message || err}`
+                    : `የማየት-ብቻ መዳረሻን ማዘመን አልተቻለም፦ ${err?.message || err}`
+            );
+            setError(true);
+            setTimeout(() => setMsg(''), 6000);
+        } finally {
+            setViewControlBusy(false);
+        }
+    };
+
+    const handleConfirmDeleteKey = async (entry: AccessKeyHistoryEntry) => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') {
+            setMsg(language === 'en' ? 'Cannot delete keys in view-only mode.' : 'በማየት-ብቻ ሁኔታ ቁልፍ መሰረዝ አይቻልም።');
+            setError(true);
+            setTimeout(() => setMsg(''), 4000);
+            return;
+        }
+        if (!ghConfig.enabled || !ghConfig.owner?.trim() || !ghConfig.repo?.trim() || !ghConfig.token?.trim()) {
+            setMsg(t('configureGithubFirst'));
+            setError(true);
+            setTimeout(() => setMsg(''), 4000);
+            return;
+        }
+
+        setViewControlBusy(true);
+        try {
+            const currentDb = getDB();
+            const currentActiveKid = (
+                normalizeAccessKeyHistory(currentDb.accessKeyHistory).find(e => e.status === 'active')?.kid ||
+                localStorage.getItem('arms_api_key_id') ||
+                currentDb.securityCredentials?.apiKeyId ||
+                currentDb.apiKeyId ||
+                ''
+            ).trim();
+            const isDeletingActive = entry.status === 'active' || (Boolean(currentActiveKid) && currentActiveKid === entry.kid);
+
+            const hashesToAdd: string[] = [];
+            const kidHash = await hashKeyId(entry.kid);
+            if (!kidHash) {
+                throw new Error(language === 'en' ? 'Failed to hash key ID.' : 'የቁልፍ መለያውን ሃሽ ማድረግ አልተቻለም።');
+            }
+            hashesToAdd.push(kidHash);
+
+            // If deleting the active kid, also hash the paired short ARMS- secret key so both are blocked
+            if (isDeletingActive) {
+                const pairedShortSecret = (
+                    localStorage.getItem('arms_secret_key') ||
+                    localStorage.getItem('arms_original_secret_key') ||
+                    currentDb.securityCredentials?.secretKey ||
+                    currentDb.secretKey ||
+                    ''
+                ).trim();
+                if (pairedShortSecret && !pairedShortSecret.startsWith('K1-')) {
+                    const shortHash = await hashKeyId(pairedShortSecret);
+                    if (shortHash) {
+                        hashesToAdd.push(shortHash);
+                    }
+                }
+            }
+
+            const res = await writeControlFileToGitHub({ addDeletedKeyHashes: hashesToAdd });
+            if (!res.success || !res.data) {
+                setMsg(
+                    language === 'en'
+                        ? `Could not delete key on GitHub: ${res.error || 'Write failed'}`
+                        : `ቁልፉን በGitHub ላይ መሰረዝ አልተቻለም፦ ${res.error || 'መጻፍ አልተሳካም'}`
+                );
+                setError(true);
+                setTimeout(() => setMsg(''), 6000);
+                return;
+            }
+
+            // Confirmed by GitHub! Now update local history and clear active pointers if needed.
+            setDeletedKeyHashes(res.data.deletedKeyHashes);
+            setViewControlStatus(res.data.viewEnabled ? 'on' : 'off');
+            removeFullKeyFromVault(entry.kid);
+
+            const nowIso = new Date().toISOString();
+            const existingHistory = normalizeAccessKeyHistory(currentDb.accessKeyHistory);
+            const nextHistory: AccessKeyHistoryEntry[] = existingHistory.map(item =>
+                item.kid === entry.kid
+                    ? { ...item, status: 'deleted', deletedAt: nowIso }
+                    : item
+            );
+            currentDb.accessKeyHistory = nextHistory;
+
+            if (isDeletingActive) {
+                localStorage.removeItem('arms_api_key_id');
+                localStorage.removeItem('arms_access_key_full');
+                const pendingApi = (localStorage.getItem('arms_pending_api_key') || '').trim();
+                if (pendingApi) {
+                    const pendingDecoded = isAccessKey(pendingApi) ? await decodeAccessKey(pendingApi) : null;
+                    if (pendingDecoded?.k === entry.kid || pendingApi === entry.kid) {
+                        localStorage.removeItem('arms_pending_api_key');
+                    }
+                }
+                currentDb.apiKeyId = undefined;
+                if (currentDb.securityCredentials) {
+                    currentDb.securityCredentials.apiKeyId = undefined;
+                    if (currentDb.securityCredentials.secretKey === entry.kid) {
+                        currentDb.securityCredentials.secretKey = undefined;
+                    }
+                }
+                if (currentDb.secretKey === entry.kid) {
+                    currentDb.secretKey = undefined;
+                }
+                setApiKey('');
+            }
+
+            saveDB(currentDb, true);
+            setKeyHistory(normalizeAccessKeyHistory(currentDb.accessKeyHistory));
+
+            const targetPath = pathInput || ghConfig.path;
+            const pushRes = await pushToGitHub(currentDb, targetPath, true);
+            if (!pushRes.success) {
+                setMsg(
+                    language === 'en'
+                        ? `Key deleted and blocked in arms-control.json, but saving key history to the data file failed: ${pushRes.error || 'Unknown error'}`
+                        : `ቁልፉ ተሰርዞ በ arms-control.json ታግዷል፣ ነገር ግን የቁልፍ ታሪኩን ወደ መረጃ ፋይሉ መጻፍ አልተሳካም፦ ${pushRes.error || 'ያልታወቀ ስህተት'}`
+                );
+                setError(true);
+                setTimeout(() => setMsg(''), 7000);
+                return;
+            }
+
+            window.dispatchEvent(new Event('arms_readonly_update'));
+            setMsg(
+                language === 'en'
+                    ? 'Key deleted and blocked permanently.'
+                    : 'ቁልፉ ተሰርዟል እና ለዘለቄታው ታግዷል።'
+            );
+            setError(false);
+            setTimeout(() => setMsg(''), 5000);
+        } catch (err: any) {
+            setMsg(
+                language === 'en'
+                    ? `Could not delete key: ${err?.message || err}`
+                    : `ቁልፉን መሰረዝ አልተቻለም፦ ${err?.message || err}`
+            );
+            setError(true);
+            setTimeout(() => setMsg(''), 6000);
+        } finally {
+            setViewControlBusy(false);
+        }
     };
 
     const handleStopViewing = () => {
@@ -1962,6 +2275,88 @@ const DbAdministration: React.FC = () => {
                                         )}
                                     </div>
 
+                                    {!isReadOnlyView && (
+                                        keyHistory.length > 0 ||
+                                        Boolean((localStorage.getItem('arms_api_key_id') || '').trim()) ||
+                                        Boolean((localStorage.getItem('arms_access_key_full') || '').trim()) ||
+                                        isAccessKey(apiKey.trim())
+                                    ) && (
+                                        <div className="pt-2 border-t border-military-700/50 space-y-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-gray-700/80 rounded-lg p-3">
+                                                <div className="space-y-0.5 min-w-0">
+                                                    <div className="text-xs font-bold text-gray-200 flex items-center gap-2 flex-wrap">
+                                                        <span>
+                                                            {language === 'en' ? 'View-only access' : 'የማየት-ብቻ መዳረሻ'}
+                                                        </span>
+                                                        <span
+                                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                                                                viewControlStatus === 'on'
+                                                                    ? 'bg-emerald-900/60 text-emerald-300 border-emerald-500/40'
+                                                                    : viewControlStatus === 'off'
+                                                                        ? 'bg-red-900/60 text-red-300 border-red-500/40'
+                                                                        : viewControlStatus === 'loading'
+                                                                            ? 'bg-slate-800 text-gray-300 border-gray-600/50'
+                                                                            : 'bg-amber-900/50 text-amber-300 border-amber-500/40'
+                                                            }`}
+                                                        >
+                                                            {viewControlStatus === 'on'
+                                                                ? (language === 'en' ? 'ON' : 'ክፍት (ON)')
+                                                                : viewControlStatus === 'off'
+                                                                    ? (language === 'en' ? 'OFF' : 'ዝግ (OFF)')
+                                                                    : viewControlStatus === 'loading'
+                                                                        ? (language === 'en' ? 'Loading...' : 'በመጫን ላይ...')
+                                                                        : (language === 'en' ? 'Unknown' : 'ያልታወቀ')}
+                                                        </span>
+                                                    </div>
+                                                    {viewControlStatus === 'unknown' && (
+                                                        <p className="text-[10px] text-amber-300/90 leading-snug">
+                                                            {language === 'en'
+                                                                ? 'Could not load current state from GitHub.'
+                                                                : 'የአሁኑን ሁኔታ ከGitHub ማንበብ አልተቻለም።'}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    {viewControlStatus === 'unknown' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void loadControlState()}
+                                                            disabled={viewControlBusy}
+                                                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-gray-600 text-gray-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                                        >
+                                                            <RefreshCw size={12} />
+                                                            {language === 'en' ? 'Retry' : 'እንደገና ሞክር'}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        disabled={viewControlBusy || !isGhConfiguredForApiKey}
+                                                        onClick={() => void handleToggleViewEnabled(true)}
+                                                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                                            viewControlStatus === 'on'
+                                                                ? 'bg-emerald-600 text-black border-emerald-400'
+                                                                : 'bg-slate-900 text-gray-300 border-gray-600 hover:bg-slate-800'
+                                                        }`}
+                                                    >
+                                                        {language === 'en' ? 'ON' : 'ክፍት'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={viewControlBusy || !isGhConfiguredForApiKey}
+                                                        onClick={() => void handleToggleViewEnabled(false)}
+                                                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                                            viewControlStatus === 'off'
+                                                                ? 'bg-red-600 text-white border-red-400'
+                                                                : 'bg-slate-900 text-gray-300 border-gray-600 hover:bg-slate-800'
+                                                        }`}
+                                                    >
+                                                        {language === 'en' ? 'OFF' : 'ዝግ'}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+
                                     {keyHistory.length > 0 && (
                                         <div className="pt-2 border-t border-military-700/50 space-y-2">
                                             <button
@@ -1978,8 +2373,8 @@ const DbAdministration: React.FC = () => {
                                                 <div className="space-y-2">
                                                     <p className="text-[10px] text-gray-500 leading-snug">
                                                         {language === 'en'
-                                                            ? 'Abandoning a key stops it in the app, but the token inside it still works on GitHub until you delete that token there.'
-                                                            : 'ቁልፍን መተው በመተግበሪያው ውስጥ ያቆመዋል፣ ነገር ግን ውስጥ ያለው ቶክን በGitHub ላይ እስክትሰርዘው ድረስ መስራቱን ይቀጥላል።'}
+                                                            ? 'Abandoning or deleting a key stops it in the app, but the token inside it still works on GitHub until you delete that token there.'
+                                                            : 'ቁልፍን መተው ወይም መሰረዝ በመተግበሪያው ውስጥ ያቆመዋል፣ ነገር ግን ውስጥ ያለው ቶክን በGitHub ላይ እስክትሰርዘው ድረስ መስራቱን ይቀጥላል።'}
                                                     </p>
                                                     <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
                                                         {[...keyHistory]
@@ -1990,7 +2385,8 @@ const DbAdministration: React.FC = () => {
                                                                 return 0;
                                                             })
                                                             .map(entry => {
-                                                                const isActive = entry.status === 'active';
+                                                                const isDeleted = entry.status === 'deleted' || Boolean(deletedKidMap[entry.kid]);
+                                                                const isActive = !isDeleted && entry.status === 'active';
                                                                 const storedFull = getStoredFullKeyForKid(entry.kid);
                                                                 return (
                                                                     <div
@@ -2000,14 +2396,18 @@ const DbAdministration: React.FC = () => {
                                                                         <div className="flex items-center justify-between gap-2 flex-wrap">
                                                                             <span
                                                                                 className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                                                    isActive
-                                                                                        ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-500/40'
-                                                                                        : 'bg-gray-800 text-gray-400 border border-gray-600/50'
+                                                                                    isDeleted
+                                                                                        ? 'bg-red-900/60 text-red-300 border border-red-500/40'
+                                                                                        : isActive
+                                                                                            ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-500/40'
+                                                                                            : 'bg-gray-800 text-gray-400 border border-gray-600/50'
                                                                                 }`}
                                                                             >
-                                                                                {isActive
-                                                                                    ? (language === 'en' ? 'active' : 'ንቁ')
-                                                                                    : (language === 'en' ? 'abandoned' : 'የተተወ')}
+                                                                                {isDeleted
+                                                                                    ? (language === 'en' ? 'Deleted' : 'የተሰረዘ')
+                                                                                    : isActive
+                                                                                        ? (language === 'en' ? 'active' : 'ንቁ')
+                                                                                        : (language === 'en' ? 'abandoned' : 'የተተወ')}
                                                                             </span>
                                                                             <span className="font-mono text-amber-300/90 text-[10px]">
                                                                                 {entry.tokenHint ? `••••${entry.tokenHint}` : '—'}
@@ -2022,16 +2422,34 @@ const DbAdministration: React.FC = () => {
                                                                                     {language === 'en' ? 'Abandoned' : 'የተተወ'}: {formatShortDate(entry.abandonedAt)}
                                                                                 </span>
                                                                             )}
+                                                                            {isDeleted && entry.deletedAt && (
+                                                                                <span>
+                                                                                    {language === 'en' ? 'Deleted' : 'የተሰረዘ'}: {formatShortDate(entry.deletedAt)}
+                                                                                </span>
+                                                                            )}
                                                                         </div>
-                                                                        {!isActive && storedFull && (
-                                                                            <div className="pt-0.5">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => setPendingReactivateEntry(entry)}
-                                                                                    className="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline cursor-pointer"
-                                                                                >
-                                                                                    {language === 'en' ? 'Make active again' : 'እንደገና ንቁ አድርግ'}
-                                                                                </button>
+                                                                        {!isDeleted && (
+                                                                            <div className="pt-0.5 flex items-center gap-3 flex-wrap">
+                                                                                {!isActive && storedFull && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => setPendingReactivateEntry(entry)}
+                                                                                        className="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline cursor-pointer"
+                                                                                    >
+                                                                                        {language === 'en' ? 'Make active again' : 'እንደገና ንቁ አድርግ'}
+                                                                                    </button>
+                                                                                )}
+                                                                                {!isReadOnlyView && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        disabled={viewControlBusy}
+                                                                                        onClick={() => setPendingDeleteEntry(entry)}
+                                                                                        className="text-[10px] font-bold text-red-400 hover:text-red-300 underline cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                                                                                    >
+                                                                                        <Trash2 size={10} />
+                                                                                        {language === 'en' ? 'Delete' : 'ሰርዝ'}
+                                                                                    </button>
+                                                                                )}
                                                                             </div>
                                                                         )}
                                                                     </div>
@@ -2604,6 +3022,35 @@ const DbAdministration: React.FC = () => {
                 isDanger={true}
                 confirmText={language === 'en' ? "Make Active" : "ንቁ አድርግ"}
                 cancelText={language === 'en' ? "Cancel" : "ሰርዝ"}
+            />
+
+            <ConfirmDialog
+                isOpen={Boolean(pendingDeleteEntry)}
+                title={language === 'en' ? "Delete Key Permanently?" : "ቁልፉን ለዘለቄታው ይሰረዝ?"}
+                message={
+                    <div className="space-y-2">
+                        <p className="text-red-300 font-bold text-sm">
+                            {language === 'en'
+                                ? "This key will be blocked permanently and cannot be reactivated."
+                                : "ይህ ቁልፍ ለዘለቄታው ይታገዳል እና እንደገና ንቁ ማድረግ አይቻልም።"}
+                        </p>
+                        <p className="text-gray-300 text-xs leading-relaxed">
+                            {language === 'en'
+                                ? "Any viewer using this key (or a short secret key paired with the active key) will be blocked. Remember to revoke the underlying GitHub token separately if needed."
+                                : "ይህንን ቁልፍ (ወይም ከንቁው ቁልፍ ጋር የተያያዘውን አጭር የሚስጥር ቁልፍ) የሚጠቀም ማንኛውም አንባቢ ይታገዳል። አስፈላጊ ከሆነ በGitHub ላይ ያለውን ቶክን ለብቻው ይሰርዙ።"}
+                        </p>
+                    </div>
+                }
+                onConfirm={async () => {
+                    if (!pendingDeleteEntry) return;
+                    const entry = pendingDeleteEntry;
+                    setPendingDeleteEntry(null);
+                    await handleConfirmDeleteKey(entry);
+                }}
+                onCancel={() => setPendingDeleteEntry(null)}
+                isDanger={true}
+                confirmText={language === 'en' ? "Delete" : "ሰርዝ"}
+                cancelText={language === 'en' ? "Cancel" : "ተው"}
             />
 
             <AccessKeyQRModal

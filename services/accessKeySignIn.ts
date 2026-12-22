@@ -10,6 +10,16 @@ import {
 } from './githubService';
 import { getCurrentEthiopianDate } from './ethiopianDate';
 import { decodeAccessKey } from './accessKey';
+import {
+  checkViewerControl,
+  extractFileKid,
+  getKeyDeletedMessage,
+  getViewClosedMessage,
+  hashKeyId,
+  isAnyCandidateDeleted,
+  READONLY_LINKED_KID_HASH_KEY,
+  setViewClosedPersisted,
+} from './armsControl';
 
 export type SupportedLanguage = 'en' | 'am';
 
@@ -210,6 +220,28 @@ export const signInWithAccessKey = async (
   try {
     const creds = { owner: payload.o, repo: payload.r, token: payload.t };
     const kid = payload.k;
+
+    onProgress?.(
+      language === 'en' ? "Checking access status..." : "የመዳረሻ ሁኔታን በመፈተሽ ላይ..."
+    );
+    const controlCheck = await checkViewerControl({
+      creds,
+      candidateKeys: [kid],
+      persistViewClosed: false,
+    });
+    if (controlCheck.status === 'deleted') {
+      return {
+        ok: false,
+        errorMessage: getKeyDeletedMessage(language),
+      };
+    }
+    if (controlCheck.status === 'closed') {
+      return {
+        ok: false,
+        errorMessage: getViewClosedMessage(language),
+      };
+    }
+
     const currentEth = getCurrentEthiopianDate();
     const [cYear, cMonth] = currentEth.split('-');
     const currentMonthFolder = getFolderName(cYear, cMonth);
@@ -311,6 +343,26 @@ export const signInWithAccessKey = async (
       };
     }
 
+    const fileKid = extractFileKid(data);
+    const fileShortSecret = ((data.securityCredentials?.secretKey || data.secretKey || '') as string).trim();
+    if (controlCheck.status === 'allowed') {
+      const blockedByFileKey = await isAnyCandidateDeleted(
+        [kid, fileKid, fileShortSecret],
+        controlCheck.control.deletedKeyHashes
+      );
+      if (blockedByFileKey) {
+        return {
+          ok: false,
+          errorMessage: getKeyDeletedMessage(language),
+        };
+      }
+    }
+
+    // Clear any stale view-closed flag only after a confirmed allowed check
+    if (controlCheck.status === 'allowed') {
+      setViewClosedPersisted(false);
+    }
+
     localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
     localStorage.setItem('arms_guest_login', 'true');
     localStorage.setItem('arms_guest_access', JSON.stringify({
@@ -331,6 +383,18 @@ export const signInWithAccessKey = async (
     localStorage.setItem('arms_readonly_secret_key', kid);
     localStorage.setItem('arms_readonly_file_path', chosenPath);
     sessionStorage.setItem('arms_session_secret_key', kid);
+
+    const linkedKid = fileKid || kid;
+    if (linkedKid) {
+      try {
+        const linkedHash = await hashKeyId(linkedKid);
+        if (linkedHash) {
+          localStorage.setItem(READONLY_LINKED_KID_HASH_KEY, linkedHash);
+        }
+      } catch {
+        // Ignore hashing errors
+      }
+    }
 
     const resolvedMonth = findLatestDataMonth(data, cYear, cMonth);
     const selMonth = resolvedMonth.month;
