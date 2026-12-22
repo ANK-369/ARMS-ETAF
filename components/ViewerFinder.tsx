@@ -1276,6 +1276,10 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
   const personUnit = (n: number): string => (n === 1 ? t('vf_unitPerson') : t('vf_unitPeople'));
   const recordUnit = (n: number): string => (n === 1 ? t('vf_unitRecord') : t('vf_unitRecords'));
   const tripUnit = (n: number): string => (n === 1 ? t('vf_unitTrip') : t('vf_unitTrips'));
+  const formatUnit = (unit?: string): string => {
+    const trimmed = (unit || '').trim();
+    return trimmed ? t(trimmed) : '';
+  };
 
   const goToCategory = (nextCat: CategoryId) => {
     if (nextCat === 'home') {
@@ -1427,7 +1431,8 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   const renderGroupedLineText = (g: GroupedMoneyLine): string => {
     if (g.kind === 'item') {
-      const unitPart = g.unitLabel ? ` ${g.unitLabel}` : '';
+      const unitText = formatUnit(g.unitLabel);
+      const unitPart = unitText ? ` ${unitText}` : '';
       return `${g.label || '—'} — ${formatNum(g.count)}${unitPart} × ${formatNum(g.unitAmount)} ${t('vf_birr')}`;
     }
     if (g.kind === 'person') {
@@ -1781,7 +1786,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       <div className="min-w-0">
                         <span className="text-[11px] text-gray-400 block">{t('vf_quantity')}</span>
                         <span className="text-gray-100 font-mono break-words">
-                          {formatNum(Number(item.amount || 0))} {item.measurement || ''}
+                          {formatNum(Number(item.amount || 0))} {formatUnit(item.measurement)}
                         </span>
                       </div>
                       <div className="min-w-0">
@@ -1898,7 +1903,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-gray-800 rounded-lg px-2.5 py-1.5"
                       >
                         <span className="break-words min-w-0 flex-1">
-                          {g.itemName} — {formatNum(g.totalQty)} {g.measurement}
+                          {g.itemName} — {formatNum(g.totalQty)} {formatUnit(g.measurement)}
                         </span>
                       </div>
                     ))}
@@ -1952,7 +1957,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         }`}
                       >
                         {formatNum(Number(sub.amount || 0))}
-                        {isFood && sub.measurement ? ` ${sub.measurement}` : ''}
+                        {isFood && sub.measurement ? ` ${formatUnit(sub.measurement)}` : ''}
                       </div>
                     </div>
                     {sub.description?.trim() && (
@@ -2317,7 +2322,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         <span className="text-gray-100 break-words min-w-0 flex-1">
                           {item.label}
                           {item.qty !== null
-                            ? ` (${formatNum(item.qty)}${item.unit ? ` ${item.unit}` : ''})`
+                            ? ` (${formatNum(item.qty)}${item.unit ? ` ${formatUnit(item.unit)}` : ''})`
                             : ''}
                         </span>
                         <span className="font-mono text-emerald-400 font-semibold whitespace-nowrap">
@@ -2360,7 +2365,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         key={q.unit || '__none'}
                         className="px-2 py-0.5 rounded bg-slate-950 border border-emerald-500/30 text-emerald-300 font-mono font-bold"
                       >
-                        {formatNum(q.qty)} {q.unit}
+                        {formatNum(q.qty)} {formatUnit(q.unit)}
                       </span>
                     ))}
                   </div>
@@ -2468,7 +2473,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                             {t('vf_quantity')}
                           </span>
                           <span className="text-gray-100 font-mono break-words">
-                            {formatNum(Number(e.amount || 0))} {e.measurement || ''}
+                            {formatNum(Number(e.amount || 0))} {formatUnit(e.measurement)}
                           </span>
                         </div>
                         <div className="min-w-0">
@@ -2753,7 +2758,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       <div className="min-w-0">
                         <span className="text-[11px] text-gray-400 block">{t('vf_quantity')}</span>
                         <span className="text-gray-100 font-mono break-words">
-                          {formatNum(Number(item.amount || 0))} {item.measurement || ''}
+                          {formatNum(Number(item.amount || 0))} {formatUnit(item.measurement)}
                         </span>
                       </div>
                       <div className="min-w-0">
@@ -2835,7 +2840,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-gray-800 rounded-lg px-2.5 py-1.5"
                     >
                       <span className="break-words min-w-0 flex-1">
-                        {g.itemName} — {formatNum(g.totalQty)} {g.measurement} ({formatNum(g.count)}{' '}
+                        {g.itemName} — {formatNum(g.totalQty)} {formatUnit(g.measurement)} ({formatNum(g.count)}{' '}
                         {recordUnit(g.count)})
                       </span>
                     </div>
@@ -2883,7 +2888,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       </div>
                     </div>
                     <div className="text-sm font-bold text-white font-mono whitespace-nowrap shrink-0">
-                      {formatNum(Number(order.amount || 0))} {order.measurement || ''}
+                      {formatNum(Number(order.amount || 0))} {formatUnit(order.measurement)}
                     </div>
                   </div>
                   {order.buyerName?.trim() && (
