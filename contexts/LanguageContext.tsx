@@ -2483,6 +2483,23 @@ export const dictionary: Translations = {
   vf_creditCardUnknown: {
     en: "Credit — Daily rate unknown",
     am: "በዱቤ — ዕለታዊ ዋጋ አልታወቀም"
+  },
+  mv_netShort: { en: "Net", am: "የተጣራ" },
+  mv_comparedWithFirstNote: {
+    en: "Compared with each item's first purchase price",
+    am: "ከእያንዳንዱ ዕቃ የመጀመሪያ ግዥ ዋጋ ጋር ሲነጻጸር"
+  },
+  mv_itemsComparedCount: {
+    en: "{n} items compared",
+    am: "{n} ዕቃዎች ተነጻጸሩ"
+  },
+  mv_prevPurchaseArrow: {
+    en: "Previous: {prevPrice} birr ({prevDate}) ← Now: {newPrice} birr",
+    am: "ካለፈው ግዥ: {prevPrice} ብር ({prevDate}) ← አሁን: {newPrice} ብር"
+  },
+  mv_stepCompareNote: {
+    en: "Percentages compare each item with its previous purchase by name and measurement.",
+    am: "መቶኛው በዕቃው ስም እና መለኪያ ካለፈው ግዥ ጋር የተነጻጸረ ነው።"
   }
 };
 
