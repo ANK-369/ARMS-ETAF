@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ChevronRight,
@@ -36,8 +35,11 @@ import {
   Subsidy,
   Transfer,
 } from '../types';
-import { getManpowerAmount } from '../services/financeSummary';
-import { getEthiopianYearMonth, normalizeEthiopianDateString } from '../services/db';
+import {
+  getEthiopianYearMonth,
+  isManpowerInMonth,
+  normalizeEthiopianDateString,
+} from '../services/db';
 import {
   ETHIOPIAN_MONTHS,
   ETHIOPIAN_MONTHS_AMHARIC,
@@ -47,7 +49,8 @@ import {
   isSameMonth,
 } from '../services/ethiopianDate';
 import { useLanguage } from '../contexts/LanguageContext';
-import { useDate } from '../contexts/DateContext';
+import CustomSelect from './CustomSelect';
+import ViewerAudit, { ViewerAuditTab } from './ViewerAudit';
 
 interface ViewerFinderProps {
   isOpen: boolean;
@@ -68,7 +71,7 @@ type OrderStatusFilter = 'ALL' | 'Pending' | 'Completed';
 type PeriodStatus = 'current' | 'finished' | 'upcoming' | 'unknown';
 
 const TYPE_OPTIONS: Array<{ value: ManpowerType; labelKey: string }> = [
-  { value: ManpowerType.PAYROLL, labelKey: 'vf_typePayroll' },
+  { value: ManpowerType.PAYROLL, labelKey: 'Payroll' },
   { value: ManpowerType.FULL_CASH, labelKey: 'vf_typeFullCash' },
   { value: ManpowerType.HALF_CASH, labelKey: 'vf_typeHalfCash' },
   { value: ManpowerType.TRANSIENT, labelKey: 'vf_typeTransient' },
@@ -87,7 +90,7 @@ const COMMAND_OPTIONS: Array<{ value: Command; labelKey: string }> = [
 ];
 
 const TYPE_LABEL_MAP: Record<string, string> = {
-  [ManpowerType.PAYROLL]: 'vf_typePayroll',
+  [ManpowerType.PAYROLL]: 'Payroll',
   [ManpowerType.FULL_CASH]: 'vf_typeFullCash',
   [ManpowerType.HALF_CASH]: 'vf_typeHalfCash',
   [ManpowerType.TRANSIENT]: 'vf_typeTransient',
@@ -111,28 +114,7 @@ const normalizeNameSearch = (value: string): string =>
 const normalizeText = (value: string | undefined | null): string =>
   (value || '').trim().toLowerCase();
 
-const hasRecordedAmount = (m: Manpower): boolean => {
-  const num = Number(m.amount);
-  return Number.isFinite(num) && num > 0;
-};
-
-const doesPeriodOverlapMonth = (m: Manpower, year: string, month: string): boolean => {
-  const y = parseInt(String(year), 10);
-  const mo = parseInt(String(month), 10);
-  if (isNaN(y) || isNaN(mo)) return false;
-  const targetYM = `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}`;
-  const startYM = getEthiopianYearMonth(m.startDate);
-  const endYM = getEthiopianYearMonth(m.endDate);
-
-  if (startYM && endYM) {
-    const low = startYM <= endYM ? startYM : endYM;
-    const high = startYM <= endYM ? endYM : startYM;
-    return low <= targetYM && high >= targetYM;
-  }
-  if (startYM) return startYM === targetYM;
-  if (endYM) return endYM === targetYM;
-  return false;
-};
+const getRecordedManpowerAmount = (m: Manpower): number => Number(m.amount) || 0;
 
 const getPeriodStatus = (m: Manpower, todayEth: string): PeriodStatus => {
   const start = normalizeEthiopianDateString(m.startDate);
@@ -194,35 +176,87 @@ const formatNum = (value: number): string => {
   return value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 };
 
+const isValidYearMonth = (ym: string | null): ym is string => {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return false;
+  const m = parseInt(ym.slice(5, 7), 10);
+  return m >= 1 && m <= 13;
+};
+
+const expandPeriodYearMonths = (startDate?: string, endDate?: string): string[] => {
+  const sYM = startDate ? getEthiopianYearMonth(startDate) : null;
+  const eYM = endDate ? getEthiopianYearMonth(endDate) : null;
+  const sOk = isValidYearMonth(sYM);
+  const eOk = isValidYearMonth(eYM);
+  if (sOk && eOk) {
+    let lowY = parseInt(sYM.slice(0, 4), 10);
+    let lowM = parseInt(sYM.slice(5, 7), 10);
+    let highY = parseInt(eYM.slice(0, 4), 10);
+    let highM = parseInt(eYM.slice(5, 7), 10);
+    if (lowY > highY || (lowY === highY && lowM > highM)) {
+      [lowY, highY] = [highY, lowY];
+      [lowM, highM] = [highM, lowM];
+    }
+    const out: string[] = [];
+    let y = lowY;
+    let m = lowM;
+    let guard = 0;
+    while ((y < highY || (y === highY && m <= highM)) && guard < 120) {
+      out.push(`${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`);
+      m += 1;
+      if (m > 13) {
+        m = 1;
+        y += 1;
+      }
+      guard += 1;
+    }
+    return out;
+  }
+  if (sOk) return [sYM];
+  if (eOk) return [eYM];
+  return [];
+};
+
 interface GroupedMoneyLine {
   key: string;
+  kind: 'item' | 'person' | 'record';
+  label?: string;
+  unitLabel?: string;
   count: number;
   unitAmount: number;
   subtotal: number;
 }
 
-const buildUnitPriceGroups = (
-  rows: Array<{ qty: number; unitPrice: number }>
+const buildItemPriceGroups = (
+  rows: Array<{ itemName: string; measurement: string; qty: number; unitPrice: number }>
 ): GroupedMoneyLine[] => {
-  const map = new Map<number, { count: number; unitAmount: number; subtotal: number }>();
-  rows.forEach(({ qty, unitPrice }) => {
+  const map = new Map<
+    string,
+    { label: string; unitLabel: string; count: number; unitAmount: number; subtotal: number }
+  >();
+  rows.forEach(({ itemName, measurement, qty, unitPrice }) => {
+    const label = (itemName || '—').trim() || '—';
+    const unitLabel = (measurement || '').trim();
     const q = Number(qty || 0);
     const p = Number(unitPrice || 0);
     const sub = q * p;
-    const existing = map.get(p);
+    const key = `i:${label.toLowerCase()}||${unitLabel.toLowerCase()}||${p}`;
+    const existing = map.get(key);
     if (existing) {
       existing.count += q;
       existing.subtotal += sub;
     } else {
-      map.set(p, { count: q, unitAmount: p, subtotal: sub });
+      map.set(key, { label, unitLabel, count: q, unitAmount: p, subtotal: sub });
     }
   });
-  return Array.from(map.values())
-    .sort((a, b) => a.unitAmount - b.unitAmount)
-    .map((g) => ({ key: `p:${g.unitAmount}`, ...g }));
+  return Array.from(map.entries())
+    .map(([key, g]) => ({ key, kind: 'item' as const, ...g }))
+    .sort((a, b) => a.label!.localeCompare(b.label!) || a.unitAmount - b.unitAmount);
 };
 
-const buildAmountCountGroups = (amounts: number[]): GroupedMoneyLine[] => {
+const buildAmountCountGroups = (
+  amounts: number[],
+  kind: 'person' | 'record' = 'record'
+): GroupedMoneyLine[] => {
   const map = new Map<number, { count: number; unitAmount: number; subtotal: number }>();
   amounts.forEach((raw) => {
     const amt = Number(raw || 0);
@@ -236,7 +270,7 @@ const buildAmountCountGroups = (amounts: number[]): GroupedMoneyLine[] => {
   });
   return Array.from(map.values())
     .sort((a, b) => a.unitAmount - b.unitAmount)
-    .map((g) => ({ key: `a:${g.unitAmount}`, ...g }));
+    .map((g) => ({ key: `a:${kind}:${g.unitAmount}`, kind, ...g }));
 };
 
 const buildItemQtyGroups = (
@@ -276,8 +310,6 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
   defaultYear,
 }) => {
   const { t, language } = useLanguage();
-  const { setMonth: setGlobalMonth, setYear: setGlobalYear } = useDate();
-  const navigate = useNavigate();
 
   const manpower: Manpower[] = data?.manpower || [];
   const incomeItems: IncomeItem[] = data?.incomeItems || [];
@@ -297,6 +329,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [selectedCommand, setSelectedCommand] = useState<string>('ALL');
   const [activePersonId, setActivePersonId] = useState<string | null>(null);
+  const [suppressAutoDetail, setSuppressAutoDetail] = useState<boolean>(false);
 
   // Income state
   const [incomeTab, setIncomeTab] = useState<IncomeTab>('sales');
@@ -323,6 +356,18 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
   const [priceSearch, setPriceSearch] = useState<string>('');
   const [selectedPriceItemKey, setSelectedPriceItemKey] = useState<string | null>(null);
 
+  // Audit viewer state (local to popup; never mutates DateContext)
+  const [auditTab, setAuditTab] = useState<ViewerAuditTab>('automated');
+
+  // History / phone Back button state machine (1:1 invariant: depth 1=home, 2=section, 3=detail/chart)
+  const vfDepthRef = useRef<number>(0);
+  const vfClosingViaHistoryRef = useRef<boolean>(false);
+  const pendingAfterCloseRef = useRef<(() => void) | null>(null);
+  const isOpenRef = useRef<boolean>(isOpen);
+  const onCloseRef = useRef<() => void>(onClose);
+  isOpenRef.current = isOpen;
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!isOpen) return;
     setCategory('home');
@@ -333,6 +378,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     setSelectedType('ALL');
     setSelectedCommand('ALL');
     setActivePersonId(null);
+    setSuppressAutoDetail(false);
 
     setIncomeTab('sales');
     setIncomeSearch('');
@@ -354,13 +400,55 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
     setPriceSearch('');
     setSelectedPriceItemKey(null);
+
+    setAuditTab('automated');
   }, [isOpen, defaultMonth, defaultYear]);
 
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    // Push initial history entry when popup opens (depth 1 = category home)
+    vfClosingViaHistoryRef.current = false;
+    pendingAfterCloseRef.current = null;
+    vfDepthRef.current = 1;
+    window.history.pushState({ armsVF: true, depth: 1 }, '', window.location.href);
+
+    const handlePopState = () => {
+      if (vfClosingViaHistoryRef.current) {
+        vfClosingViaHistoryRef.current = false;
+        vfDepthRef.current = 0;
+        const after = pendingAfterCloseRef.current;
+        pendingAfterCloseRef.current = null;
+        if (after) after();
+        return;
+      }
+      if (!isOpenRef.current) return;
+
+      const nextDepth = Math.max(0, vfDepthRef.current - 1);
+      vfDepthRef.current = nextDepth;
+
+      if (nextDepth >= 2) {
+        setActivePersonId(null);
+        setSuppressAutoDetail(true);
+        setSelectedPriceItemKey(null);
+      } else if (nextDepth === 1) {
+        setActivePersonId(null);
+        setSuppressAutoDetail(false);
+        setSelectedPriceItemKey(null);
+        setCategory('home');
+      } else {
+        setActivePersonId(null);
+        setSuppressAutoDetail(false);
+        setSelectedPriceItemKey(null);
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
     return () => {
+      window.removeEventListener('popstate', handlePopState);
       document.body.style.overflow = prevOverflow;
     };
   }, [isOpen]);
@@ -372,43 +460,128 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     setExpDayFilter('');
   }, [selectedMonth, selectedYear]);
 
+  // Allow auto-detail again when manpower search or filters change
+  useEffect(() => {
+    setSuppressAutoDetail(false);
+  }, [searchQuery, selectedType, selectedCommand, selectedMonth, selectedYear]);
+
   const todayEth = useMemo(() => getCurrentEthiopianDate(), []);
 
-  const yearOptions = useMemo(() => {
-    const years = new Set<string>();
-    const currentY = todayEth.split('-')[0];
-    if (defaultYear) years.add(String(defaultYear));
-    if (currentY) years.add(currentY);
-    const addDateYear = (dateStr?: string) => {
+  // Build available years & months strictly from loaded records.
+  // Transfers NEVER add years; they only add months inside years that already have other records.
+  const availablePeriods = useMemo(() => {
+    const datedMonthsByYear = new Map<string, Set<string>>();
+    const addYearMonth = (ym: string) => {
+      if (!isValidYearMonth(ym)) return;
+      const y = ym.slice(0, 4);
+      const m = ym.slice(5, 7);
+      let set = datedMonthsByYear.get(y);
+      if (!set) {
+        set = new Set<string>();
+        datedMonthsByYear.set(y, set);
+      }
+      set.add(m);
+    };
+    const addDate = (dateStr?: string) => {
       if (!dateStr) return;
       const ym = getEthiopianYearMonth(dateStr);
-      if (ym) years.add(ym.slice(0, 4));
+      if (ym) addYearMonth(ym);
     };
-    manpower.forEach((m) => {
-      addDateYear(m.startDate);
-      addDateYear(m.endDate);
-    });
-    incomeItems.forEach((i) => addDateYear(i.date));
-    subsidies.forEach((s) => addDateYear(s.date));
-    expenses.forEach((e) => addDateYear(e.date));
-    refunds.forEach((r) => addDateYear(r.stopDate));
-    storeItems.forEach((i) => addDateYear(i.date));
-    storeOrders.forEach((o) => addDateYear(o.date));
 
-    const baseNum = parseInt(currentY || defaultYear || '2018', 10);
-    if (!isNaN(baseNum)) {
-      for (let i = -2; i <= 1; i++) years.add(String(baseNum + i));
+    manpower.forEach((m) => {
+      expandPeriodYearMonths(m.startDate, m.endDate).forEach(addYearMonth);
+    });
+    incomeItems.forEach((i) => addDate(i.date));
+    subsidies.forEach((s) => addDate(s.date));
+    expenses.forEach((e) => addDate(e.date));
+    refunds.forEach((r) => addDate(r.stopDate));
+    storeItems.forEach((i) => addDate(i.date));
+    storeOrders.forEach((o) => addDate(o.date));
+
+    const transferMonthNums = new Set<string>();
+    transfers.forEach((tr) => {
+      const idx = ETHIOPIAN_MONTHS.findIndex(
+        (name) => name.toLowerCase() === (tr.dateTo || '').trim().toLowerCase()
+      );
+      if (idx >= 0) {
+        transferMonthNums.add(String(idx + 1).padStart(2, '0'));
+      }
+    });
+
+    const fallbackYear = String(defaultYear || todayEth.split('-')[0] || '2018');
+    const fallbackMonth = String(defaultMonth || todayEth.split('-')[1] || '01').padStart(2, '0');
+
+    if (datedMonthsByYear.size === 0) {
+      return {
+        years: [fallbackYear],
+        monthsByYear: new Map<string, string[]>([[fallbackYear, [fallbackMonth]]]),
+      };
     }
-    return Array.from(years).sort((a, b) => Number(a) - Number(b));
-  }, [manpower, incomeItems, subsidies, expenses, refunds, storeItems, storeOrders, defaultYear, todayEth]);
+
+    const years = Array.from(datedMonthsByYear.keys()).sort((a, b) => Number(a) - Number(b));
+    const monthsByYear = new Map<string, string[]>();
+    years.forEach((y) => {
+      const set = new Set(datedMonthsByYear.get(y));
+      transferMonthNums.forEach((m) => set.add(m));
+      monthsByYear.set(
+        y,
+        Array.from(set).sort((a, b) => Number(a) - Number(b))
+      );
+    });
+
+    return { years, monthsByYear };
+  }, [
+    manpower,
+    incomeItems,
+    subsidies,
+    expenses,
+    refunds,
+    storeItems,
+    storeOrders,
+    transfers,
+    defaultYear,
+    defaultMonth,
+    todayEth,
+  ]);
+
+  const yearOptions = availablePeriods.years;
 
   const monthOptions = useMemo(() => {
     const names = language === 'am' ? ETHIOPIAN_MONTHS_AMHARIC : ETHIOPIAN_MONTHS;
-    return names.map((name, idx) => ({
-      value: String(idx + 1).padStart(2, '0'),
-      label: `${idx + 1}. ${name}`,
-    }));
-  }, [language]);
+    const months = availablePeriods.monthsByYear.get(selectedYear) || [];
+    return months.map((m) => {
+      const idx = parseInt(m, 10) - 1;
+      const name = names[idx] || m;
+      return { value: m, label: `${idx + 1}. ${name}` };
+    });
+  }, [availablePeriods, selectedYear, language]);
+
+  // Fall back to the nearest available year/month if the selected value is unavailable
+  useEffect(() => {
+    if (availablePeriods.years.length === 0) return;
+    let targetYear = selectedYear;
+    if (!availablePeriods.years.includes(selectedYear)) {
+      const curY = parseInt(selectedYear, 10) || parseInt(defaultYear, 10) || 0;
+      targetYear = availablePeriods.years.reduce((best, cand) => {
+        const dCand = Math.abs(parseInt(cand, 10) - curY);
+        const dBest = Math.abs(parseInt(best, 10) - curY);
+        return dCand < dBest ? cand : best;
+      }, availablePeriods.years[0]);
+      setSelectedYear(targetYear);
+      return;
+    }
+
+    const validMonths = availablePeriods.monthsByYear.get(targetYear) || [];
+    if (validMonths.length > 0 && !validMonths.includes(selectedMonth)) {
+      const curM = parseInt(selectedMonth, 10) || parseInt(defaultMonth, 10) || 1;
+      const nearestMonth = validMonths.reduce((best, cand) => {
+        const dCand = Math.abs(parseInt(cand, 10) - curM);
+        const dBest = Math.abs(parseInt(best, 10) - curM);
+        return dCand < dBest ? cand : best;
+      }, validMonths[0]);
+      setSelectedMonth(nearestMonth);
+    }
+  }, [availablePeriods, selectedYear, selectedMonth, defaultYear, defaultMonth]);
 
   const daysInSelectedMonth = useMemo(
     () => getDaysInEthiopianMonth(selectedYear, selectedMonth),
@@ -420,7 +593,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     [daysInSelectedMonth]
   );
 
-  // --- MANPOWER COMPUTATIONS (UNCHANGED BEHAVIOR) ---
+  // --- MANPOWER COMPUTATIONS (recorded amounts & Audit single-month ownership) ---
   const filteredManpower = useMemo(() => {
     const rawQ = searchQuery.trim();
     const normQ = normalizeNameSearch(rawQ);
@@ -428,8 +601,12 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     const numericQuery = /^\d+(?:\.\d+)?$/.test(cleanedNumeric) ? Number(cleanedNumeric) : null;
 
     return manpower.filter((m) => {
-      if (!doesPeriodOverlapMonth(m, selectedYear, selectedMonth)) return false;
-      if (selectedType !== 'ALL' && m.type !== selectedType) return false;
+      if (!isManpowerInMonth(m, selectedYear, selectedMonth)) return false;
+      if (selectedType === 'UNPAID') {
+        if (getRecordedManpowerAmount(m) !== 0) return false;
+      } else if (selectedType !== 'ALL' && m.type !== selectedType) {
+        return false;
+      }
       if (selectedCommand !== 'ALL' && m.command !== selectedCommand) return false;
 
       if (rawQ) {
@@ -440,7 +617,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
         const nameMatch =
           Boolean(normQ) &&
           (first.includes(normQ) || last.includes(normQ) || full.includes(normQ) || reverse.includes(normQ));
-        const amountMatch = numericQuery !== null && getManpowerAmount(m) === numericQuery;
+        const amountMatch = numericQuery !== null && getRecordedManpowerAmount(m) === numericQuery;
         if (!nameMatch && !amountMatch) return false;
       }
 
@@ -450,22 +627,23 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   const summary = useMemo(() => {
     let totalAmount = 0;
-    let hasAnyDefault = false;
-    const groupMap = new Map<number, { amount: number; count: number; hasDefault: boolean }>();
+    let unpaidCount = 0;
+    const groupMap = new Map<number, { amount: number; count: number }>();
     const typeMap = new Map<string, { type: string; count: number; total: number }>();
 
     filteredManpower.forEach((m) => {
-      const amt = getManpowerAmount(m);
-      const isDefault = !hasRecordedAmount(m);
-      if (isDefault) hasAnyDefault = true;
+      const amt = getRecordedManpowerAmount(m);
       totalAmount += amt;
 
-      const existingGroup = groupMap.get(amt);
-      if (existingGroup) {
-        existingGroup.count += 1;
-        if (isDefault) existingGroup.hasDefault = true;
+      if (amt === 0) {
+        unpaidCount += 1;
       } else {
-        groupMap.set(amt, { amount: amt, count: 1, hasDefault: isDefault });
+        const existingGroup = groupMap.get(amt);
+        if (existingGroup) {
+          existingGroup.count += 1;
+        } else {
+          groupMap.set(amt, { amount: amt, count: 1 });
+        }
       }
 
       const existingType = typeMap.get(m.type);
@@ -483,7 +661,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     return {
       count: filteredManpower.length,
       totalAmount,
-      hasAnyDefault,
+      unpaidCount,
       groups,
       typeBreakdown,
     };
@@ -532,8 +710,13 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       (acc, i) => acc + Number(i.amount || 0) * Number(i.singlePrice || 0),
       0
     );
-    const groups = buildUnitPriceGroups(
-      filteredSales.map((i) => ({ qty: Number(i.amount || 0), unitPrice: Number(i.singlePrice || 0) }))
+    const groups = buildItemPriceGroups(
+      filteredSales.map((i) => ({
+        itemName: i.name || '—',
+        measurement: i.measurement || '',
+        qty: Number(i.amount || 0),
+        unitPrice: Number(i.singlePrice || 0),
+      }))
     );
     return { count: filteredSales.length, total, groups };
   }, [filteredSales]);
@@ -559,7 +742,10 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     const foodRows = filteredSubsidies.filter((s) => s.type === 'Food');
 
     const financialTotal = financialRows.reduce((acc, s) => acc + Number(s.amount || 0), 0);
-    const financialGroups = buildAmountCountGroups(financialRows.map((s) => Number(s.amount || 0)));
+    const financialGroups = buildAmountCountGroups(
+      financialRows.map((s) => Number(s.amount || 0)),
+      'record'
+    );
 
     const foodGroups = buildItemQtyGroups(
       foodRows.map((s) => ({
@@ -595,7 +781,10 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   const transfersSummary = useMemo(() => {
     const total = filteredTransfers.reduce((acc, tr) => acc + Number(tr.amount || 0), 0);
-    const groups = buildAmountCountGroups(filteredTransfers.map((tr) => Number(tr.amount || 0)));
+    const groups = buildAmountCountGroups(
+      filteredTransfers.map((tr) => Number(tr.amount || 0)),
+      'record'
+    );
     return { count: filteredTransfers.length, total, groups };
   }, [filteredTransfers]);
 
@@ -639,7 +828,16 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       }
 
       if (itemQ) {
-        const hay = `${e.itemName || ''} ${e.reason || ''} ${e.workerName || ''} ${e.description || ''}`.toLowerCase();
+        let hay = '';
+        if (expCategory === 'Market') {
+          hay = (e.itemName || '').toLowerCase();
+        } else if (expCategory === 'Wage') {
+          hay = `${e.workerName || ''} ${e.reason || ''}`.toLowerCase();
+        } else if (expCategory === 'Other') {
+          hay = (e.description || '').toLowerCase();
+        } else {
+          hay = `${e.itemName || ''} ${e.workerName || ''}`.toLowerCase();
+        }
         if (!hay.includes(itemQ)) return false;
       }
 
@@ -670,29 +868,55 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       catTotals[e.category].total += cost;
 
       if (e.category === 'Market' && Number(e.singlePrice || 0) > 0) {
+        const label = (e.itemName || '—').trim() || '—';
+        const unitLabel = (e.measurement || '').trim();
         const unitPrice = Number(e.singlePrice || 0);
         const qty = Number(e.amount || 0);
-        const key = `u:${unitPrice}`;
+        const key = `i:${label.toLowerCase()}||${unitLabel.toLowerCase()}||${unitPrice}`;
         const existing = groupedMap.get(key);
         if (existing) {
           existing.count += qty;
           existing.subtotal += cost;
         } else {
-          groupedMap.set(key, { key, count: qty, unitAmount: unitPrice, subtotal: cost });
+          groupedMap.set(key, {
+            key,
+            kind: 'item',
+            label,
+            unitLabel,
+            count: qty,
+            unitAmount: unitPrice,
+            subtotal: cost,
+          });
         }
       } else {
-        const key = `f:${cost}`;
+        const rawLabel =
+          e.category === 'Wage'
+            ? (e.workerName || e.reason || '').trim()
+            : (e.itemName || e.reason || '').trim();
+        const key = `r:${rawLabel.toLowerCase()}||${cost}`;
         const existing = groupedMap.get(key);
         if (existing) {
           existing.count += 1;
           existing.subtotal += cost;
         } else {
-          groupedMap.set(key, { key, count: 1, unitAmount: cost, subtotal: cost });
+          groupedMap.set(key, {
+            key,
+            kind: 'record',
+            label: rawLabel || undefined,
+            count: 1,
+            unitAmount: cost,
+            subtotal: cost,
+          });
         }
       }
     });
 
-    const groups = Array.from(groupedMap.values()).sort((a, b) => a.unitAmount - b.unitAmount);
+    const groups = Array.from(groupedMap.values()).sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'item' ? -1 : 1;
+      const lbl = (a.label || '').localeCompare(b.label || '');
+      if (lbl !== 0) return lbl;
+      return a.unitAmount - b.unitAmount;
+    });
     return {
       count: filteredExpenses.length,
       totalCost,
@@ -815,7 +1039,10 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   const refundsSummary = useMemo(() => {
     const total = filteredRefunds.reduce((acc, r) => acc + Number(r.amount || 0), 0);
-    const groups = buildAmountCountGroups(filteredRefunds.map((r) => Number(r.amount || 0)));
+    const groups = buildAmountCountGroups(
+      filteredRefunds.map((r) => Number(r.amount || 0)),
+      'person'
+    );
     return { count: filteredRefunds.length, total, groups };
   }, [filteredRefunds]);
 
@@ -842,8 +1069,10 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       (acc, i) => acc + Number(i.amount || 0) * Number(i.singlePrice || 0),
       0
     );
-    const groups = buildUnitPriceGroups(
+    const groups = buildItemPriceGroups(
       filteredStoreItems.map((i) => ({
+        itemName: i.name || '—',
+        measurement: i.measurement || '',
         qty: Number(i.amount || 0),
         unitPrice: Number(i.singlePrice || 0),
       }))
@@ -1019,48 +1248,13 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     }
   }, [priceAnalysis, selectedPriceItemKey]);
 
-  // --- AUDIT MONTHS COMPUTATION (MONTHS THAT HAVE RECORDS) ---
-  const auditMonthsWithRecords = useMemo(() => {
-    const set = new Set<string>();
-    const addDate = (dateStr?: string) => {
-      if (!dateStr) return;
-      const ym = getEthiopianYearMonth(dateStr);
-      if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
-      const mNum = parseInt(ym.slice(5, 7), 10);
-      if (mNum >= 1 && mNum <= 13) set.add(ym);
-    };
-
-    manpower.forEach((m) => {
-      addDate(m.startDate);
-      addDate(m.endDate);
-    });
-    incomeItems.forEach((i) => addDate(i.date));
-    subsidies.forEach((s) => addDate(s.date));
-    expenses.forEach((e) => addDate(e.date));
-    refunds.forEach((r) => addDate(r.stopDate));
-    storeItems.forEach((i) => addDate(i.date));
-    storeOrders.forEach((o) => addDate(o.date));
-
-    return Array.from(set)
-      .sort((a, b) => b.localeCompare(a))
-      .map((ym) => {
-        const [year, month] = ym.split('-');
-        const idx = parseInt(month, 10) - 1;
-        const monthName =
-          language === 'am'
-            ? ETHIOPIAN_MONTHS_AMHARIC[idx] || month
-            : ETHIOPIAN_MONTHS[idx] || month;
-        return { ym, year, month, label: `${monthName} ${year}` };
-      });
-  }, [manpower, incomeItems, subsidies, expenses, refunds, storeItems, storeOrders, language]);
-
   if (!isOpen || typeof document === 'undefined') return null;
 
   const isSingleResult = filteredManpower.length === 1;
-  const selectedPerson = isSingleResult
-    ? filteredManpower[0]
-    : activePersonId
-      ? filteredManpower.find((m) => m.id === activePersonId) || null
+  const selectedPerson = activePersonId
+    ? filteredManpower.find((m) => m.id === activePersonId) || null
+    : isSingleResult && !suppressAutoDetail
+      ? filteredManpower[0]
       : null;
 
   const getTypeLabel = (typeVal: string): string => {
@@ -1079,13 +1273,117 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     return t('vf_expCatOther');
   };
 
-  const handleBack = () => {
-    if (category === 'manpower' && selectedPerson && !isSingleResult) {
-      setActivePersonId(null);
+  const personUnit = (n: number): string => (n === 1 ? t('vf_unitPerson') : t('vf_unitPeople'));
+  const recordUnit = (n: number): string => (n === 1 ? t('vf_unitRecord') : t('vf_unitRecords'));
+  const tripUnit = (n: number): string => (n === 1 ? t('vf_unitTrip') : t('vf_unitTrips'));
+
+  const goToCategory = (nextCat: CategoryId) => {
+    if (nextCat === 'home') {
+      setCategory('home');
+      return;
+    }
+    vfDepthRef.current += 1;
+    window.history.pushState(
+      { armsVF: true, depth: vfDepthRef.current },
+      '',
+      window.location.href
+    );
+    setActivePersonId(null);
+    setSuppressAutoDetail(false);
+    setSelectedPriceItemKey(null);
+    setCategory(nextCat);
+  };
+
+  const openPerson = (id: string) => {
+    setSuppressAutoDetail(false);
+    if (activePersonId === null) {
+      vfDepthRef.current += 1;
+      window.history.pushState(
+        { armsVF: true, depth: vfDepthRef.current },
+        '',
+        window.location.href
+      );
+    }
+    setActivePersonId(id);
+  };
+
+  const openPriceChart = (key: string) => {
+    if (selectedPriceItemKey === key) {
+      if (vfDepthRef.current > 2) {
+        window.history.back();
+      } else {
+        setSelectedPriceItemKey(null);
+      }
+      return;
+    }
+    if (selectedPriceItemKey === null) {
+      vfDepthRef.current += 1;
+      window.history.pushState(
+        { armsVF: true, depth: vfDepthRef.current },
+        '',
+        window.location.href
+      );
+    }
+    setSelectedPriceItemKey(key);
+  };
+
+  const handleBackToList = () => {
+    if (activePersonId !== null && vfDepthRef.current > 2) {
+      window.history.back();
       return;
     }
     setActivePersonId(null);
-    setCategory('home');
+    setSuppressAutoDetail(true);
+  };
+
+  const handleClosePopup = () => {
+    if (vfDepthRef.current > 0) {
+      const steps = vfDepthRef.current;
+      vfDepthRef.current = 0;
+      vfClosingViaHistoryRef.current = true;
+      let closed = false;
+      let fallbackTimer: number | undefined;
+      const finishClose = () => {
+        if (closed) return;
+        closed = true;
+        if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
+        pendingAfterCloseRef.current = null;
+        vfClosingViaHistoryRef.current = false;
+        onCloseRef.current();
+      };
+      pendingAfterCloseRef.current = finishClose;
+      fallbackTimer = window.setTimeout(finishClose, 250);
+      window.history.go(-steps);
+    } else {
+      onCloseRef.current();
+    }
+  };
+
+  const handleBack = () => {
+    if (category === 'manpower' && selectedPerson) {
+      handleBackToList();
+      return;
+    }
+    if (category === 'prices' && selectedPriceItemKey !== null) {
+      if (vfDepthRef.current > 2) {
+        window.history.back();
+      } else {
+        setSelectedPriceItemKey(null);
+      }
+      return;
+    }
+    if (vfDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    if (category !== 'home') {
+      setActivePersonId(null);
+      setSuppressAutoDetail(false);
+      setSelectedPriceItemKey(null);
+      setCategory('home');
+    } else {
+      onClose();
+    }
   };
 
   const headerTitle = (() => {
@@ -1100,40 +1398,49 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   const renderMonthYearSelector = () => (
     <div className="grid grid-cols-2 gap-2">
-      <label className="flex flex-col gap-1 min-w-0">
+      <div className="flex flex-col gap-1 min-w-0">
         <span className="text-[11px] font-bold text-amber-400 leading-snug">{t('vf_month')}</span>
-        <select
+        <CustomSelect
           value={selectedMonth}
-          onChange={(e) => setSelectedMonth(e.target.value)}
-          className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-gold-500"
-        >
-          {monthOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 min-w-0">
+          onChange={(val) => setSelectedMonth(String(val))}
+          options={monthOptions}
+          usePortal
+          compact
+          ariaLabel={t('vf_month')}
+          className="w-full"
+        />
+      </div>
+      <div className="flex flex-col gap-1 min-w-0">
         <span className="text-[11px] font-bold text-amber-400 leading-snug">{t('vf_year')}</span>
-        <select
+        <CustomSelect
           value={selectedYear}
-          onChange={(e) => setSelectedYear(e.target.value)}
-          className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm font-semibold focus:outline-none focus:border-gold-500"
-        >
-          {yearOptions.map((y) => (
-            <option key={y} value={y}>
-              {y}
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={(val) => setSelectedYear(String(val))}
+          options={yearOptions.map((y) => ({ value: y, label: y }))}
+          usePortal
+          compact
+          ariaLabel={t('vf_year')}
+          className="w-full"
+        />
+      </div>
     </div>
   );
+
+  const renderGroupedLineText = (g: GroupedMoneyLine): string => {
+    if (g.kind === 'item') {
+      const unitPart = g.unitLabel ? ` ${g.unitLabel}` : '';
+      return `${g.label || '—'} — ${formatNum(g.count)}${unitPart} × ${formatNum(g.unitAmount)} ${t('vf_birr')}`;
+    }
+    if (g.kind === 'person') {
+      return `${formatNum(g.count)} ${personUnit(g.count)} × ${formatNum(g.unitAmount)} ${t('vf_birr')}`;
+    }
+    const base = `${formatNum(g.count)} ${recordUnit(g.count)} × ${formatNum(g.unitAmount)} ${t('vf_birr')}`;
+    return g.label ? `${g.label} — ${base}` : base;
+  };
 
   const renderMoneySummaryBox = (
     countLabel: string,
     count: number,
+    countUnitText: string,
     totalLabel: string,
     total: number,
     groups: GroupedMoneyLine[],
@@ -1147,14 +1454,14 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       <div className="grid grid-cols-2 gap-2">
         <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2.5 min-w-0">
           <div className="text-[11px] text-gray-400 leading-snug break-words">{countLabel}</div>
-          <div className="text-lg sm:text-xl font-bold text-white font-mono mt-0.5">
-            {formatNum(count)}
+          <div className="text-base sm:text-lg font-bold text-white font-mono mt-0.5 break-words">
+            {formatNum(count)} <span className="font-sans text-xs font-semibold text-gray-300">{countUnitText}</span>
           </div>
         </div>
         <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2.5 min-w-0">
           <div className="text-[11px] text-gray-400 leading-snug break-words">{totalLabel}</div>
-          <div className="text-lg sm:text-xl font-bold text-emerald-400 font-mono mt-0.5 break-all">
-            {formatNum(total)}
+          <div className="text-base sm:text-lg font-bold text-emerald-400 font-mono mt-0.5 break-words">
+            {formatNum(total)} <span className="font-sans text-xs font-semibold text-emerald-300">{t('vf_birr')}</span>
           </div>
         </div>
       </div>
@@ -1164,22 +1471,24 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           <div className="text-[11px] font-bold text-gray-400 leading-snug">
             {t('vf_groupedLines')}
           </div>
-          <div className="space-y-1 font-mono text-xs sm:text-sm text-gray-200">
+          <div className="space-y-1 text-xs sm:text-sm text-gray-200">
             {groups.map((g) => (
               <div
                 key={g.key}
                 className="flex flex-wrap items-center justify-between gap-2 break-words"
               >
-                <span>
-                  {formatNum(g.count)} × {formatNum(g.unitAmount)}
+                <span className="min-w-0 break-words">{renderGroupedLineText(g)}</span>
+                <span className="font-bold font-mono text-white whitespace-nowrap">
+                  = {formatNum(g.subtotal)} <span className="font-sans font-semibold">{t('vf_birr')}</span>
                 </span>
-                <span className="font-bold text-white">= {formatNum(g.subtotal)}</span>
               </div>
             ))}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-1 border-t border-gray-800 text-xs sm:text-sm font-bold text-gold-400 font-mono">
             <span className="font-sans">{t('vf_grandTotal')}</span>
-            <span>{formatNum(total)}</span>
+            <span>
+              {formatNum(total)} <span className="font-sans">{t('vf_birr')}</span>
+            </span>
           </div>
         </div>
       )}
@@ -1215,12 +1524,20 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
   };
 
   const renderPersonDetail = (m: Manpower) => {
-    const amt = getManpowerAmount(m);
-    const isDefault = !hasRecordedAmount(m);
+    const amt = getRecordedManpowerAmount(m);
     const fullName = `${m.firstName || ''} ${m.lastName || ''}`.trim() || '—';
 
     return (
       <div className="bg-slate-900 border border-military-700 rounded-xl p-4 space-y-3 min-w-0">
+        <button
+          type="button"
+          onClick={handleBackToList}
+          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-gray-700 text-xs font-semibold text-gold-400 transition cursor-pointer"
+        >
+          <ArrowLeft size={15} />
+          <span>{t('vf_backToList')}</span>
+        </button>
+
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-gray-800 pb-3">
           <div className="min-w-0 flex-1">
             <h4 className="text-base sm:text-lg font-bold text-white break-words leading-snug">
@@ -1243,7 +1560,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
             <dd className="text-white font-semibold break-words mt-0.5">{m.rank || '—'}</dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-[11px] text-gray-400">{t('vf_commandLabel')}</dt>
+            <dt className="text-[11px] text-gray-400">{t('command')}</dt>
             <dd className="text-white font-semibold break-words mt-0.5">{getCommandLabel(m.command)}</dd>
           </div>
           <div className="min-w-0">
@@ -1264,9 +1581,18 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           </div>
           <div className="min-w-0">
             <dt className="text-[11px] text-gray-400">{t('vf_amount')}</dt>
-            <dd className="text-emerald-400 font-bold font-mono text-base mt-0.5">
-              {formatNum(amt)}{isDefault ? ' *' : ''}
-            </dd>
+            {amt === 0 ? (
+              <dd className="text-amber-300 font-bold text-sm mt-0.5 leading-snug">
+                {t('vf_notYetPaidLabel')}
+              </dd>
+            ) : (
+              <dd className="text-emerald-400 font-bold font-mono text-base mt-0.5">
+                {formatNum(amt)}{' '}
+                <span className="font-sans text-xs font-semibold text-emerald-300">
+                  {t('vf_birr')}
+                </span>
+              </dd>
+            )}
           </div>
           <div className="min-w-0">
             <dt className="text-[11px] text-gray-400">{t('vf_statusLabel')}</dt>
@@ -1339,40 +1665,40 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
         {incomeTab !== 'transfers' && (
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1 min-w-0">
+            <div className="flex flex-col gap-1 min-w-0">
               <span className="text-[11px] font-bold text-gray-400 leading-snug">
                 {t('vf_fromDay')}
               </span>
-              <select
+              <CustomSelect
                 value={incomeFromDay}
-                onChange={(e) => setIncomeFromDay(e.target.value)}
-                className="w-full min-h-[38px] px-2 py-1.5 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm focus:outline-none focus:border-gold-500"
-              >
-                <option value="">{t('vf_all')}</option>
-                {dayOptions.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 min-w-0">
+                onChange={(val) => setIncomeFromDay(String(val))}
+                options={[
+                  { value: '', label: t('vf_all') },
+                  ...dayOptions.map((d) => ({ value: d, label: d })),
+                ]}
+                usePortal
+                compact
+                ariaLabel={t('vf_fromDay')}
+                className="w-full"
+              />
+            </div>
+            <div className="flex flex-col gap-1 min-w-0">
               <span className="text-[11px] font-bold text-gray-400 leading-snug">
                 {t('vf_toDay')}
               </span>
-              <select
+              <CustomSelect
                 value={incomeToDay}
-                onChange={(e) => setIncomeToDay(e.target.value)}
-                className="w-full min-h-[38px] px-2 py-1.5 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm focus:outline-none focus:border-gold-500"
-              >
-                <option value="">{t('vf_all')}</option>
-                {dayOptions.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={(val) => setIncomeToDay(String(val))}
+                options={[
+                  { value: '', label: t('vf_all') },
+                  ...dayOptions.map((d) => ({ value: d, label: d })),
+                ]}
+                usePortal
+                compact
+                ariaLabel={t('vf_toDay')}
+                className="w-full"
+              />
+            </div>
           </div>
         )}
 
@@ -1419,6 +1745,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           {renderMoneySummaryBox(
             t('vf_recordCount'),
             salesSummary.count,
+            recordUnit(salesSummary.count),
             t('vf_totalPaid'),
             salesSummary.total,
             salesSummary.groups
@@ -1452,19 +1779,19 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs border-t border-gray-800 pt-2">
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">{t('vf_quantity')}</span>
+                        <span className="text-[11px] text-gray-400 block">{t('vf_quantity')}</span>
                         <span className="text-gray-100 font-mono break-words">
                           {formatNum(Number(item.amount || 0))} {item.measurement || ''}
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">{t('vf_unitPrice')}</span>
+                        <span className="text-[11px] text-gray-400 block">{t('vf_unitPrice')}</span>
                         <span className="text-gray-100 font-mono">
                           {formatNum(Number(item.singlePrice || 0))}
                         </span>
                       </div>
                       <div className="min-w-0 col-span-2 sm:col-span-1">
-                        <span className="text-[10px] text-gray-400 block">{t('vf_total')}</span>
+                        <span className="text-[11px] text-gray-400 block">{t('vf_total')}</span>
                         <span className="text-emerald-400 font-mono font-semibold">
                           {formatNum(rowTotal)}
                         </span>
@@ -1498,16 +1825,22 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     <div className="text-[11px] text-gray-400 leading-snug break-words">
                       {t('vf_recordCount')}
                     </div>
-                    <div className="text-lg sm:text-xl font-bold text-white font-mono mt-0.5">
-                      {formatNum(subsidiesSummary.totalCount)}
+                    <div className="text-base sm:text-lg font-bold text-white font-mono mt-0.5 break-words">
+                      {formatNum(subsidiesSummary.totalCount)}{' '}
+                      <span className="font-sans text-xs font-semibold text-gray-300">
+                        {recordUnit(subsidiesSummary.totalCount)}
+                      </span>
                     </div>
                   </div>
                   <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2.5 min-w-0">
                     <div className="text-[11px] text-gray-400 leading-snug break-words">
                       {t('vf_subFinancialTotal')}
                     </div>
-                    <div className="text-lg sm:text-xl font-bold text-emerald-400 font-mono mt-0.5 break-all">
-                      {formatNum(subsidiesSummary.financialTotal)}
+                    <div className="text-base sm:text-lg font-bold text-emerald-400 font-mono mt-0.5 break-words">
+                      {formatNum(subsidiesSummary.financialTotal)}{' '}
+                      <span className="font-sans text-xs font-semibold text-emerald-300">
+                        {t('vf_birr')}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1517,22 +1850,26 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     <div className="text-[11px] font-bold text-gray-400 leading-snug">
                       {t('vf_groupedLines')} ({t('vf_subTypeFinancial')})
                     </div>
-                    <div className="space-y-1 font-mono text-xs sm:text-sm text-gray-200">
+                    <div className="space-y-1 text-xs sm:text-sm text-gray-200">
                       {subsidiesSummary.financialGroups.map((g) => (
                         <div
                           key={g.key}
                           className="flex flex-wrap items-center justify-between gap-2 break-words"
                         >
-                          <span>
-                            {formatNum(g.count)} × {formatNum(g.unitAmount)}
+                          <span className="min-w-0 break-words">{renderGroupedLineText(g)}</span>
+                          <span className="font-bold font-mono text-white whitespace-nowrap">
+                            = {formatNum(g.subtotal)}{' '}
+                            <span className="font-sans font-semibold">{t('vf_birr')}</span>
                           </span>
-                          <span className="font-bold text-white">= {formatNum(g.subtotal)}</span>
                         </div>
                       ))}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-1 border-t border-gray-800 text-xs sm:text-sm font-bold text-gold-400 font-mono">
                       <span className="font-sans">{t('vf_grandTotal')}</span>
-                      <span>{formatNum(subsidiesSummary.financialTotal)}</span>
+                      <span>
+                        {formatNum(subsidiesSummary.financialTotal)}{' '}
+                        <span className="font-sans">{t('vf_birr')}</span>
+                      </span>
                     </div>
                   </div>
                 )}
@@ -1550,7 +1887,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     {t('vf_subFoodGroupedTitle')}
                   </span>
                   <span className="text-[11px] font-mono text-gray-300">
-                    {t('vf_subFoodCount')}: {formatNum(subsidiesSummary.foodCount)}
+                    {formatNum(subsidiesSummary.foodCount)} {recordUnit(subsidiesSummary.foodCount)}
                   </span>
                 </div>
                 {subsidiesSummary.foodGroups.length > 0 && (
@@ -1560,9 +1897,8 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         key={g.key}
                         className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-gray-800 rounded-lg px-2.5 py-1.5"
                       >
-                        <span className="break-words min-w-0 flex-1">{g.itemName}</span>
-                        <span className="font-mono font-bold text-amber-300 whitespace-nowrap">
-                          {formatNum(g.totalQty)} {g.measurement} ({formatNum(g.count)})
+                        <span className="break-words min-w-0 flex-1">
+                          {g.itemName} — {formatNum(g.totalQty)} {g.measurement}
                         </span>
                       </div>
                     ))}
@@ -1589,7 +1925,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border leading-snug ${
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border leading-snug ${
                               isFood
                                 ? 'bg-amber-900/40 text-amber-300 border-amber-500/40'
                                 : 'bg-emerald-900/40 text-emerald-300 border-emerald-500/40'
@@ -1638,6 +1974,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           {renderMoneySummaryBox(
             t('vf_recordCount'),
             transfersSummary.count,
+            recordUnit(transfersSummary.count),
             t('vf_totalPaid'),
             transfersSummary.total,
             transfersSummary.groups
@@ -1744,7 +2081,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
               </div>
             </div>
 
-            {/* ITEM SEARCH */}
+            {/* SEARCH (PLACEHOLDER MATCHES ACTIVE CATEGORY) */}
             <div className="relative min-w-0">
               <Search
                 size={16}
@@ -1754,7 +2091,15 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                 type="text"
                 value={expItemQuery}
                 onChange={(e) => setExpItemQuery(e.target.value)}
-                placeholder={t('vf_expItemSearchPlaceholder')}
+                placeholder={
+                  expCategory === 'Market'
+                    ? t('vf_expItemSearchPlaceholder')
+                    : expCategory === 'Wage'
+                      ? t('vf_expSearchWagePlaceholder')
+                      : expCategory === 'Other'
+                        ? t('vf_expSearchOtherPlaceholder')
+                        : t('vf_expSearchAllPlaceholder')
+                }
                 className="w-full min-h-[42px] pl-9 pr-9 py-2 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm placeholder:text-gray-500 focus:outline-none focus:border-gold-500"
               />
               {expItemQuery && (
@@ -1776,7 +2121,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {monthBuyerOptions.length > 0 && (
-                  <select
+                  <CustomSelect
                     value={
                       monthBuyerOptions.some(
                         (b) => b.toLowerCase() === expBuyerQuery.trim().toLowerCase()
@@ -1786,16 +2131,16 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                           ) || ''
                         : ''
                     }
-                    onChange={(e) => setExpBuyerQuery(e.target.value)}
-                    className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm focus:outline-none focus:border-gold-500"
-                  >
-                    <option value="">{t('vf_all')}</option>
-                    {monthBuyerOptions.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setExpBuyerQuery(String(val))}
+                    options={[
+                      { value: '', label: t('vf_all') },
+                      ...monthBuyerOptions.map((name) => ({ value: name, label: name })),
+                    ]}
+                    usePortal
+                    compact
+                    ariaLabel={t('vf_expBuyerLabel')}
+                    className="w-full"
+                  />
                 )}
                 <div className="relative min-w-0">
                   <input
@@ -1821,36 +2166,43 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
             {/* DATE + SORT */}
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 min-w-0">
+              <div className="flex flex-col gap-1 min-w-0">
                 <span className="text-[11px] font-bold text-gray-400 leading-snug">
                   {t('vf_expDateFilter')}
                 </span>
-                <select
+                <CustomSelect
                   value={expDayFilter}
-                  onChange={(e) => setExpDayFilter(e.target.value)}
-                  className="w-full min-h-[38px] px-2 py-1.5 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm focus:outline-none focus:border-gold-500"
-                >
-                  <option value="">{t('vf_all')}</option>
-                  {monthExpenseDays.map((d) => (
-                    <option key={d} value={d}>
-                      {formatEthiopianDate(d, language)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col gap-1 min-w-0">
+                  onChange={(val) => setExpDayFilter(String(val))}
+                  options={[
+                    { value: '', label: t('vf_all') },
+                    ...monthExpenseDays.map((d) => ({
+                      value: d,
+                      label: formatEthiopianDate(d, language),
+                    })),
+                  ]}
+                  usePortal
+                  compact
+                  ariaLabel={t('vf_expDateFilter')}
+                  className="w-full"
+                />
+              </div>
+              <div className="flex flex-col gap-1 min-w-0">
                 <span className="text-[11px] font-bold text-gray-400 leading-snug">
                   {t('vf_expSortLabel')}
                 </span>
-                <select
+                <CustomSelect
                   value={expSort}
-                  onChange={(e) => setExpSort(e.target.value as ExpenseSort)}
-                  className="w-full min-h-[38px] px-2 py-1.5 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm focus:outline-none focus:border-gold-500"
-                >
-                  <option value="high">{t('vf_expSortHigh')}</option>
-                  <option value="low">{t('vf_expSortLow')}</option>
-                </select>
-              </label>
+                  onChange={(val) => setExpSort(val as ExpenseSort)}
+                  options={[
+                    { value: 'high', label: t('vf_expSortHigh') },
+                    { value: 'low', label: t('vf_expSortLow') },
+                  ]}
+                  usePortal
+                  compact
+                  ariaLabel={t('vf_expSortLabel')}
+                  className="w-full"
+                />
+              </div>
             </div>
           </div>
 
@@ -1858,6 +2210,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           {renderMoneySummaryBox(
             t('vf_recordCount'),
             expensesSummary.count,
+            recordUnit(expensesSummary.count),
             t('vf_expTotalCost'),
             expensesSummary.totalCost,
             expensesSummary.groups,
@@ -1877,7 +2230,8 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       >
                         <span className="break-words">{getExpenseCategoryLabel(cat)}</span>
                         <span className="font-mono text-white font-semibold">
-                          {formatNum(row.count)} • {formatNum(row.total)}
+                          {formatNum(row.count)} {recordUnit(row.count)} • {formatNum(row.total)}{' '}
+                          <span className="font-sans">{t('vf_birr')}</span>
                         </span>
                       </div>
                     );
@@ -1900,24 +2254,24 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-[10px] text-gray-400">{t('vf_expTotalSpent')}</div>
+                  <div className="text-[11px] text-gray-400">{t('vf_expTotalSpent')}</div>
                   <div className="text-sm font-bold text-emerald-400 font-mono">
-                    {formatNum(buyerPanelData.totalSpent)}
+                    {formatNum(buyerPanelData.totalSpent)} <span className="font-sans text-xs">{t('vf_birr')}</span>
                   </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="bg-slate-950/60 border border-gray-800 rounded-lg p-2 min-w-0">
-                  <div className="text-[10px] text-gray-400">{t('vf_expTripsCount')}</div>
+                  <div className="text-[11px] text-gray-400">{t('vf_expTripsCount')}</div>
                   <div className="text-base font-bold text-white font-mono">
-                    {formatNum(buyerPanelData.tripsCount)}
+                    {formatNum(buyerPanelData.tripsCount)} <span className="font-sans text-xs font-semibold text-gray-300">{tripUnit(buyerPanelData.tripsCount)}</span>
                   </div>
                 </div>
                 <div className="bg-slate-950/60 border border-gray-800 rounded-lg p-2 min-w-0">
-                  <div className="text-[10px] text-gray-400">{t('vf_recordCount')}</div>
+                  <div className="text-[11px] text-gray-400">{t('vf_recordCount')}</div>
                   <div className="text-base font-bold text-white font-mono">
-                    {formatNum(buyerPanelData.itemsBought.length)}
+                    {formatNum(buyerPanelData.itemsBought.length)} <span className="font-sans text-xs font-semibold text-gray-300">{recordUnit(buyerPanelData.itemsBought.length)}</span>
                   </div>
                 </div>
               </div>
@@ -1990,7 +2344,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-[10px] text-gray-400">{t('vf_expTotalCost')}</div>
+                  <div className="text-[11px] text-gray-400">{t('vf_expTotalCost')}</div>
                   <div className="text-sm font-bold text-emerald-400 font-mono">
                     {formatNum(itemPanelData.totalCost)}
                   </div>
@@ -2084,7 +2438,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border leading-snug ${
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border leading-snug ${
                               e.category === 'Market'
                                 ? 'bg-blue-900/40 text-blue-300 border-blue-500/40'
                                 : e.category === 'Wage'
@@ -2110,7 +2464,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     {e.category === 'Market' && (
                       <div className="grid grid-cols-2 gap-2 text-xs border-t border-gray-800 pt-2">
                         <div className="min-w-0">
-                          <span className="text-[10px] text-gray-400 block">
+                          <span className="text-[11px] text-gray-400 block">
                             {t('vf_quantity')}
                           </span>
                           <span className="text-gray-100 font-mono break-words">
@@ -2118,7 +2472,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                           </span>
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] text-gray-400 block">
+                          <span className="text-[11px] text-gray-400 block">
                             {t('vf_unitPrice')}
                           </span>
                           <span className="text-gray-100 font-mono">
@@ -2131,13 +2485,13 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     {e.category === 'Wage' && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs border-t border-gray-800 pt-2">
                         <div className="min-w-0">
-                          <span className="text-[10px] text-gray-400 block">
+                          <span className="text-[11px] text-gray-400 block">
                             {t('vf_expWorkerName')}
                           </span>
                           <span className="text-gray-100 break-words">{e.workerName || '—'}</span>
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] text-gray-400 block">
+                          <span className="text-[11px] text-gray-400 block">
                             {t('vf_expWorkerPosition')}
                           </span>
                           <span className="text-gray-100 break-words">
@@ -2145,7 +2499,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                           </span>
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] text-gray-400 block">
+                          <span className="text-[11px] text-gray-400 block">
                             {t('vf_expReason')}
                           </span>
                           <span className="text-gray-100 break-words">{e.reason || '—'}</span>
@@ -2203,8 +2557,9 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           </div>
 
           {renderMoneySummaryBox(
-            t('vf_recordCount'),
+            t('vf_peopleCount'),
             refundsSummary.count,
+            personUnit(refundsSummary.count),
             t('vf_refundTotal'),
             refundsSummary.total,
             refundsSummary.groups
@@ -2241,7 +2596,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs border-t border-gray-800 pt-2">
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">
+                        <span className="text-[11px] text-gray-400 block">
                           {t('vf_refundStopDate')}
                         </span>
                         <span className="text-gray-200 font-mono break-words">
@@ -2249,7 +2604,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">
+                        <span className="text-[11px] text-gray-400 block">
                           {t('vf_refundReturnDate')}
                         </span>
                         <span className="text-gray-200 font-mono break-words">
@@ -2361,6 +2716,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           {renderMoneySummaryBox(
             t('vf_recordCount'),
             storeItemsSummary.count,
+            recordUnit(storeItemsSummary.count),
             t('vf_storeTotalValue'),
             storeItemsSummary.total,
             storeItemsSummary.groups
@@ -2395,19 +2751,19 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs border-t border-gray-800 pt-2">
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">{t('vf_quantity')}</span>
+                        <span className="text-[11px] text-gray-400 block">{t('vf_quantity')}</span>
                         <span className="text-gray-100 font-mono break-words">
                           {formatNum(Number(item.amount || 0))} {item.measurement || ''}
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">{t('vf_unitPrice')}</span>
+                        <span className="text-[11px] text-gray-400 block">{t('vf_unitPrice')}</span>
                         <span className="text-gray-100 font-mono">
                           {formatNum(Number(item.singlePrice || 0))}
                         </span>
                       </div>
                       <div className="min-w-0 col-span-2 sm:col-span-1">
-                        <span className="text-[10px] text-gray-400 block">{t('vf_total')}</span>
+                        <span className="text-[11px] text-gray-400 block">{t('vf_total')}</span>
                         <span className="text-emerald-400 font-mono font-semibold">
                           {formatNum(rowValue)}
                         </span>
@@ -2442,7 +2798,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
             <div className="grid grid-cols-3 gap-2">
               <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2 min-w-0">
-                <div className="text-[10px] text-gray-400 leading-snug break-words">
+                <div className="text-[11px] text-gray-400 leading-snug break-words">
                   {t('vf_recordCount')}
                 </div>
                 <div className="text-base sm:text-lg font-bold text-white font-mono mt-0.5">
@@ -2450,7 +2806,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                 </div>
               </div>
               <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2 min-w-0">
-                <div className="text-[10px] text-amber-300 leading-snug break-words">
+                <div className="text-[11px] text-amber-300 leading-snug break-words">
                   {t('vf_storeOrderPending')}
                 </div>
                 <div className="text-base sm:text-lg font-bold text-amber-300 font-mono mt-0.5">
@@ -2458,7 +2814,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                 </div>
               </div>
               <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2 min-w-0">
-                <div className="text-[10px] text-emerald-300 leading-snug break-words">
+                <div className="text-[11px] text-emerald-300 leading-snug break-words">
                   {t('vf_storeOrderCompleted')}
                 </div>
                 <div className="text-base sm:text-lg font-bold text-emerald-400 font-mono mt-0.5">
@@ -2478,9 +2834,9 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       key={g.key}
                       className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-gray-800 rounded-lg px-2.5 py-1.5"
                     >
-                      <span className="break-words min-w-0 flex-1">{g.itemName}</span>
-                      <span className="font-mono font-bold text-white whitespace-nowrap">
-                        {formatNum(g.totalQty)} {g.measurement} ({formatNum(g.count)})
+                      <span className="break-words min-w-0 flex-1">
+                        {g.itemName} — {formatNum(g.totalQty)} {g.measurement} ({formatNum(g.count)}{' '}
+                        {recordUnit(g.count)})
                       </span>
                     </div>
                   ))}
@@ -2508,7 +2864,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border leading-snug ${
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold border leading-snug ${
                             order.status === 'Completed'
                               ? 'bg-emerald-900/40 text-emerald-300 border-emerald-500/40'
                               : 'bg-amber-900/40 text-amber-300 border-amber-500/40'
@@ -2549,13 +2905,6 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       )}
     </div>
   );
-
-  const openAuditForMonth = (year: string, month: string) => {
-    setGlobalMonth(month.padStart(2, '0'));
-    setGlobalYear(String(year));
-    onClose();
-    navigate('/audit?tab=automated');
-  };
 
   const formatSignedNum = (value: number): string => {
     if (value > 0) return `+${formatNum(value)}`;
@@ -2607,7 +2956,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                   <button
                     key={row.key}
                     type="button"
-                    onClick={() => setSelectedPriceItemKey(isSelected ? null : row.key)}
+                    onClick={() => openPriceChart(row.key)}
                     className={`w-full text-left bg-slate-900 hover:bg-slate-800 border rounded-xl p-3 space-y-2 transition cursor-pointer min-w-0 ${
                       isSelected ? 'border-gold-500 ring-1 ring-gold-500/40' : borderAccent
                     }`}
@@ -2628,24 +2977,24 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
                     <div className="grid grid-cols-2 gap-2 text-xs border-t border-gray-800 pt-2">
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">
+                        <span className="text-[11px] text-gray-400 block">
                           {t('vf_pricePreviousLabel')}
                         </span>
                         <span className="text-gray-200 font-mono font-semibold">
                           {formatNum(row.prevPrice)}
                         </span>
-                        <span className="text-[10px] text-gray-400 font-mono block mt-0.5 break-words">
+                        <span className="text-[11px] text-gray-400 font-mono block mt-0.5 break-words">
                           {row.prevDate ? formatEthiopianDate(row.prevDate, language) : '—'}
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <span className="text-[10px] text-gray-400 block">
+                        <span className="text-[11px] text-gray-400 block">
                           {t('vf_priceLatestLabel')}
                         </span>
                         <span className={`font-mono font-bold ${accentText}`}>
                           {formatNum(row.latestPrice)}
                         </span>
-                        <span className="text-[10px] text-gray-400 font-mono block mt-0.5 break-words">
+                        <span className="text-[11px] text-gray-400 font-mono block mt-0.5 break-words">
                           {row.latestDate ? formatEthiopianDate(row.latestDate, language) : '—'}
                         </span>
                       </div>
@@ -2735,7 +3084,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedPriceItemKey(null)}
+                onClick={() => handleBack()}
                 aria-label={t('vf_close')}
                 className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-300 shrink-0 cursor-pointer"
               >
@@ -2827,63 +3176,16 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   const renderAuditsView = () => (
     <div className="space-y-3 min-w-0">
-      <div className="bg-military-900 border border-military-700 rounded-xl p-3 space-y-3 min-w-0">
+      <div className="bg-military-900 border border-military-700 rounded-xl p-3 min-w-0">
         {renderMonthYearSelector()}
-
-        <button
-          type="button"
-          onClick={() => openAuditForMonth(selectedYear, selectedMonth)}
-          className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-gold-500 hover:bg-gold-400 text-black font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition cursor-pointer"
-        >
-          <ClipboardCheck size={18} className="shrink-0" />
-          <span className="leading-snug">{t('vf_auditViewMonthBtn')}</span>
-        </button>
-
-        <p className="text-[11px] text-gray-300 leading-relaxed">{t('vf_auditHint')}</p>
       </div>
-
-      <div className="bg-slate-900 border border-military-700 rounded-xl p-3 space-y-2.5 min-w-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-xs font-bold text-gold-400 uppercase tracking-wide leading-snug">
-            {t('vf_auditPreviousMonthsTitle')}
-          </div>
-          <span className="font-mono text-xs text-gray-400">
-            {formatNum(auditMonthsWithRecords.length)}
-          </span>
-        </div>
-
-        {auditMonthsWithRecords.length === 0 ? (
-          <div className="bg-slate-950/60 border border-gray-800 rounded-lg p-4 text-center text-xs text-gray-400">
-            {t('vf_auditNoMonths')}
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {auditMonthsWithRecords.map((item) => {
-              const isSelected =
-                item.year === String(selectedYear) &&
-                item.month === String(selectedMonth).padStart(2, '0');
-              return (
-                <button
-                  key={item.ym}
-                  type="button"
-                  onClick={() => openAuditForMonth(item.year, item.month)}
-                  className={`w-full min-h-[48px] px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2 text-left transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-military-800 border-gold-500/70 text-white'
-                      : 'bg-slate-950/70 hover:bg-slate-800 border-gray-800 text-gray-200'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold leading-snug break-words">{item.label}</div>
-                    <div className="text-[11px] text-gray-400 font-mono">{item.ym}</div>
-                  </div>
-                  <ChevronRight size={16} className="text-gold-400 shrink-0" />
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <ViewerAudit
+        data={data}
+        filterYear={selectedYear}
+        filterMonth={selectedMonth}
+        activeTab={auditTab}
+        onTabChange={setAuditTab}
+      />
     </div>
   );
 
@@ -2936,7 +3238,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClosePopup}
             aria-label={t('vf_close')}
             className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-200 border border-gray-700 transition shrink-0 cursor-pointer"
           >
@@ -2958,7 +3260,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => setCategory(cat.id)}
+                      onClick={() => goToCategory(cat.id)}
                       className="min-h-[64px] w-full flex items-center justify-between gap-3 p-3.5 rounded-xl bg-military-900 hover:bg-military-800 border border-gold-500/50 text-left transition cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -3069,13 +3371,24 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         {t(opt.labelKey)}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedType('UNPAID')}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer leading-snug ${
+                        selectedType === 'UNPAID'
+                          ? 'bg-amber-400 text-black border-amber-300'
+                          : 'bg-slate-950 text-amber-300 border-amber-500/40 hover:border-amber-400'
+                      }`}
+                    >
+                      {t('vf_notYetPaidGroup')}
+                    </button>
                   </div>
                 </div>
 
                 {/* COMMAND CHIPS */}
                 <div className="space-y-1.5 min-w-0">
                   <div className="text-[11px] font-bold text-gray-400 leading-snug">
-                    {t('vf_commandLabel')}
+                    {t('command')}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -3118,40 +3431,56 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                     <div className="text-[11px] text-gray-400 leading-snug break-words">
                       {t('vf_peopleCount')}
                     </div>
-                    <div className="text-lg sm:text-xl font-bold text-white font-mono mt-0.5">
-                      {formatNum(summary.count)}
+                    <div className="text-base sm:text-lg font-bold text-white font-mono mt-0.5 break-words">
+                      {formatNum(summary.count)}{' '}
+                      <span className="font-sans text-xs font-semibold text-gray-300">
+                        {personUnit(summary.count)}
+                      </span>
                     </div>
                   </div>
                   <div className="bg-slate-950/70 border border-gray-800 rounded-lg p-2.5 min-w-0">
                     <div className="text-[11px] text-gray-400 leading-snug break-words">
                       {t('vf_totalPaid')}
                     </div>
-                    <div className="text-lg sm:text-xl font-bold text-emerald-400 font-mono mt-0.5 break-all">
-                      {formatNum(summary.totalAmount)}{summary.hasAnyDefault ? ' *' : ''}
+                    <div className="text-base sm:text-lg font-bold text-emerald-400 font-mono mt-0.5 break-words">
+                      {formatNum(summary.totalAmount)}{' '}
+                      <span className="font-sans text-xs font-semibold text-emerald-300">
+                        {t('vf_birr')}
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                {summary.groups.length > 0 && (
+                {(summary.groups.length > 0 || summary.unpaidCount > 0) && (
                   <div className="space-y-1 pt-1 border-t border-gray-800">
-                    <div className="text-[11px] font-bold text-gray-400 leading-snug">
-                      {t('vf_groupedPayments')}
-                    </div>
-                    <div className="space-y-1 font-mono text-xs sm:text-sm text-gray-200">
-                      {summary.groups.map((g) => (
-                        <div key={g.amount} className="flex flex-wrap items-center justify-between gap-2 break-words">
-                          <span>
-                            {formatNum(g.count)} × {formatNum(g.amount)}
-                            {g.hasDefault ? ' *' : ''}
-                          </span>
-                          <span className="font-bold text-white">= {formatNum(g.count * g.amount)}</span>
+                    {summary.groups.length > 0 && (
+                      <>
+                        <div className="text-[11px] font-bold text-gray-400 leading-snug">
+                          {t('vf_groupedPayments')}
                         </div>
-                      ))}
-                    </div>
+                        <div className="space-y-1 text-xs sm:text-sm text-gray-200">
+                          {summary.groups.map((g) => (
+                            <div key={g.amount} className="flex flex-wrap items-center justify-between gap-2 break-words">
+                              <span>
+                                {formatNum(g.count)} {personUnit(g.count)} × {formatNum(g.amount)} {t('vf_birr')}
+                              </span>
+                              <span className="font-bold font-mono text-white whitespace-nowrap">
+                                = {formatNum(g.count * g.amount)} <span className="font-sans font-semibold">{t('vf_birr')}</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {summary.unpaidCount > 0 && (
+                      <div className="text-xs sm:text-sm font-semibold text-amber-300 leading-snug pt-0.5 break-words">
+                        {t('vf_notYetPaidGroup')} — {formatNum(summary.unpaidCount)} {personUnit(summary.unpaidCount)}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-1 border-t border-gray-800 text-xs sm:text-sm font-bold text-gold-400 font-mono">
                       <span className="font-sans">{t('vf_grandTotal')}</span>
                       <span>
-                        {formatNum(summary.totalAmount)}{summary.hasAnyDefault ? ' *' : ''}
+                        {formatNum(summary.totalAmount)} <span className="font-sans">{t('vf_birr')}</span>
                       </span>
                     </div>
                   </div>
@@ -3167,18 +3496,13 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                         <div key={row.type} className="flex flex-wrap items-center justify-between gap-2 text-gray-200">
                           <span className="break-words">{getTypeLabel(row.type)}</span>
                           <span className="font-mono text-white font-semibold">
-                            {formatNum(row.count)} • {formatNum(row.total)}
+                            {formatNum(row.count)} {personUnit(row.count)} • {formatNum(row.total)}{' '}
+                            <span className="font-sans">{t('vf_birr')}</span>
                           </span>
                         </div>
                       ))}
                     </div>
                   </div>
-                )}
-
-                {summary.hasAnyDefault && (
-                  <p className="text-[11px] text-amber-300/90 leading-relaxed pt-1 border-t border-gray-800">
-                    {t('vf_defaultAmountNote')}
-                  </p>
                 )}
               </div>
 
@@ -3192,14 +3516,13 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
               ) : (
                 <div className="space-y-2">
                   {filteredManpower.map((m) => {
-                    const amt = getManpowerAmount(m);
-                    const isDefault = !hasRecordedAmount(m);
+                    const amt = getRecordedManpowerAmount(m);
                     const fullName = `${m.firstName || ''} ${m.lastName || ''}`.trim() || '—';
                     return (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setActivePersonId(m.id)}
+                        onClick={() => openPerson(m.id)}
                         className="w-full text-left bg-slate-900 hover:bg-slate-800 border border-gray-800 hover:border-gold-500/40 rounded-xl p-3 transition flex items-start justify-between gap-3 cursor-pointer min-w-0"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
@@ -3219,9 +3542,15 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                           </div>
                         </div>
                         <div className="shrink-0 text-right space-y-1">
-                          <div className="text-sm font-bold text-emerald-400 font-mono whitespace-nowrap">
-                            {formatNum(amt)}{isDefault ? ' *' : ''}
-                          </div>
+                          {amt === 0 ? (
+                            <div className="text-xs font-bold text-amber-300 leading-snug">
+                              {t('vf_notYetPaidLabel')}
+                            </div>
+                          ) : (
+                            <div className="text-sm font-bold text-emerald-400 font-mono whitespace-nowrap">
+                              {formatNum(amt)}
+                            </div>
+                          )}
                           <ChevronRight size={16} className="ml-auto text-gray-500" />
                         </div>
                       </button>

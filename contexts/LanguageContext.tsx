@@ -2105,8 +2105,8 @@ export const dictionary: Translations = {
     am: "ስም ወይም ትክክለኛ የገንዘብ መጠን ይፈልጉ..."
   },
   vf_typeLabel: { en: "Type", am: "ዓይነት" },
-  vf_commandLabel: { en: "Command", am: "ዕዝ" },
-  vf_typePayroll: { en: "Payroll", am: "ደመወዝ" },
+  vf_commandLabel: { en: "Command", am: "ኮማንድ" },
+  vf_typePayroll: { en: "Payroll", am: "ፔይሮል" },
   vf_typeFullCash: { en: "Full Cash", am: "ሙሉ ከፋይ" },
   vf_typeHalfCash: { en: "Half Cash", am: "ተቆራራጭ ከፋይ" },
   vf_typeTransient: { en: "Transient", am: "ትራንዚት" },
@@ -2122,13 +2122,9 @@ export const dictionary: Translations = {
   vf_summaryTitle: { en: "Summary", am: "ማጠቃለያ" },
   vf_peopleCount: { en: "People found", am: "የተገኙ ሰዎች" },
   vf_totalPaid: { en: "Total amount", am: "ጠቅላላ መጠን" },
-  vf_groupedPayments: { en: "Grouped payments", am: "የተከፋፈለ ክፍያ" },
+  vf_groupedPayments: { en: "Grouped payments", am: "ዝርዝር ክፍያ" },
   vf_grandTotal: { en: "Grand total", am: "አጠቃላይ ድምር" },
   vf_byType: { en: "By type", am: "በዓይነት" },
-  vf_defaultAmountNote: {
-    en: "* amount not recorded; calculated with the system default",
-    am: "* መጠኑ ያልተመዘገበ፤ በሲስተሙ ነባሪ ዋጋ የተሰላ"
-  },
   vf_noResults: {
     en: "No matching records found.",
     am: "የሚዛመድ መረጃ አልተገኘም።"
@@ -2140,7 +2136,7 @@ export const dictionary: Translations = {
   vf_amount: { en: "Amount", am: "የገንዘብ መጠን" },
   vf_description: { en: "Description", am: "መግለጫ" },
   vf_statusLabel: { en: "Period status", am: "የጊዜ ሁኔታ" },
-  vf_statusCurrent: { en: "Current", am: "በመካሄድ ላይ" },
+  vf_statusCurrent: { en: "Current", am: "እየተመገበ ያለ" },
   vf_statusFinished: { en: "Finished", am: "የተጠናቀቀ" },
   vf_statusUpcoming: { en: "Upcoming", am: "የሚመጣ" },
   vf_readOnlyFooter: {
@@ -2150,7 +2146,7 @@ export const dictionary: Translations = {
 
   // --- VIEWER FINDER: INCOME, EXPENSES, REFUNDS & STORE ---
   vf_recordCount: { en: "Records", am: "መዝገቦች" },
-  vf_groupedLines: { en: "Grouped summary", am: "የተከፋፈለ ማጠቃለያ" },
+  vf_groupedLines: { en: "Grouped summary", am: "ዝርዝር ማጠቃለያ" },
   vf_date: { en: "Date", am: "ቀን" },
   vf_fromDay: { en: "From day", am: "ከቀን" },
   vf_toDay: { en: "To day", am: "እስከ ቀን" },
@@ -2185,7 +2181,7 @@ export const dictionary: Translations = {
     am: "ዝውውሮች በወር ስም ብቻ የተጣሩ ናቸው"
   },
   vf_transferFrom: { en: "From month", am: "ከወር" },
-  vf_transferTo: { en: "To month", am: "ወደ ወር" },
+  vf_transferTo: { en: "To month", am: "እስከ ወር" },
 
   // Expenses & Market + Refunds
   vf_expTabExpenses: { en: "Expenses", am: "ወጪዎች" },
@@ -2198,7 +2194,7 @@ export const dictionary: Translations = {
   vf_expItemSearchPlaceholder: { en: "Search item name...", am: "የዕቃ ስም ይፈልጉ..." },
   vf_expRefundSearchPlaceholder: {
     en: "Search name, rank or command...",
-    am: "ስም፣ ማዕረግ ወይም ዕዝ ይፈልጉ..."
+    am: "ስም፣ ማዕረግ ወይም ኮማንድ ይፈልጉ..."
   },
   vf_expSortLabel: { en: "Sort by cost", am: "በወጪ ደርድር" },
   vf_expSortHigh: { en: "Highest first", am: "ከፍተኛ መጀመሪያ" },
@@ -2304,7 +2300,7 @@ export const dictionary: Translations = {
   },
   vf_priceHistoryNote: {
     en: "Compared with each item's previous Market purchase across all earlier dates.",
-    am: "ከቀድሞው ቀን ጀምሮ ካለው የዕቃው የመጨረሻ የገበያ ግዥ ዋጋ ጋር የተነጻጸረ።"
+    am: "የእያንዳንዱ ዕቃ የመጨረሻ የገበያ ግዥ ዋጋ ከቀድሞው ግዥ ዋጋው ጋር ተነጻጽሯል።"
   },
 
   // Audit
@@ -2323,6 +2319,44 @@ export const dictionary: Translations = {
   vf_auditNoMonths: {
     en: "No months with records found.",
     am: "መዝገብ ያላቸው ወራት አልተገኙም።"
+  },
+  vf_backToList: {
+    en: "Back to list",
+    am: "ወደ ዝርዝር ተመለስ"
+  },
+  vf_unitPerson: { en: "person", am: "ሰው" },
+  vf_unitPeople: { en: "people", am: "ሰው" },
+  vf_unitRecord: { en: "record", am: "መዝገብ" },
+  vf_unitRecords: { en: "records", am: "መዝገብ" },
+  vf_unitTrip: { en: "trip", am: "ጉዞ" },
+  vf_unitTrips: { en: "trips", am: "ጉዞ" },
+  vf_expSearchAllPlaceholder: {
+    en: "Search item or worker name...",
+    am: "የዕቃ ወይም የሠራተኛ ስም ይፈልጉ..."
+  },
+  vf_expSearchWagePlaceholder: {
+    en: "Search worker name or reason...",
+    am: "የሠራተኛ ስም ወይም ምክንያት ይፈልጉ..."
+  },
+  vf_expSearchOtherPlaceholder: {
+    en: "Search description...",
+    am: "መግለጫ ይፈልጉ..."
+  },
+  vf_auditTabAutomated: {
+    en: "System Audit",
+    am: "የሲስተም ኦዲት"
+  },
+  vf_auditTabMarketHistory: {
+    en: "Market History",
+    am: "የገበያ ዝርዝር"
+  },
+  vf_notYetPaidLabel: {
+    en: "Not yet paid",
+    am: "ገና አልከፈሉም"
+  },
+  vf_notYetPaidGroup: {
+    en: "Not yet paid",
+    am: "ገና ያልከፈሉ"
   }
 };
 
