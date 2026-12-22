@@ -5,6 +5,7 @@ import { getDB, prepareSharedDatabaseJson, analyzeManpowerIssues, isCommitteeMem
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
+import ViewerFinder from '../components/ViewerFinder';
 import {
   checkViewerControl,
   clearViewerSessionAndData,
@@ -37,7 +38,7 @@ import {
   TrendingUp, Users, Wallet, ArrowRight, 
   ShoppingCart, Clock, ShieldCheck, Zap,
   RotateCcw, Package, Activity, X, ChevronRight, AlertTriangle, Scale, Percent, Calendar, Filter,
-  UserPlus, Edit, Trash2, User, RefreshCw
+  UserPlus, Edit, Trash2, User, RefreshCw, Search
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
@@ -148,6 +149,7 @@ const Home: React.FC = () => {
   const [remoteHealth, setRemoteHealth] = useState<RemoteHealthSnapshot | null>(() => getLastRemoteHealthSnapshot());
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [isStatusChecking, setIsStatusChecking] = useState(false);
+  const [isFinderOpen, setIsFinderOpen] = useState(false);
 
   const triggerHealthCheck = async (respectCooldown: boolean) => {
     if (localStorage.getItem('arms_readonly_mode') === 'true') return;
@@ -1599,6 +1601,38 @@ const Home: React.FC = () => {
           onCancel={() => setDeleteMemberConfirmId(null)}
           isDanger={true}
       />
+
+      {isReadOnlyMode && (
+          <>
+              <button
+                  type="button"
+                  onClick={() => setIsFinderOpen(true)}
+                  className="w-full min-h-[64px] bg-military-900 hover:bg-military-800 border border-gold-500/60 rounded-xl p-3.5 sm:p-4 flex items-center justify-between gap-3 text-left shadow-lg transition cursor-pointer"
+              >
+                  <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-lg bg-gold-500/15 border border-gold-500/40 flex items-center justify-center text-gold-400 shrink-0">
+                          <Search size={22} />
+                      </div>
+                      <div className="min-w-0">
+                          <div className="text-sm sm:text-base font-bold text-white leading-snug break-words">
+                              {t('vf_entryTitle')}
+                          </div>
+                          <div className="text-xs text-gray-300 leading-snug break-words mt-0.5">
+                              {t('vf_entrySubtitle')}
+                          </div>
+                      </div>
+                  </div>
+                  <ChevronRight size={20} className="text-gold-400 shrink-0" />
+              </button>
+              <ViewerFinder
+                  isOpen={isFinderOpen}
+                  onClose={() => setIsFinderOpen(false)}
+                  manpower={data?.manpower || []}
+                  defaultMonth={selectedMonth}
+                  defaultYear={selectedYear}
+              />
+          </>
+      )}
 
       {/* FILTER BAR */}
       <div className="bg-military-900 p-4 rounded-xl border border-military-700 flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between shadow-lg min-w-0">

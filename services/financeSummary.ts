@@ -22,6 +22,16 @@ export interface MonthlyFinanceSummary {
   moneyInHand: number;
 }
 
+export const getManpowerAmount = (m: Manpower): number => {
+  let amt = Number(m.amount);
+  if (!amt) {
+    if (m.type === ManpowerType.PAYROLL || m.type === ManpowerType.FULL_CASH) amt = 3000;
+    else if (m.type === ManpowerType.HALF_CASH) amt = 1500;
+    else amt = 3000;
+  }
+  return amt;
+};
+
 export const calculateMonthlyFinanceSummary = (
   data: AppData,
   selectedYear: string,
@@ -39,15 +49,7 @@ export const calculateMonthlyFinanceSummary = (
   const selectedMonthName = ETHIOPIAN_MONTHS[selectedMonthIndex];
   const thisMonthTransfers = data.transfers.filter(t => t.dateTo === selectedMonthName);
 
-  const manpowerMonthlyTotal = monthlyManpower.reduce((acc, m) => {
-    let amt = Number(m.amount);
-    if (!amt) {
-      if (m.type === ManpowerType.PAYROLL || m.type === ManpowerType.FULL_CASH) amt = 3000;
-      else if (m.type === ManpowerType.HALF_CASH) amt = 1500;
-      else amt = 3000;
-    }
-    return acc + amt;
-  }, 0);
+  const manpowerMonthlyTotal = monthlyManpower.reduce((acc, m) => acc + getManpowerAmount(m), 0);
 
   const incomeItemsMonthlyTotal = thisMonthIncomeItems.reduce(
     (acc, i) => acc + (Number(i.amount || 0) * Number(i.singlePrice || 0)),

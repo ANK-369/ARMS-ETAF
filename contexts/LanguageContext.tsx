@@ -2080,6 +2080,72 @@ export const dictionary: Translations = {
   statusLastCheckedLabel: {
     en: "Checked at",
     am: "የተፈተሸበት ሰዓት"
+  },
+
+  // --- VIEWER FINDER (READ-ONLY) ---
+  vf_entryTitle: { en: "Find information", am: "መረጃ ይፈልጉ" },
+  vf_entrySubtitle: {
+    en: "Find manpower, income, spending and audits easily",
+    am: "የሰው ኃይል፣ ገቢ፣ ወጪ እና ኦዲት በቀላሉ ያግኙ"
+  },
+  vf_comingSoon: { en: "Coming soon", am: "በቅርቡ" },
+  vf_catManpower: { en: "Manpower", am: "የሰው ኃይል" },
+  vf_catIncome: { en: "Income", am: "ገቢ" },
+  vf_catExpenses: { en: "Expenses & Market", am: "ወጪ እና ገበያ" },
+  vf_catStore: { en: "Store", am: "ዕቃ ቤት" },
+  vf_catPrices: { en: "Price Changes", am: "የዋጋ ለውጥ" },
+  vf_catAudits: { en: "Audits", am: "ኦዲት" },
+  vf_back: { en: "Back", am: "ተመለስ" },
+  vf_close: { en: "Close", am: "ዝጋ" },
+  vf_all: { en: "All", am: "ሁሉም" },
+  vf_month: { en: "Month", am: "ወር" },
+  vf_year: { en: "Year", am: "ዓመት" },
+  vf_searchPlaceholder: {
+    en: "Search name or exact amount...",
+    am: "ስም ወይም ትክክለኛ የገንዘብ መጠን ይፈልጉ..."
+  },
+  vf_typeLabel: { en: "Type", am: "ዓይነት" },
+  vf_commandLabel: { en: "Command", am: "ዕዝ" },
+  vf_typePayroll: { en: "Payroll", am: "ደመወዝ" },
+  vf_typeFullCash: { en: "Full Cash", am: "ሙሉ ከፋይ" },
+  vf_typeHalfCash: { en: "Half Cash", am: "ተቆራራጭ ከፋይ" },
+  vf_typeTransient: { en: "Transient", am: "ትራንዚት" },
+  vf_typePension: { en: "Pension", am: "ጡረታ" },
+  vf_typeOthers: { en: "Others", am: "ሌሎች" },
+  vf_cmdAirForce: { en: "Air Force", am: "አየር ኃይል" },
+  vf_cmdGroundForce: { en: "Ground Force", am: "ምድር ኃይል" },
+  vf_cmdNavy: { en: "Navy", am: "ባሕር ኃይል" },
+  vf_cmdSpecialForce: { en: "Special Force", am: "ልዩ ኃይል" },
+  vf_cmdCommando: { en: "Commando", am: "ኮማንዶ" },
+  vf_cmdCivil: { en: "Civil", am: "ሲቪል" },
+  vf_cmdOthers: { en: "Others", am: "ሌሎች" },
+  vf_summaryTitle: { en: "Summary", am: "ማጠቃለያ" },
+  vf_peopleCount: { en: "People found", am: "የተገኙ ሰዎች" },
+  vf_totalPaid: { en: "Total amount", am: "ጠቅላላ መጠን" },
+  vf_groupedPayments: { en: "Grouped payments", am: "የተከፋፈለ ክፍያ" },
+  vf_grandTotal: { en: "Grand total", am: "አጠቃላይ ድምር" },
+  vf_byType: { en: "By type", am: "በዓይነት" },
+  vf_defaultAmountNote: {
+    en: "* amount not recorded; calculated with the system default",
+    am: "* መጠኑ ያልተመዘገበ፤ በሲስተሙ ነባሪ ዋጋ የተሰላ"
+  },
+  vf_noResults: {
+    en: "No matching records found.",
+    am: "የሚዛመድ መረጃ አልተገኘም።"
+  },
+  vf_fullName: { en: "Full name", am: "ሙሉ ስም" },
+  vf_rank: { en: "Rank", am: "ማዕረግ" },
+  vf_fromDate: { en: "From date", am: "ከቀን" },
+  vf_toDate: { en: "To date", am: "እስከ ቀን" },
+  vf_amount: { en: "Amount", am: "የገንዘብ መጠን" },
+  vf_description: { en: "Description", am: "መግለጫ" },
+  vf_statusLabel: { en: "Period status", am: "የጊዜ ሁኔታ" },
+  vf_statusCurrent: { en: "Current", am: "በመካሄድ ላይ" },
+  vf_statusFinished: { en: "Finished", am: "የተጠናቀቀ" },
+  vf_statusUpcoming: { en: "Upcoming", am: "የሚመጣ" },
+  vf_readOnlyFooter: {
+    en: "View-only mode • Ethiopian calendar",
+    am: "ለማየት ብቻ • የኢትዮጵያ ቀን አቆጣጠር"
   }
 };
 
