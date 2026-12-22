@@ -40,7 +40,7 @@ import {
   TrendingUp, Users, Wallet, ArrowRight, 
   ShoppingCart, Clock, ShieldCheck, Zap,
   RotateCcw, Package, Activity, X, ChevronRight, AlertTriangle, Scale, Percent, Calendar, Filter,
-  UserPlus, Edit, Trash2, User, RefreshCw, Search
+  UserPlus, Edit, Trash2, User, RefreshCw, Search, Info
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
@@ -103,6 +103,7 @@ const Home: React.FC = () => {
   // Chart View State
   const [volatilityView, setVolatilityView] = useState<'monthly' | 'daily'>('daily');
   const [selectedVolatilityBucket, setSelectedVolatilityBucket] = useState<string | null>(null);
+  const [showVolatilityInfo, setShowVolatilityInfo] = useState<boolean>(false);
 
   // Secret Key / Available File Paths filter state
   const [availablePaths, setAvailablePaths] = useState<string[]>([]);
@@ -995,12 +996,13 @@ const Home: React.FC = () => {
     selectedMonth,
     volatilityView
   );
-  const { monthSummary: volatilitySummary } = analyzeMarketPriceChanges(
+  const { monthSummary, untilMonthSummary } = analyzeMarketPriceChanges(
     data.expenses,
     selectedYear,
     selectedMonth,
     { scope: 'thisMonth' }
   );
+  const volatilitySummary = volatilityView === 'daily' ? monthSummary : untilMonthSummary;
   const volatilityTicks = (() => {
     if (volatilityView !== 'daily' || marketVolatilityData.length <= 8) {
       return undefined;
@@ -2673,45 +2675,88 @@ const Home: React.FC = () => {
                  </h3>
                  <p className="text-gray-400 text-xs mb-4">{t('volatilityDescription')}</p>
                  
+                 <div className="flex items-end justify-between gap-2 mb-1.5 min-w-0">
+                     <span className="flex-1 min-w-0 text-[11px] font-medium text-gray-400 leading-snug break-words pb-1">
+                         {volatilityView === 'daily' ? t('mv_scopeSelectedMonth') : t('vf_paScopeUntilMonth')}
+                     </span>
+                     <button
+                         type="button"
+                         onClick={() => setShowVolatilityInfo(prev => !prev)}
+                         aria-expanded={showVolatilityInfo}
+                         aria-label={t('mv_infoAriaLabel')}
+                         className={`shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border transition ${
+                             showVolatilityInfo
+                                 ? 'bg-gold-500/20 border-gold-500/60 text-gold-400'
+                                 : 'bg-military-900/50 border-gray-700 text-gray-400 hover:text-white hover:border-gray-500'
+                         }`}
+                     >
+                         <Info size={16} />
+                     </button>
+                 </div>
+
                  <div className="grid grid-cols-2 gap-3 mb-2">
                      <div className="bg-military-900/50 p-2 rounded border border-red-900/30 min-w-0">
-                         <span className="block text-[10px] text-gray-500 uppercase truncate">{t('avgPriceHike')}</span>
+                         <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_marketRise')}</span>
                          <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.avgRisingPct !== null ? 'text-red-500' : 'text-gray-500'}`}>
                              {volatilitySummary.avgRisingPct !== null ? `${volatilitySummary.avgRisingPct.toFixed(1)}%` : '—'}
                          </span>
+                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.avgRisingPct !== null ? 'text-red-400' : 'text-gray-500'}`}>
+                             {volatilitySummary.avgRisingPct !== null
+                                 ? `${t('vf_paExtraShort')}: ${volatilitySummary.extraCost.toLocaleString()} ${t('birr')}`
+                                 : '—'}
+                         </span>
                      </div>
                      <div className="bg-military-900/50 p-2 rounded border border-green-900/30 min-w-0">
-                         <span className="block text-[10px] text-gray-500 uppercase truncate">{t('avgPriceDrop')}</span>
+                         <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_marketFall')}</span>
                          <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.avgFallingPct !== null ? 'text-green-500' : 'text-gray-500'}`}>
                              {volatilitySummary.avgFallingPct !== null ? `${volatilitySummary.avgFallingPct.toFixed(1)}%` : '—'}
+                         </span>
+                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.avgFallingPct !== null ? 'text-green-400' : 'text-gray-500'}`}>
+                             {volatilitySummary.avgFallingPct !== null
+                                 ? `${t('vf_paSavingShort')}: ${volatilitySummary.saving.toLocaleString()} ${t('birr')}`
+                                 : '—'}
                          </span>
                      </div>
                  </div>
 
-                 {(volatilitySummary.avgRisingPct !== null || volatilitySummary.avgFallingPct !== null) && (
-                     <p className="text-[11px] text-gray-400 leading-relaxed mb-2 break-words">
-                         {t('mv_comparedWithFirstNote')}
-                     </p>
+                 {showVolatilityInfo && (
+                     <div className="mb-3 p-3 rounded-lg bg-slate-950/90 border border-gray-700 text-[11px] text-gray-300 leading-relaxed space-y-1.5 break-words whitespace-normal">
+                         <p>{t('mv_infoRise')}</p>
+                         <p>{t('mv_infoFall')}</p>
+                         <p>{t('mv_infoMoney')}</p>
+                         <p>{t('mv_infoWhyDiffer')}</p>
+                         <p>{t('mv_infoChartVsTiles')}</p>
+                     </div>
                  )}
 
-                 {volatilitySummary.comparedCount > 0 && (
-                     <p className="text-xs text-gray-300 leading-relaxed mb-3 break-words">
-                         <span>{t('vf_paExtraShort')}: </span>
-                         <span className="font-mono font-bold text-white">{volatilitySummary.extraCost.toLocaleString()}</span> {t('birr')}
-                         {' · '}
-                         <span>{t('vf_paSavingShort')}: </span>
-                         <span className="font-mono font-bold text-white">{volatilitySummary.saving.toLocaleString()}</span> {t('birr')}
-                         {' · '}
-                         <span>{t('mv_netShort')}: </span>
-                         <span className={`font-mono font-bold ${volatilitySummary.net > 0 ? 'text-red-400' : volatilitySummary.net < 0 ? 'text-green-400' : 'text-gray-200'}`}>
-                             {volatilitySummary.net.toLocaleString()}
-                         </span> {t('birr')}
-                     </p>
-                 )}
+                 {volatilitySummary.comparedCount > 0 && (() => {
+                     const diff = volatilitySummary.extraCost - volatilitySummary.saving;
+                     const absText = Math.abs(diff).toLocaleString();
+                     if (diff > 0) {
+                         return (
+                             <p className="text-xs font-bold text-red-400 leading-relaxed mb-3 break-words">
+                                 {t('mv_netExtraLine').replace('{amount}', absText)}
+                             </p>
+                         );
+                     }
+                     if (diff < 0) {
+                         return (
+                             <p className="text-xs font-bold text-green-400 leading-relaxed mb-3 break-words">
+                                 {t('mv_netSavingLine').replace('{amount}', absText)}
+                             </p>
+                         );
+                     }
+                     return (
+                         <p className="text-xs font-bold text-gray-300 leading-relaxed mb-3 break-words">
+                             {t('mv_netEqualLine')}
+                         </p>
+                     );
+                 })()}
 
                  <div className="mt-2 bg-military-900/50 p-3 rounded text-xs text-gray-400 border border-gray-800 space-y-1">
-                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-red-500 rounded-full shrink-0"></div> <span className="truncate">{t('inflation')}</span></div>
-                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-green-500 rounded-full shrink-0"></div> <span className="truncate">{t('deflation')}</span></div>
+                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-red-500 rounded-full shrink-0"></div> <span className="break-words">{t('mv_marketRise')}</span></div>
+                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-green-500 rounded-full shrink-0"></div> <span className="break-words">{t('mv_marketFall')}</span></div>
+                     <p className="text-[11px] text-gray-400 leading-relaxed pt-1 break-words">{t('mv_legendDotExplain')}</p>
                  </div>
 
                  <button onClick={() => navigate('/search', { state: { defaultTab: 'trends' } })} className="mt-4 text-xs text-blue-400 hover:text-white flex items-center gap-1 border border-blue-900/50 p-2 rounded hover:bg-blue-900/20 transition w-fit shrink-0">

@@ -80,6 +80,7 @@ export interface PriceAnalysisResult {
   fallingCount: number;
   unchangedCount: number;
   monthSummary: MarketVolatilityMonthSummary;
+  untilMonthSummary: MarketVolatilityMonthSummary;
 }
 
 export interface MarketVolatilityComparison {
@@ -188,6 +189,16 @@ export const analyzeMarketPriceChanges = (
   let monthExtraCostSum = 0;
   let monthSavingSum = 0;
 
+  // Until-month accumulators (Home monthly view tiles & net line: all compared series up to end of targetYM)
+  let untilComparedCount = 0;
+  let untilRisingCount = 0;
+  let untilFallingCount = 0;
+  let untilUnchangedCount = 0;
+  let untilRisingPctSum = 0;
+  let untilFallingPctAbsSum = 0;
+  let untilExtraCostSum = 0;
+  let untilSavingSum = 0;
+
   byItem.forEach((purchases, key) => {
     if (purchases.length < 2) {
       singlePurchaseCount += 1;
@@ -260,6 +271,22 @@ export const analyzeMarketPriceChanges = (
         else if (impact < 0) monthSavingSum += Math.abs(impact);
       });
     }
+
+    untilComparedCount += 1;
+    if (direction === 'rising') {
+      untilRisingCount += 1;
+      untilRisingPctSum += netPct;
+    } else if (direction === 'falling') {
+      untilFallingCount += 1;
+      untilFallingPctAbsSum += Math.abs(netPct);
+    } else {
+      untilUnchangedCount += 1;
+    }
+    purchases.forEach((p) => {
+      const impact = p.qty * (p.price - first.price);
+      if (impact > 0) untilExtraCostSum += impact;
+      else if (impact < 0) untilSavingSum += Math.abs(impact);
+    });
 
     const extraGroups: ImpactGroupLine[] = Array.from(extraMap.entries())
       .map(([diff, qty]) => ({ diff, qty, amount: qty * diff }))
@@ -370,6 +397,8 @@ export const analyzeMarketPriceChanges = (
 
   const roundedMonthExtra = Math.round(monthExtraCostSum);
   const roundedMonthSaving = Math.round(monthSavingSum);
+  const roundedUntilExtra = Math.round(untilExtraCostSum);
+  const roundedUntilSaving = Math.round(untilSavingSum);
 
   return {
     rows: visibleRows,
@@ -392,6 +421,17 @@ export const analyzeMarketPriceChanges = (
       extraCost: roundedMonthExtra,
       saving: roundedMonthSaving,
       net: roundedMonthExtra - roundedMonthSaving,
+    },
+    untilMonthSummary: {
+      comparedCount: untilComparedCount,
+      risingCount: untilRisingCount,
+      fallingCount: untilFallingCount,
+      unchangedCount: untilUnchangedCount,
+      avgRisingPct: untilRisingCount > 0 ? untilRisingPctSum / untilRisingCount : null,
+      avgFallingPct: untilFallingCount > 0 ? untilFallingPctAbsSum / untilFallingCount : null,
+      extraCost: roundedUntilExtra,
+      saving: roundedUntilSaving,
+      net: roundedUntilExtra - roundedUntilSaving,
     },
   };
 };

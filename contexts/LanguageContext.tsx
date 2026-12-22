@@ -2500,6 +2500,49 @@ export const dictionary: Translations = {
   mv_stepCompareNote: {
     en: "Percentages compare each item with its previous purchase by name and measurement.",
     am: "መቶኛው በዕቃው ስም እና መለኪያ ካለፈው ግዥ ጋር የተነጻጸረ ነው።"
+  },
+  mv_marketRise: { en: "Market rise", am: "የገበያ ጭማሪ" },
+  mv_marketFall: { en: "Market fall", am: "የገበያ ቅናሽ" },
+  mv_scopeSelectedMonth: { en: "Selected month", am: "የተመረጠው ወር" },
+  mv_netExtraLine: {
+    en: "Net: {amount} birr extra cost",
+    am: "የተጣራ: {amount} ብር ተጨማሪ ወጪ"
+  },
+  mv_netSavingLine: {
+    en: "Net: {amount} birr saving",
+    am: "የተጣራ: {amount} ብር ቁጠባ"
+  },
+  mv_netEqualLine: {
+    en: "Net: no difference",
+    am: "የተጣራ: ምንም ልዩነት የለም"
+  },
+  mv_infoAriaLabel: {
+    en: "About market rise and fall",
+    am: "ስለ ገበያ ጭማሪ እና ቅናሽ"
+  },
+  mv_infoRise: {
+    en: "Market rise: average % increase of items whose price went up compared with their first purchase.",
+    am: "የገበያ ጭማሪ: ዋጋቸው የጨመሩ ዕቃዎች ከመጀመሪያ ግዥ ዋጋቸው በአማካይ የጨመሩበት %።"
+  },
+  mv_infoFall: {
+    en: "Market fall: average % decrease of items whose price went down.",
+    am: "የገበያ ቅናሽ: ዋጋቸው የቀነሱ ዕቃዎች በአማካይ የቀነሱበት %።"
+  },
+  mv_infoMoney: {
+    en: "Extra cost and saving: quantity bought × price difference (compared with the first purchase price).",
+    am: "ተጨማሪ ወጪ እና ቁጠባ: የገዛነው ብዛት × የዋጋ ልዩነት (ከመጀመሪያ ግዥ ዋጋ ጋር ሲነጻጸር)።"
+  },
+  mv_infoWhyDiffer: {
+    en: "The % weights each item's change equally, while birr includes the quantity bought, so the two can differ.",
+    am: "መቶኛው የእያንዳንዱን ዕቃ ለውጥ በእኩል ያያል፤ ብሩ ግን የገዛነውን ብዛት ያካትታል፤ ስለዚህ ሁለቱ ሊለያዩ ይችላሉ።"
+  },
+  mv_infoChartVsTiles: {
+    en: "The chart compares items with their previous purchase, while the tiles compare with the first purchase, so the numbers can differ.",
+    am: "ግራፉ ዕቃዎችን ከቀዳሚው ግዥ ጋር ያነጻጽራል፤ ሳጥኖቹ ደግሞ ከመጀመሪያው ግዥ ጋር፤ ስለዚህ ቁጥሮቹ ሊለያዩ ይችላሉ።"
+  },
+  mv_legendDotExplain: {
+    en: "Dot = one day or month; average % compared with the previous purchase. A break in the line means there was no rise (or fall) on that day.",
+    am: "ነጥብ = አንድ ቀን ወይም ወር፤ ከቀዳሚው ግዥ ጋር የተነጻጸረ አማካይ %። መስመር ከተቋረጠ በዚያ ቀን ምንም ጭማሪ (ወይም ቅናሽ) አልነበረም።"
   }
 };
 
