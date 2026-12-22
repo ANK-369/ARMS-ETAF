@@ -1627,7 +1627,7 @@ const Home: React.FC = () => {
               <ViewerFinder
                   isOpen={isFinderOpen}
                   onClose={() => setIsFinderOpen(false)}
-                  manpower={data?.manpower || []}
+                  data={data}
                   defaultMonth={selectedMonth}
                   defaultYear={selectedYear}
               />

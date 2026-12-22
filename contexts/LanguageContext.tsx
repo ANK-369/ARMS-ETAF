@@ -2146,6 +2146,183 @@ export const dictionary: Translations = {
   vf_readOnlyFooter: {
     en: "View-only mode • Ethiopian calendar",
     am: "ለማየት ብቻ • የኢትዮጵያ ቀን አቆጣጠር"
+  },
+
+  // --- VIEWER FINDER: INCOME, EXPENSES, REFUNDS & STORE ---
+  vf_recordCount: { en: "Records", am: "መዝገቦች" },
+  vf_groupedLines: { en: "Grouped summary", am: "የተከፋፈለ ማጠቃለያ" },
+  vf_date: { en: "Date", am: "ቀን" },
+  vf_fromDay: { en: "From day", am: "ከቀን" },
+  vf_toDay: { en: "To day", am: "እስከ ቀን" },
+  vf_itemName: { en: "Item name", am: "የዕቃ ስም" },
+  vf_quantity: { en: "Quantity", am: "ብዛት" },
+  vf_unit: { en: "Unit", am: "መለኪያ" },
+  vf_unitPrice: { en: "Unit price", am: "ነጠላ ዋጋ" },
+  vf_total: { en: "Total", am: "ጠቅላላ" },
+  vf_birr: { en: "Birr", am: "ብር" },
+  vf_clearFilters: { en: "Clear", am: "አጽዳ" },
+
+  // Income
+  vf_incTabSales: { en: "Sales", am: "ሽያጭ" },
+  vf_incTabSubsidies: { en: "Subsidies", am: "ድጎማ" },
+  vf_incTabTransfers: { en: "Transfers", am: "ዝውውር" },
+  vf_incSearchPlaceholder: {
+    en: "Search item, source or description...",
+    am: "ዕቃ፣ ምንጭ ወይም መግለጫ ይፈልጉ..."
+  },
+  vf_subTypeAll: { en: "All", am: "ሁሉም" },
+  vf_subTypeFinancial: { en: "Financial", am: "ገንዘብ" },
+  vf_subTypeFood: { en: "Food", am: "ምግብ" },
+  vf_subFinancialTotal: { en: "Financial total (Birr)", am: "የገንዘብ ድጎማ ድምር (ብር)" },
+  vf_subFoodCount: { en: "Food records", am: "የምግብ ድጎማ መዝገቦች" },
+  vf_subFoodGroupedTitle: {
+    en: "Food quantities (not added to Birr)",
+    am: "የምግብ ብዛት (ወደ ብር ድምር አይጨመርም)"
+  },
+  vf_source: { en: "Source", am: "ምንጭ" },
+  vf_transferMonthOnlyNote: {
+    en: "Transfers are filtered by month name only",
+    am: "ዝውውሮች በወር ስም ብቻ የተጣሩ ናቸው"
+  },
+  vf_transferFrom: { en: "From month", am: "ከወር" },
+  vf_transferTo: { en: "To month", am: "ወደ ወር" },
+
+  // Expenses & Market + Refunds
+  vf_expTabExpenses: { en: "Expenses", am: "ወጪዎች" },
+  vf_expTabRefunds: { en: "Refunds", am: "የበጀት ተመላሽ" },
+  vf_expCatMarket: { en: "Market", am: "ገበያ" },
+  vf_expCatWage: { en: "Wage", am: "ደመወዝ" },
+  vf_expCatOther: { en: "Other", am: "ሌሎች" },
+  vf_expBuyerLabel: { en: "Buyer", am: "ገዥ" },
+  vf_expBuyerSearchPlaceholder: { en: "Filter buyer name...", am: "የገዥ ስም ይፈልጉ..." },
+  vf_expItemSearchPlaceholder: { en: "Search item name...", am: "የዕቃ ስም ይፈልጉ..." },
+  vf_expRefundSearchPlaceholder: {
+    en: "Search name, rank or command...",
+    am: "ስም፣ ማዕረግ ወይም ዕዝ ይፈልጉ..."
+  },
+  vf_expSortLabel: { en: "Sort by cost", am: "በወጪ ደርድር" },
+  vf_expSortHigh: { en: "Highest first", am: "ከፍተኛ መጀመሪያ" },
+  vf_expSortLow: { en: "Lowest first", am: "ዝቅተኛ መጀመሪያ" },
+  vf_expDateFilter: { en: "Specific day", am: "የተወሰነ ቀን" },
+  vf_expTotalCost: { en: "Total cost", am: "ጠቅላላ ወጪ" },
+  vf_expByCategory: { en: "By category", am: "በምድብ" },
+  vf_expBuyerPanelTitle: { en: "Buyer summary", am: "የገዥ ማጠቃለያ" },
+  vf_expTripsCount: { en: "Trips", am: "የገበያ ጉዞዎች" },
+  vf_expDates: { en: "Dates", am: "ቀናት" },
+  vf_expItemsBought: { en: "Items bought", am: "የተገዙ ዕቃዎች" },
+  vf_expTotalSpent: { en: "Total spent", am: "ጠቅላላ ወጪ" },
+  vf_expCoBuyers: { en: "Co-buyers (same dates)", am: "አብረው የሄዱ ገዥዎች" },
+  vf_expNone: { en: "None", am: "የለም" },
+  vf_expItemPanelTitle: { en: "Item summary", am: "የዕቃ ማጠቃለያ" },
+  vf_expTotalQty: { en: "Total quantity", am: "ጠቅላላ ብዛት" },
+  vf_expUnitPrices: { en: "Unit prices", am: "ነጠላ ዋጋዎች" },
+  vf_expBuyersLabel: { en: "Buyers", am: "ገዥዎች" },
+  vf_expWorkerName: { en: "Worker", am: "ሠራተኛ" },
+  vf_expWorkerPosition: { en: "Position", am: "ኃላፊነት" },
+  vf_expReason: { en: "Reason", am: "ምክንያት" },
+  vf_refundTotal: { en: "Total refunds", am: "ጠቅላላ ተመላሽ" },
+  vf_refundStopDate: { en: "Stop date", am: "ያቆመበት ቀን" },
+  vf_refundReturnDate: { en: "Return date", am: "የተመለሰበት ቀን" },
+
+  // Store
+  vf_storeTabInventory: { en: "Inventory", am: "ክምችት" },
+  vf_storeTabTransfer: { en: "Transfer", am: "ወደ ቀጣይ ወር" },
+  vf_storeTabOrders: { en: "Orders", am: "ትዕዛዞች" },
+  vf_storeSearchPlaceholder: { en: "Search item name...", am: "የዕቃ ስም ይፈልጉ..." },
+  vf_storeOrderSearchPlaceholder: {
+    en: "Search item or buyer...",
+    am: "ዕቃ ወይም ገዥ ይፈልጉ..."
+  },
+  vf_storeTotalValue: { en: "Total value", am: "ጠቅላላ ዋጋ" },
+  vf_storeOrderPending: { en: "Pending", am: "በመጠባበቅ ላይ" },
+  vf_storeOrderCompleted: { en: "Completed", am: "የተጠናቀቀ" },
+  vf_storeOrdersGroupedTitle: {
+    en: "Ordered quantities",
+    am: "የታዘዙ ዕቃዎች ብዛት"
+  },
+  vf_storeOrdersNoPriceNote: {
+    en: "Orders do not record unit prices or Birr totals",
+    am: "ትዕዛዞች ነጠላ ዋጋ ወይም የብር ድምር አይይዙም"
+  },
+
+  // Price Changes
+  vf_priceSearchPlaceholder: {
+    en: "Search item name...",
+    am: "የዕቃ ስም ይፈልጉ..."
+  },
+  vf_priceRisingTitle: {
+    en: "Rising",
+    am: "እየጨመሩ ያሉ"
+  },
+  vf_priceFallingTitle: {
+    en: "Falling",
+    am: "እየቀነሱ ያሉ"
+  },
+  vf_priceRisingCount: {
+    en: "Rising items",
+    am: "እየጨመሩ ያሉ ዕቃዎች"
+  },
+  vf_priceFallingCount: {
+    en: "Falling items",
+    am: "እየቀነሱ ያሉ ዕቃዎች"
+  },
+  vf_pricePreviousLabel: {
+    en: "Previous price",
+    am: "የቀድሞ ዋጋ"
+  },
+  vf_priceLatestLabel: {
+    en: "Latest price",
+    am: "የቅርብ ጊዜ ዋጋ"
+  },
+  vf_priceChangeLabel: {
+    en: "Change",
+    am: "ልዩነት"
+  },
+  vf_pricePrevDateLabel: {
+    en: "Previous date",
+    am: "የቀድሞ ግዥ ቀን"
+  },
+  vf_priceLatestDateLabel: {
+    en: "Latest date",
+    am: "የቅርብ ግዥ ቀን"
+  },
+  vf_priceChartTitle: {
+    en: "Price history (last 12 up to selected month)",
+    am: "የዋጋ ታሪክ (እስከ ተመረጠው ወር የመጨረሻ 12 ግዥዎች)"
+  },
+  vf_priceChartHint: {
+    en: "Tap an item to view its price trend chart.",
+    am: "የዋጋ ለውጥ ግራፉን ለማየት አንድ ዕቃ ይንኩ።"
+  },
+  vf_priceNoChanges: {
+    en: "No rising or falling items with an earlier purchase found for this month.",
+    am: "በዚህ ወር ከቀድሞ ግዥ ጋር ሲነጻጸር የጨመረ ወይም የቀነሰ ዕቃ አልተገኘም።"
+  },
+  vf_priceNoneInGroup: {
+    en: "None",
+    am: "የለም"
+  },
+  vf_priceHistoryNote: {
+    en: "Compared with each item's previous Market purchase across all earlier dates.",
+    am: "ከቀድሞው ቀን ጀምሮ ካለው የዕቃው የመጨረሻ የገበያ ግዥ ዋጋ ጋር የተነጻጸረ።"
+  },
+
+  // Audit
+  vf_auditViewMonthBtn: {
+    en: "View month audit",
+    am: "የወሩን ኦዲት ይመልከቱ"
+  },
+  vf_auditHint: {
+    en: "Open the existing Audit page for the selected month. Print and download remain there.",
+    am: "ለተመረጠው ወር ያለውን የኦዲት ገጽ ይከፍታል። ማተምና ማውረድ እዚያው ገጽ ላይ ይገኛሉ።"
+  },
+  vf_auditPreviousMonthsTitle: {
+    en: "Months with records",
+    am: "መዝገብ ያላቸው ወራት"
+  },
+  vf_auditNoMonths: {
+    en: "No months with records found.",
+    am: "መዝገብ ያላቸው ወራት አልተገኙም።"
   }
 };
 
