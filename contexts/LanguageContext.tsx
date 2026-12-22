@@ -2357,6 +2357,82 @@ export const dictionary: Translations = {
   vf_notYetPaidGroup: {
     en: "Not yet paid",
     am: "ገና ያልከፈሉ"
+  },
+  vf_paAuditTitle: {
+    en: "Price change audit",
+    am: "የዋጋ ለውጥ ኦዲት"
+  },
+  vf_paScopeThisMonth: {
+    en: "This month",
+    am: "በዚህ ወር"
+  },
+  vf_paScopeUntilMonth: {
+    en: "Total up to this month",
+    am: "እስከዚህ ወር ድረስ ጠቅላላ"
+  },
+  vf_paExtraCostTitle: {
+    en: "Extra cost (due to rises)",
+    am: "ተጨማሪ ወጪ (በጭማሪ ምክንያት)"
+  },
+  vf_paSavingTitle: {
+    en: "Saving (due to drops)",
+    am: "ቁጠባ (በቅናሽ ምክንያት)"
+  },
+  vf_paNetResultTitle: {
+    en: "Net result",
+    am: "የተጣራ ውጤት"
+  },
+  vf_paVerdictMore: {
+    en: "The market is costing us more",
+    am: "ገበያው ተጨማሪ ወጪ እያስወጣን ነው"
+  },
+  vf_paVerdictSaving: {
+    en: "The market is saving us money",
+    am: "ገበያው እየጠቀመን ነው"
+  },
+  vf_paVerdictEqual: {
+    en: "Rises and drops are equal; no net loss",
+    am: "ጭማሪና ቅናሽ እኩል ናቸው፤ ምንም ኪሳራ የለም"
+  },
+  vf_paTopExtraTitle: {
+    en: "Top 3 items costing the most extra",
+    am: "ከፍተኛ ተጨማሪ ወጪ ያስወጡ ዕቃዎች"
+  },
+  vf_paExplanation: {
+    en: "Compared with each item's first purchase price: purchased quantity × price difference.",
+    am: "ከእያንዳንዱ ዕቃ የመጀመሪያ ግዥ ዋጋ ጋር ተነጻጽሮ፣ የተገዛው ብዛት × የዋጋ ልዩነት ነው።"
+  },
+  vf_paSinglePurchaseNote: {
+    en: "{n} items were not compared because they have only one purchase.",
+    am: "{n} ዕቃዎች አንድ ግዥ ብቻ ስላላቸው አልተነጻጸሩም"
+  },
+  vf_paAll: { en: "All", am: "ሁሉም" },
+  vf_paRising: { en: "Rising", am: "እየጨመሩ ያሉ" },
+  vf_paFalling: { en: "Falling", am: "እየቀነሱ ያሉ" },
+  vf_paUnchanged: { en: "Unchanged", am: "ያልተለወጡ" },
+  vf_paSortLabel: { en: "Sort by", am: "ደርድር በ" },
+  vf_paSortExtra: { en: "Largest extra cost", am: "ትልቅ ተጨማሪ ወጪ" },
+  vf_paSortPct: { en: "Largest change (%)", am: "ትልቅ ለውጥ (%)" },
+  vf_paSortName: { en: "By name", am: "በስም" },
+  vf_paFromWord: { en: "From", am: "ከ" },
+  vf_paToWord: { en: "to", am: "ወደ" },
+  vf_paLow: { en: "Lowest", am: "ዝቅተኛ" },
+  vf_paHigh: { en: "Highest", am: "ከፍተኛ" },
+  vf_paRangeDiff: { en: "Difference", am: "ልዩነት" },
+  vf_paAverage: { en: "Average", am: "አማካይ" },
+  vf_paLatestVsAvg: { en: "Latest vs average", am: "የመጨረሻው ከአማካይ ጋር" },
+  vf_paPurchaseCount: { en: "Purchases", am: "የግዥ ብዛት" },
+  vf_paLastStepLabel: { en: "Vs previous purchase", am: "ካለፈው ግዥ ጋር" },
+  vf_paExtraShort: { en: "Extra cost", am: "ተጨማሪ ወጪ" },
+  vf_paSavingShort: { en: "Saving", am: "ቁጠባ" },
+  vf_paNotBoughtThisMonth: { en: "Not bought this month", am: "በዚህ ወር አልተገዛም" },
+  vf_paBottomNote: {
+    en: "Comparison is separated by item name and measurement. The baseline is each item's first recorded purchase price.",
+    am: "ንጽጽሩ በዕቃው ስም እና መለኪያ የተለየ ነው። ማነጻጸሪያው የዕቃው የመጀመሪያ ግዥ ዋጋ ነው።"
+  },
+  vf_paNoMatchingItems: {
+    en: "No matching compared items found.",
+    am: "የሚዛመዱ የተነጻጸሩ ዕቃዎች አልተገኙም።"
   }
 };
 

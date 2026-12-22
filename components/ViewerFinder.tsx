@@ -17,6 +17,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -354,7 +355,11 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
 
   // Price Changes state
   const [priceSearch, setPriceSearch] = useState<string>('');
+  const [priceScope, setPriceScope] = useState<'thisMonth' | 'untilMonth'>('thisMonth');
+  const [priceDirection, setPriceDirection] = useState<'ALL' | 'rising' | 'falling' | 'unchanged'>('ALL');
+  const [priceSort, setPriceSort] = useState<'extraCost' | 'pct' | 'name'>('extraCost');
   const [selectedPriceItemKey, setSelectedPriceItemKey] = useState<string | null>(null);
+  const priceCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Audit viewer state (local to popup; never mutates DateContext)
   const [auditTab, setAuditTab] = useState<ViewerAuditTab>('automated');
@@ -399,6 +404,9 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     setOrderStatusFilter('ALL');
 
     setPriceSearch('');
+    setPriceScope('thisMonth');
+    setPriceDirection('ALL');
+    setPriceSort('extraCost');
     setSelectedPriceItemKey(null);
 
     setAuditTab('automated');
@@ -1113,15 +1121,17 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     };
   }, [filteredStoreOrders]);
 
-  // --- PRICE CHANGES COMPUTATIONS (CROSS-HISTORY, MATCHING HOME VOLATILITY FORMULA) ---
+  // --- PRICE CHANGES AUDIT COMPUTATIONS (SEPARATED BY ITEM + MEASUREMENT, BASELINE = FIRST PURCHASE) ---
   const priceAnalysis = useMemo(() => {
     const targetYM = `${String(selectedYear).padStart(4, '0')}-${String(selectedMonth).padStart(2, '0')}`;
 
     interface NormalizedMarketPurchase {
       key: string;
       displayName: string;
+      measurement: string;
       date: string;
       ym: string;
+      qty: number;
       price: number;
       idx: number;
     }
@@ -1131,15 +1141,22 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       if (e.category !== 'Market') return;
       const price = Number(e.singlePrice);
       if (!Number.isFinite(price) || price <= 0) return;
-      const trimmed = (e.itemName || '').trim();
-      if (!trimmed) return;
+      const trimmedName = (e.itemName || '').trim();
+      if (!trimmedName) return;
       const normDate = normalizeDateOrRaw(e.date);
       const ym = getEthiopianYearMonth(normDate) || '';
+      if (!ym || ym > targetYM) return;
+      const trimmedUnit = (e.measurement || '').trim();
+      const qtyRaw = Number(e.amount);
+      const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : 0;
+
       sorted.push({
-        key: trimmed.toLowerCase(),
-        displayName: trimmed,
+        key: `${trimmedName.toLowerCase()}||${trimmedUnit.toLowerCase()}`,
+        displayName: trimmedName,
+        measurement: trimmedUnit,
         date: normDate,
         ym,
+        qty,
         price,
         idx,
       });
@@ -1158,51 +1175,126 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       else byItem.set(p.key, [p]);
     });
 
-    interface PriceItemRow {
+    interface ImpactGroupLine {
+      diff: number;
+      qty: number;
+      amount: number;
+    }
+
+    interface PriceAuditRow {
       key: string;
       itemName: string;
-      prevPrice: number;
+      measurement: string;
+      firstPrice: number;
+      firstDate: string;
       latestPrice: number;
-      diff: number;
-      pct: number;
-      prevDate: string;
       latestDate: string;
-      history: Array<{ date: string; label: string; price: number; delta: number }>;
+      prevPrice: number;
+      prevDate: string;
+      netDiff: number;
+      netPct: number;
+      direction: 'rising' | 'falling' | 'unchanged';
+      lastStepDiff: number;
+      lastStepPct: number;
+      lowPrice: number;
+      lowDate: string;
+      highPrice: number;
+      highDate: string;
+      rangeDiff: number;
+      avgPrice: number;
+      latestVsAvgDiff: number;
+      latestVsAvgPct: number;
+      purchaseCount: number;
+      boughtInMonth: boolean;
+      extraCost: number;
+      saving: number;
+      netImpact: number;
+      extraGroups: ImpactGroupLine[];
+      savingGroups: ImpactGroupLine[];
+      history: Array<{
+        date: string;
+        label: string;
+        price: number;
+        qty: number;
+        isLow: boolean;
+        isHigh: boolean;
+      }>;
     }
 
     const q = normalizeText(priceSearch);
-    const rising: PriceItemRow[] = [];
-    const falling: PriceItemRow[] = [];
-    const allRowsByKey = new Map<string, PriceItemRow>();
+    let singlePurchaseCount = 0;
+    const allCompared: PriceAuditRow[] = [];
+    const allRowsByKey = new Map<string, PriceAuditRow>();
 
     byItem.forEach((purchases, key) => {
-      let latestIdxInMonth = -1;
-      for (let i = 0; i < purchases.length; i++) {
-        if (purchases[i].ym === targetYM) {
-          latestIdxInMonth = i;
+      if (purchases.length < 2) {
+        singlePurchaseCount += 1;
+        return;
+      }
+
+      const first = purchases[0];
+      const latest = purchases[purchases.length - 1];
+      const prev = purchases[purchases.length - 2];
+
+      const netDiff = latest.price - first.price;
+      const netPct = first.price !== 0 ? (netDiff / first.price) * 100 : 0;
+      const direction: 'rising' | 'falling' | 'unchanged' =
+        netDiff > 0 ? 'rising' : netDiff < 0 ? 'falling' : 'unchanged';
+
+      const lastStepDiff = latest.price - prev.price;
+      const lastStepPct = prev.price !== 0 ? (lastStepDiff / prev.price) * 100 : 0;
+
+      let low = purchases[0];
+      let high = purchases[0];
+      let priceSum = 0;
+      purchases.forEach((p) => {
+        priceSum += p.price;
+        if (p.price < low.price) low = p;
+        if (p.price > high.price) high = p;
+      });
+      const avgPrice = priceSum / purchases.length;
+      const latestVsAvgDiff = latest.price - avgPrice;
+      const latestVsAvgPct = avgPrice !== 0 ? (latestVsAvgDiff / avgPrice) * 100 : 0;
+      const rangeDiff = high.price - low.price;
+
+      const boughtInMonth = purchases.some((p) => p.ym === targetYM);
+      const inScope =
+        priceScope === 'thisMonth'
+          ? purchases.filter((p) => p.ym === targetYM)
+          : purchases;
+
+      const extraMap = new Map<number, number>();
+      const savingMap = new Map<number, number>();
+      let extraCost = 0;
+      let saving = 0;
+
+      inScope.forEach((p) => {
+        const diffPerUnit = p.price - first.price;
+        const impact = p.qty * diffPerUnit;
+        if (impact > 0) {
+          extraCost += impact;
+          const roundedDiff = Math.round(diffPerUnit * 10000) / 10000;
+          extraMap.set(roundedDiff, (extraMap.get(roundedDiff) || 0) + p.qty);
+        } else if (impact < 0) {
+          const absDiff = first.price - p.price;
+          saving += Math.abs(impact);
+          const roundedAbsDiff = Math.round(absDiff * 10000) / 10000;
+          savingMap.set(roundedAbsDiff, (savingMap.get(roundedAbsDiff) || 0) + p.qty);
         }
-      }
-      if (latestIdxInMonth <= 0) return;
+      });
 
-      const latest = purchases[latestIdxInMonth];
-      const prev = purchases[latestIdxInMonth - 1];
+      const extraGroups: ImpactGroupLine[] = Array.from(extraMap.entries())
+        .map(([diff, qty]) => ({ diff, qty, amount: qty * diff }))
+        .sort((a, b) => b.amount - a.amount);
+      const savingGroups: ImpactGroupLine[] = Array.from(savingMap.entries())
+        .map(([diff, qty]) => ({ diff, qty, amount: qty * diff }))
+        .sort((a, b) => b.amount - a.amount);
 
-      if (q && !latest.displayName.toLowerCase().includes(q) && !key.includes(q)) return;
-
-      const diff = latest.price - prev.price;
-      let pct = 0;
-      if (prev.price !== 0) {
-        pct = (diff / prev.price) * 100;
-      } else if (diff > 0) {
-        pct = 100;
-      }
-
-      if (diff === 0) return;
-
-      const upToMonthEnd = purchases.filter((p) => p.ym && p.ym <= targetYM).slice(-12);
-      const uniqueYears = new Set(upToMonthEnd.map((p) => p.date.split('-')[0]));
+      const uniqueYears = new Set(purchases.map((p) => p.date.split('-')[0]));
       const multiYear = uniqueYears.size > 1;
-      const history = upToMonthEnd.map((p, idx) => {
+      let lowMarked = false;
+      let highMarked = false;
+      const history = purchases.map((p) => {
         const parts = p.date.split('-');
         const label =
           parts.length === 3
@@ -1210,43 +1302,123 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
               ? `${parts[0].slice(-2)}/${parts[1]}/${parts[2]}`
               : `${parts[1]}/${parts[2]}`
             : p.date;
-        const prevPointPrice = idx > 0 ? upToMonthEnd[idx - 1].price : p.price;
-        return {
-          date: p.date,
-          label,
-          price: p.price,
-          delta: idx > 0 ? p.price - prevPointPrice : 0,
-        };
+        const isLow = !lowMarked && p.price === low.price;
+        if (isLow) lowMarked = true;
+        const isHigh = !highMarked && p.price === high.price;
+        if (isHigh) highMarked = true;
+        return { date: p.date, label, price: p.price, qty: p.qty, isLow, isHigh };
       });
 
-      const row: PriceItemRow = {
+      const row: PriceAuditRow = {
         key,
         itemName: latest.displayName,
-        prevPrice: prev.price,
+        measurement: latest.measurement,
+        firstPrice: first.price,
+        firstDate: first.date,
         latestPrice: latest.price,
-        diff,
-        pct,
-        prevDate: prev.date,
         latestDate: latest.date,
+        prevPrice: prev.price,
+        prevDate: prev.date,
+        netDiff,
+        netPct,
+        direction,
+        lastStepDiff,
+        lastStepPct,
+        lowPrice: low.price,
+        lowDate: low.date,
+        highPrice: high.price,
+        highDate: high.date,
+        rangeDiff,
+        avgPrice,
+        latestVsAvgDiff,
+        latestVsAvgPct,
+        purchaseCount: purchases.length,
+        boughtInMonth,
+        extraCost,
+        saving,
+        netImpact: extraCost - saving,
+        extraGroups,
+        savingGroups,
         history,
       };
 
       allRowsByKey.set(key, row);
-      if (diff > 0) rising.push(row);
-      else if (diff < 0) falling.push(row);
+      if (q && !latest.displayName.toLowerCase().includes(q)) return;
+      allCompared.push(row);
     });
 
-    rising.sort((a, b) => b.pct - a.pct || b.diff - a.diff);
-    falling.sort((a, b) => a.pct - b.pct || a.diff - b.diff);
+    let totalExtraCost = 0;
+    let totalSaving = 0;
+    let risingCount = 0;
+    let fallingCount = 0;
+    let unchangedCount = 0;
+    allCompared.forEach((r) => {
+      totalExtraCost += r.extraCost;
+      totalSaving += r.saving;
+      if (r.direction === 'rising') risingCount += 1;
+      else if (r.direction === 'falling') fallingCount += 1;
+      else unchangedCount += 1;
+    });
+    const totalNetImpact = totalExtraCost - totalSaving;
 
-    return { rising, falling, allRowsByKey };
-  }, [expenses, selectedYear, selectedMonth, priceSearch]);
+    const topExtraItems = allCompared
+      .filter((r) => r.extraCost > 0)
+      .sort((a, b) => b.extraCost - a.extraCost || b.netPct - a.netPct)
+      .slice(0, 3);
+
+    const visibleRows = allCompared.filter((r) =>
+      priceDirection === 'ALL' ? true : r.direction === priceDirection
+    );
+
+    visibleRows.sort((a, b) => {
+      if (priceSort === 'extraCost') {
+        if (priceScope === 'thisMonth' && a.boughtInMonth !== b.boughtInMonth) {
+          return a.boughtInMonth ? -1 : 1;
+        }
+        return (
+          b.extraCost - a.extraCost ||
+          b.netPct - a.netPct ||
+          a.itemName.localeCompare(b.itemName)
+        );
+      }
+      if (priceSort === 'pct') {
+        return Math.abs(b.netPct) - Math.abs(a.netPct) || b.extraCost - a.extraCost;
+      }
+      return (
+        a.itemName.localeCompare(b.itemName) ||
+        a.measurement.localeCompare(b.measurement)
+      );
+    });
+
+    return {
+      rows: visibleRows,
+      allRowsByKey,
+      singlePurchaseCount,
+      totalExtraCost,
+      totalSaving,
+      totalNetImpact,
+      topExtraItems,
+      risingCount,
+      fallingCount,
+      unchangedCount,
+    };
+  }, [expenses, selectedYear, selectedMonth, priceSearch, priceScope, priceDirection, priceSort]);
 
   useEffect(() => {
-    if (selectedPriceItemKey && !priceAnalysis.allRowsByKey.has(selectedPriceItemKey)) {
+    if (selectedPriceItemKey && !priceAnalysis.rows.some((r) => r.key === selectedPriceItemKey)) {
       setSelectedPriceItemKey(null);
     }
   }, [priceAnalysis, selectedPriceItemKey]);
+
+  useEffect(() => {
+    if (!selectedPriceItemKey || category !== 'prices') return;
+    const raf = window.requestAnimationFrame(() => {
+      priceCardRefs.current
+        .get(selectedPriceItemKey)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [selectedPriceItemKey, category]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -2917,264 +3089,556 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     return '0';
   };
 
+  const formatImpactWorking = (
+    groups: Array<{ diff: number; qty: number; amount: number }>,
+    unit: string
+  ): string => {
+    const unitText = formatUnit(unit);
+    const unitPart = unitText ? ` ${unitText}` : '';
+    return groups
+      .map(
+        (g) =>
+          `${formatNum(g.qty)}${unitPart} × ${formatNum(g.diff)} ${t('vf_birr')} = ${formatNum(g.amount)} ${t('vf_birr')}`
+      )
+      .join(' + ');
+  };
+
   const renderPricesView = () => {
-    const selectedRow = selectedPriceItemKey
-      ? priceAnalysis.allRowsByKey.get(selectedPriceItemKey) || null
-      : null;
+    const netResult = priceAnalysis.totalNetImpact;
+    const verdictText =
+      netResult > 0
+        ? t('vf_paVerdictMore')
+        : netResult < 0
+          ? t('vf_paVerdictSaving')
+          : t('vf_paVerdictEqual');
+    const verdictClasses =
+      netResult > 0
+        ? 'bg-red-950/60 border-red-500/40 text-red-300'
+        : netResult < 0
+          ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+          : 'bg-slate-950/70 border-gray-700 text-gray-200';
 
-    const lineColor =
-      selectedRow && selectedRow.diff > 0
-        ? '#f87171'
-        : selectedRow && selectedRow.diff < 0
-          ? '#34d399'
-          : '#eab308';
-
-    const renderPriceList = (
-      title: string,
-      rows: typeof priceAnalysis.rising,
-      variant: 'rising' | 'falling'
-    ) => {
-      const isRising = variant === 'rising';
-      const Icon = isRising ? TrendingUp : TrendingDown;
-      const accentText = isRising ? 'text-red-400' : 'text-emerald-400';
-      const borderAccent = isRising ? 'border-red-500/30' : 'border-emerald-500/30';
-
-      return (
-        <div className="space-y-2 min-w-0">
-          <div className={`flex items-center justify-between gap-2 px-1 ${accentText}`}>
-            <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold leading-snug">
-              <Icon size={16} />
-              <span>{title}</span>
-            </div>
-            <span className="font-mono text-xs font-bold">{formatNum(rows.length)}</span>
-          </div>
-
-          {rows.length === 0 ? (
-            <div className="bg-slate-900/50 border border-gray-800 rounded-xl p-3 text-center text-xs text-gray-400">
-              {t('vf_priceNoneInGroup')}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {rows.map((row) => {
-                const isSelected = selectedPriceItemKey === row.key;
-                return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    onClick={() => openPriceChart(row.key)}
-                    className={`w-full text-left bg-slate-900 hover:bg-slate-800 border rounded-xl p-3 space-y-2 transition cursor-pointer min-w-0 ${
-                      isSelected ? 'border-gold-500 ring-1 ring-gold-500/40' : borderAccent
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="text-sm font-bold text-white leading-snug break-words min-w-0 flex-1">
-                        {row.itemName}
-                      </div>
-                      <div className={`shrink-0 text-right font-mono ${accentText}`}>
-                        <div className="text-sm font-bold whitespace-nowrap">
-                          {formatSignedNum(row.pct)}%
-                        </div>
-                        <div className="text-[11px] font-semibold whitespace-nowrap">
-                          {formatSignedNum(row.diff)} {t('vf_birr')}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs border-t border-gray-800 pt-2">
-                      <div className="min-w-0">
-                        <span className="text-[11px] text-gray-400 block">
-                          {t('vf_pricePreviousLabel')}
-                        </span>
-                        <span className="text-gray-200 font-mono font-semibold">
-                          {formatNum(row.prevPrice)}
-                        </span>
-                        <span className="text-[11px] text-gray-400 font-mono block mt-0.5 break-words">
-                          {row.prevDate ? formatEthiopianDate(row.prevDate, language) : '—'}
-                        </span>
-                      </div>
-                      <div className="min-w-0">
-                        <span className="text-[11px] text-gray-400 block">
-                          {t('vf_priceLatestLabel')}
-                        </span>
-                        <span className={`font-mono font-bold ${accentText}`}>
-                          {formatNum(row.latestPrice)}
-                        </span>
-                        <span className="text-[11px] text-gray-400 font-mono block mt-0.5 break-words">
-                          {row.latestDate ? formatEthiopianDate(row.latestDate, language) : '—'}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      );
-    };
+    const sortOptions = [
+      { value: 'extraCost', label: t('vf_paSortExtra') },
+      { value: 'pct', label: t('vf_paSortPct') },
+      { value: 'name', label: t('vf_paSortName') },
+    ];
 
     return (
       <div className="space-y-3 min-w-0">
-        {/* FILTERS */}
+        {/* FILTERS & SCOPE */}
         <div className="bg-military-900 border border-military-700 rounded-xl p-3 space-y-2.5 min-w-0">
           {renderMonthYearSelector()}
 
-          <div className="relative min-w-0">
-            <Search
-              size={16}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
-            />
-            <input
-              type="text"
-              value={priceSearch}
-              onChange={(e) => setPriceSearch(e.target.value)}
-              placeholder={t('vf_priceSearchPlaceholder')}
-              className="w-full min-h-[42px] pl-9 pr-9 py-2 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm placeholder:text-gray-500 focus:outline-none focus:border-gold-500"
-            />
-            {priceSearch && (
+          {/* SCOPE CHIPS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {(
+              [
+                { id: 'thisMonth', labelKey: 'vf_paScopeThisMonth' },
+                { id: 'untilMonth', labelKey: 'vf_paScopeUntilMonth' },
+              ] as const
+            ).map((opt) => (
               <button
+                key={opt.id}
                 type="button"
-                onClick={() => setPriceSearch('')}
-                aria-label={t('vf_clearFilters')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded text-gray-400 hover:text-white cursor-pointer"
+                onClick={() => setPriceScope(opt.id)}
+                className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition cursor-pointer leading-snug break-words ${
+                  priceScope === opt.id
+                    ? 'bg-gold-500 text-black border-gold-400'
+                    : 'bg-slate-950 text-gray-200 border-gray-700 hover:border-gray-500'
+                }`}
               >
-                <X size={14} />
+                {t(opt.labelKey)}
               </button>
-            )}
+            ))}
           </div>
         </div>
 
-        {/* SUMMARY (ALWAYS VISIBLE) */}
-        <div className="bg-slate-900 border border-gold-500/40 rounded-xl p-3 space-y-2 min-w-0">
-          <div className="text-xs font-bold text-gold-400 uppercase tracking-wide leading-snug">
-            {t('vf_summaryTitle')}
+        {/* 1) PRICE CHANGE AUDIT BOX (TOP, BEFORE ANY LIST) */}
+        <div className="bg-slate-900 border border-gold-500/50 rounded-xl p-3 space-y-2.5 min-w-0">
+          <div className="text-xs sm:text-sm font-bold text-gold-400 uppercase tracking-wide leading-snug">
+            {t('vf_paAuditTitle')}
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="bg-slate-950/70 border border-red-500/30 rounded-lg p-2.5 min-w-0">
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="bg-slate-950/70 border border-red-500/35 rounded-lg p-2.5 min-w-0">
               <div className="text-[11px] text-red-300 leading-snug break-words">
-                {t('vf_priceRisingCount')}
+                {t('vf_paExtraCostTitle')}
               </div>
-              <div className="text-lg sm:text-xl font-bold text-red-400 font-mono mt-0.5">
-                {formatNum(priceAnalysis.rising.length)}
+              <div className="text-base sm:text-lg font-bold text-red-400 font-mono mt-0.5 break-words">
+                {formatNum(priceAnalysis.totalExtraCost)}{' '}
+                <span className="font-sans text-xs font-semibold text-red-300">
+                  {t('vf_birr')}
+                </span>
               </div>
             </div>
-            <div className="bg-slate-950/70 border border-emerald-500/30 rounded-lg p-2.5 min-w-0">
+
+            <div className="bg-slate-950/70 border border-emerald-500/35 rounded-lg p-2.5 min-w-0">
               <div className="text-[11px] text-emerald-300 leading-snug break-words">
-                {t('vf_priceFallingCount')}
+                {t('vf_paSavingTitle')}
               </div>
-              <div className="text-lg sm:text-xl font-bold text-emerald-400 font-mono mt-0.5">
-                {formatNum(priceAnalysis.falling.length)}
+              <div className="text-base sm:text-lg font-bold text-emerald-400 font-mono mt-0.5 break-words">
+                {formatNum(priceAnalysis.totalSaving)}{' '}
+                <span className="font-sans text-xs font-semibold text-emerald-300">
+                  {t('vf_birr')}
+                </span>
+              </div>
+            </div>
+
+            <div
+              className={`border rounded-lg p-2.5 min-w-0 ${
+                netResult > 0
+                  ? 'bg-red-950/40 border-red-500/40'
+                  : netResult < 0
+                    ? 'bg-emerald-950/40 border-emerald-500/40'
+                    : 'bg-slate-950/70 border-gray-700'
+              }`}
+            >
+              <div className="text-[11px] text-gray-200 leading-snug break-words">
+                {t('vf_paNetResultTitle')}
+              </div>
+              <div
+                className={`text-base sm:text-lg font-bold font-mono mt-0.5 break-words ${
+                  netResult > 0
+                    ? 'text-red-400'
+                    : netResult < 0
+                      ? 'text-emerald-400'
+                      : 'text-white'
+                }`}
+              >
+                {formatSignedNum(netResult)}{' '}
+                <span className="font-sans text-xs font-semibold">{t('vf_birr')}</span>
               </div>
             </div>
           </div>
-          <p className="text-[11px] text-gray-400 leading-relaxed pt-1 border-t border-gray-800">
-            {t('vf_priceHistoryNote')}
+
+          <div className={`border rounded-lg px-3 py-2 text-xs sm:text-sm font-bold leading-snug break-words ${verdictClasses}`}>
+            {verdictText}
+          </div>
+
+          {priceAnalysis.topExtraItems.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-gray-800">
+              <div className="text-[11px] font-bold text-red-300 leading-snug">
+                {t('vf_paTopExtraTitle')}
+              </div>
+              <div className="space-y-1">
+                {priceAnalysis.topExtraItems.map((item) => {
+                  const unitText = formatUnit(item.measurement);
+                  return (
+                    <div
+                      key={item.key}
+                      className="bg-slate-950/60 border border-red-500/20 rounded-lg px-2.5 py-1.5 text-xs leading-snug break-words"
+                    >
+                      <span className="font-bold text-white">{item.itemName}</span>
+                      {unitText && (
+                        <span className="text-gray-400"> ({unitText})</span>
+                      )}
+                      <span className="text-gray-400"> — </span>
+                      <span className="text-red-300 font-mono font-semibold">
+                        {formatImpactWorking(item.extraGroups, item.measurement)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <p className="text-[11px] text-gray-300 leading-relaxed pt-1 border-t border-gray-800">
+            {t('vf_paExplanation')}
           </p>
-          {(priceAnalysis.rising.length > 0 || priceAnalysis.falling.length > 0) && !selectedRow && (
-            <p className="text-[11px] text-gold-400/90 leading-snug">{t('vf_priceChartHint')}</p>
+
+          {priceAnalysis.singlePurchaseCount > 0 && (
+            <p className="text-[11px] text-amber-300/90 leading-snug">
+              {t('vf_paSinglePurchaseNote').replace(
+                '{n}',
+                formatNum(priceAnalysis.singlePurchaseCount)
+              )}
+            </p>
           )}
         </div>
 
-        {/* SELECTED ITEM LINE CHART */}
-        {selectedRow && (
-          <div className="bg-slate-900 border border-gold-500/50 rounded-xl p-3 space-y-2 min-w-0">
-            <div className="flex items-start justify-between gap-2 min-w-0">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold text-gold-400 leading-snug">
-                  {t('vf_priceChartTitle')}
-                </div>
-                <div className="text-sm font-bold text-white break-words mt-0.5">
-                  {selectedRow.itemName}
-                </div>
+        {/* 2) DIRECTION TILES + CHIPS + SORT + SEARCH */}
+        <div className="bg-slate-900 border border-military-700 rounded-xl p-3 space-y-2.5 min-w-0">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-slate-950/70 border border-red-500/30 rounded-lg p-2 min-w-0">
+              <div className="text-[11px] text-red-300 leading-snug break-words">
+                {t('vf_paRising')}
               </div>
-              <button
-                type="button"
-                onClick={() => handleBack()}
-                aria-label={t('vf_close')}
-                className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-300 shrink-0 cursor-pointer"
-              >
-                <X size={15} />
-              </button>
+              <div className="text-lg font-bold text-red-400 font-mono mt-0.5">
+                {formatNum(priceAnalysis.risingCount)}
+              </div>
             </div>
-
-            <div className="w-full h-[210px] min-w-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={selectedRow.history}
-                  margin={{ top: 10, right: 12, left: -12, bottom: 4 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis
-                    dataKey="label"
-                    stroke="#94a3b8"
-                    tick={{ fontSize: 10, fill: '#cbd5e1' }}
-                    interval="preserveStartEnd"
-                  />
-                  <YAxis
-                    stroke="#94a3b8"
-                    tick={{ fontSize: 10, fill: '#cbd5e1' }}
-                    width={52}
-                    domain={['auto', 'auto']}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0f172a',
-                      borderColor: '#475569',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                      color: '#f8fafc',
-                    }}
-                    labelFormatter={(_label, payload) => {
-                      const rawDate = payload?.[0]?.payload?.date;
-                      return rawDate ? formatEthiopianDate(rawDate, language) : String(_label || '');
-                    }}
-                    formatter={(value: any) => [
-                      `${formatNum(Number(value || 0))} ${t('vf_birr')}`,
-                      t('vf_unitPrice'),
-                    ]}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="price"
-                    stroke={lineColor}
-                    strokeWidth={2.5}
-                    isAnimationActive={false}
-                    dot={(dotProps: any) => {
-                      const { cx, cy, payload, index } = dotProps;
-                      if (typeof cx !== 'number' || typeof cy !== 'number') return <g key={index} />;
-                      const delta = Number(payload?.delta || 0);
-                      const fill = delta > 0 ? '#f87171' : delta < 0 ? '#34d399' : '#eab308';
-                      return (
-                        <circle
-                          key={`dot-${index}`}
-                          cx={cx}
-                          cy={cy}
-                          r={4}
-                          fill={fill}
-                          stroke="#0f172a"
-                          strokeWidth={1.5}
-                        />
-                      );
-                    }}
-                    activeDot={{ r: 6 }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
+            <div className="bg-slate-950/70 border border-emerald-500/30 rounded-lg p-2 min-w-0">
+              <div className="text-[11px] text-emerald-300 leading-snug break-words">
+                {t('vf_paFalling')}
+              </div>
+              <div className="text-lg font-bold text-emerald-400 font-mono mt-0.5">
+                {formatNum(priceAnalysis.fallingCount)}
+              </div>
+            </div>
+            <div className="bg-slate-950/70 border border-gray-700 rounded-lg p-2 min-w-0">
+              <div className="text-[11px] text-gray-300 leading-snug break-words">
+                {t('vf_paUnchanged')}
+              </div>
+              <div className="text-lg font-bold text-gray-200 font-mono mt-0.5">
+                {formatNum(priceAnalysis.unchangedCount)}
+              </div>
             </div>
           </div>
-        )}
 
-        {/* RISING & FALLING LISTS */}
-        {priceAnalysis.rising.length === 0 && priceAnalysis.falling.length === 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'ALL', labelKey: 'vf_paAll', activeClass: 'bg-gold-500 text-black border-gold-400' },
+                { id: 'rising', labelKey: 'vf_paRising', activeClass: 'bg-red-500 text-white border-red-400' },
+                { id: 'falling', labelKey: 'vf_paFalling', activeClass: 'bg-emerald-500 text-black border-emerald-300' },
+                { id: 'unchanged', labelKey: 'vf_paUnchanged', activeClass: 'bg-gray-300 text-black border-gray-200' },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setPriceDirection(chip.id)}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer leading-snug ${
+                  priceDirection === chip.id
+                    ? chip.activeClass
+                    : 'bg-slate-950 text-gray-300 border-gray-700 hover:border-gray-500'
+                }`}
+              >
+                {t(chip.labelKey)}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="relative min-w-0">
+              <Search
+                size={16}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+              />
+              <input
+                type="text"
+                value={priceSearch}
+                onChange={(e) => setPriceSearch(e.target.value)}
+                placeholder={t('vf_priceSearchPlaceholder')}
+                className="w-full min-h-[42px] pl-9 pr-9 py-2 rounded-lg bg-slate-950 border border-gray-700 text-white text-xs sm:text-sm placeholder:text-gray-500 focus:outline-none focus:border-gold-500"
+              />
+              {priceSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPriceSearch('')}
+                  aria-label={t('vf_clearFilters')}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded text-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <CustomSelect
+                value={priceSort}
+                onChange={(val) => setPriceSort(val as 'extraCost' | 'pct' | 'name')}
+                options={sortOptions}
+                usePortal
+                compact
+                ariaLabel={t('vf_paSortLabel')}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 3) ITEM CARDS WITH INLINE CHART */}
+        {priceAnalysis.rows.length === 0 ? (
           <div className="bg-slate-900/60 border border-gray-800 rounded-xl p-6 text-center text-xs sm:text-sm text-gray-400">
-            {t('vf_priceNoChanges')}
+            {t('vf_paNoMatchingItems')}
           </div>
         ) : (
-          <div className="space-y-4">
-            {renderPriceList(t('vf_priceRisingTitle'), priceAnalysis.rising, 'rising')}
-            {renderPriceList(t('vf_priceFallingTitle'), priceAnalysis.falling, 'falling')}
+          <div className="space-y-2.5">
+            {priceAnalysis.rows.map((row) => {
+              const isOpenCard = selectedPriceItemKey === row.key;
+              const isRising = row.direction === 'rising';
+              const isFalling = row.direction === 'falling';
+              const Icon = isRising ? TrendingUp : isFalling ? TrendingDown : null;
+              const accentText = isRising
+                ? 'text-red-400'
+                : isFalling
+                  ? 'text-emerald-400'
+                  : 'text-gray-300';
+              const borderClass = isOpenCard
+                ? 'border-gold-500 ring-1 ring-gold-500/40'
+                : isRising
+                  ? 'border-red-500/30'
+                  : isFalling
+                    ? 'border-emerald-500/30'
+                    : 'border-gray-700';
+              const lineColor = isRising ? '#f87171' : isFalling ? '#34d399' : '#eab308';
+              const unitText = formatUnit(row.measurement);
+              const showNotBoughtChip = priceScope === 'thisMonth' && !row.boughtInMonth;
+
+              return (
+                <div
+                  key={row.key}
+                  ref={(el) => {
+                    if (el) priceCardRefs.current.set(row.key, el);
+                    else priceCardRefs.current.delete(row.key);
+                  }}
+                  className={`bg-slate-900 border rounded-xl overflow-hidden transition min-w-0 ${borderClass}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openPriceChart(row.key)}
+                    className="w-full min-h-[44px] text-left p-3 space-y-2.5 hover:bg-slate-800/70 transition cursor-pointer min-w-0"
+                  >
+                    {/* Header: Name + unit chip + net change */}
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold text-white leading-snug break-words">
+                            {row.itemName}
+                          </span>
+                          {unitText && (
+                            <span className="px-2 py-0.5 rounded bg-slate-800 border border-gray-700 text-[11px] font-semibold text-gray-200 leading-snug">
+                              {unitText}
+                            </span>
+                          )}
+                          {showNotBoughtChip && (
+                            <span className="px-2 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-[11px] font-semibold text-amber-300 leading-snug">
+                              {t('vf_paNotBoughtThisMonth')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className={`shrink-0 text-right font-mono ${accentText}`}>
+                        <div className="flex items-center justify-end gap-1 text-sm font-bold whitespace-nowrap">
+                          {Icon && <Icon size={15} className="shrink-0" />}
+                          <span>{formatSignedNum(row.netPct)}%</span>
+                        </div>
+                        <div className="text-[11px] font-semibold whitespace-nowrap">
+                          {formatSignedNum(row.netDiff)} {t('vf_birr')}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* First -> Latest line */}
+                    <div className="text-xs text-gray-200 leading-relaxed break-words border-t border-gray-800 pt-2">
+                      {t('vf_paFromWord')}{' '}
+                      <span className="font-mono font-semibold text-white">
+                        {formatNum(row.firstPrice)} {t('vf_birr')}
+                      </span>{' '}
+                      <span className="text-gray-400">
+                        ({formatEthiopianDate(row.firstDate, language)})
+                      </span>{' '}
+                      {t('vf_paToWord')}{' '}
+                      <span className={`font-mono font-bold ${accentText}`}>
+                        {formatNum(row.latestPrice)} {t('vf_birr')}
+                      </span>{' '}
+                      <span className="text-gray-400">
+                        ({formatEthiopianDate(row.latestDate, language)})
+                      </span>
+                    </div>
+
+                    {/* Stats grid: Low, High, Diff, Avg, Count, Latest vs Avg */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] border-t border-gray-800 pt-2">
+                      <div className="min-w-0">
+                        <span className="text-gray-400 block">{t('vf_paLow')}</span>
+                        <span className="font-mono font-semibold text-emerald-300 break-words">
+                          {formatNum(row.lowPrice)} {t('vf_birr')}
+                        </span>
+                        <span className="text-gray-500 block break-words">
+                          {formatEthiopianDate(row.lowDate, language)}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-gray-400 block">{t('vf_paHigh')}</span>
+                        <span className="font-mono font-semibold text-red-300 break-words">
+                          {formatNum(row.highPrice)} {t('vf_birr')}
+                        </span>
+                        <span className="text-gray-500 block break-words">
+                          {formatEthiopianDate(row.highDate, language)}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-gray-400 block">{t('vf_paRangeDiff')}</span>
+                        <span className="font-mono font-semibold text-white break-words">
+                          {formatNum(row.rangeDiff)} {t('vf_birr')}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-gray-400 block">{t('vf_paAverage')}</span>
+                        <span className="font-mono font-semibold text-sky-300 break-words">
+                          {formatNum(row.avgPrice)} {t('vf_birr')}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-gray-400 block">{t('vf_paLatestVsAvg')}</span>
+                        <span className="font-mono font-semibold text-gray-200 break-words">
+                          {formatSignedNum(row.latestVsAvgDiff)} {t('vf_birr')} (
+                          {formatSignedNum(row.latestVsAvgPct)}%)
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-gray-400 block">{t('vf_paPurchaseCount')}</span>
+                        <span className="font-mono font-semibold text-white">
+                          {formatNum(row.purchaseCount)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Secondary last step line */}
+                    <div className="text-[11px] text-gray-300 border-t border-gray-800 pt-2 leading-snug break-words">
+                      {t('vf_paLastStepLabel')}:{' '}
+                      <span className="font-mono font-semibold text-white">
+                        {formatSignedNum(row.lastStepDiff)} {t('vf_birr')} (
+                        {formatSignedNum(row.lastStepPct)}%)
+                      </span>
+                    </div>
+
+                    {/* Item cost impact working lines */}
+                    {(row.extraCost > 0 || row.saving > 0) && (
+                      <div className="space-y-1 border-t border-gray-800 pt-2 text-[11px] leading-snug break-words">
+                        {row.extraCost > 0 && (
+                          <div className="text-red-300 font-semibold">
+                            {t('vf_paExtraShort')}:{' '}
+                            <span className="font-mono">
+                              {formatImpactWorking(row.extraGroups, row.measurement)}
+                            </span>
+                          </div>
+                        )}
+                        {row.saving > 0 && (
+                          <div className="text-emerald-300 font-semibold">
+                            {t('vf_paSavingShort')}:{' '}
+                            <span className="font-mono">
+                              {formatImpactWorking(row.savingGroups, row.measurement)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </button>
+
+                  {/* 4) INLINE CHART DIRECTLY UNDER THE CARD */}
+                  {isOpenCard && (
+                    <div className="border-t border-gold-500/40 bg-slate-950/90 p-3 space-y-2 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-300">
+                          <span className="flex items-center gap-1">
+                            <span className="inline-block w-3 h-0.5 bg-sky-400 border-t border-dashed border-sky-400" />
+                            {t('vf_paAverage')}: {formatNum(row.avgPrice)} {t('vf_birr')}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                            {t('vf_paLow')}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" />
+                            {t('vf_paHigh')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openPriceChart(row.key)}
+                          aria-label={t('vf_close')}
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-200 shrink-0 cursor-pointer"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+
+                      <div className="w-full h-[220px] min-w-0">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart
+                            data={row.history}
+                            margin={{ top: 12, right: 10, left: -12, bottom: 4 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                            <XAxis
+                              dataKey="label"
+                              stroke="#94a3b8"
+                              tick={{ fontSize: 10, fill: '#cbd5e1' }}
+                              interval="preserveStartEnd"
+                            />
+                            <YAxis
+                              stroke="#94a3b8"
+                              tick={{ fontSize: 10, fill: '#cbd5e1' }}
+                              width={52}
+                              domain={['auto', 'auto']}
+                            />
+                            <ReferenceLine
+                              y={row.avgPrice}
+                              stroke="#38bdf8"
+                              strokeDasharray="4 4"
+                              strokeWidth={1.5}
+                            />
+                            <Tooltip
+                              contentStyle={{
+                                backgroundColor: '#0f172a',
+                                borderColor: '#475569',
+                                borderRadius: '8px',
+                                fontSize: '12px',
+                                color: '#f8fafc',
+                              }}
+                              labelFormatter={(_label, payload) => {
+                                const rawDate = payload?.[0]?.payload?.date;
+                                return rawDate
+                                  ? formatEthiopianDate(rawDate, language)
+                                  : String(_label || '');
+                              }}
+                              formatter={(value: any) => [
+                                `${formatNum(Number(value || 0))} ${t('vf_birr')}`,
+                                t('vf_unitPrice'),
+                              ]}
+                            />
+                            <Line
+                              type="monotone"
+                              dataKey="price"
+                              stroke={lineColor}
+                              strokeWidth={2.5}
+                              isAnimationActive={false}
+                              dot={(dotProps: any) => {
+                                const { cx, cy, payload, index } = dotProps;
+                                if (typeof cx !== 'number' || typeof cy !== 'number') {
+                                  return <g key={index} />;
+                                }
+                                const isLow = Boolean(payload?.isLow);
+                                const isHigh = Boolean(payload?.isHigh);
+                                const fill = isHigh
+                                  ? '#fbbf24'
+                                  : isLow
+                                    ? '#34d399'
+                                    : lineColor;
+                                const radius = isHigh || isLow ? 5.5 : 3.5;
+                                return (
+                                  <circle
+                                    key={`dot-${index}`}
+                                    cx={cx}
+                                    cy={cy}
+                                    r={radius}
+                                    fill={fill}
+                                    stroke="#0f172a"
+                                    strokeWidth={1.5}
+                                  />
+                                );
+                              }}
+                              activeDot={{ r: 6.5 }}
+                            />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
+
+        {/* 6) BOTTOM NOTE */}
+        <p className="text-[11px] text-gray-400 leading-relaxed text-center px-1 pt-1">
+          {t('vf_paBottomNote')}
+        </p>
       </div>
     );
   };
