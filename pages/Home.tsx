@@ -3,6 +3,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDB, prepareSharedDatabaseJson, analyzeManpowerIssues, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
+import { isCreditCancelled, isCreditEater, summarizeCredit } from '../services/creditEaters';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
 import ViewerFinder from '../components/ViewerFinder';
@@ -712,6 +713,7 @@ const Home: React.FC = () => {
   // --- ACTIVE MANPOWER (REAL-TIME SNAPSHOT) ---
   // Calculates specific active count for the dashboard display
   const currentEthDate = getCurrentEthiopianDate();
+  const creditSummary = summarizeCredit(data, selectedYear, selectedMonth, currentEthDate);
   const [currentY, currentM, currentD] = currentEthDate.split('-');
   const isCurrentMonthView = selectedYear === currentY && selectedMonth === currentM;
   const currentDayInt = Math.min(parseInt(currentD, 10) || daysInSelMonth, daysInSelMonth);
@@ -1272,7 +1274,21 @@ const Home: React.FC = () => {
                               <td className="p-2">{t(m.rank)}</td>
                               <td className="p-2 font-bold text-white">{m.firstName} {m.lastName}</td>
                               <td className="p-2"><span className="bg-blue-900/50 text-blue-300 px-2 py-0.5 rounded text-[10px] md:text-xs whitespace-nowrap">{t(m.type)}</span></td>
-                              <td className="p-2 text-right font-mono">{Number(m.amount || 3000).toLocaleString()}</td>
+                              <td className="p-2 text-right font-mono whitespace-nowrap">
+                                  {isCreditCancelled(m) ? (
+                                      <span className="inline-flex items-center gap-1.5">
+                                          <span className="text-gray-300">0</span>
+                                          <span className="bg-gray-800 text-gray-300 border border-gray-600 px-1.5 py-0.5 rounded text-[10px] font-sans leading-tight">{t('ce_badgeCreditCancelled')}</span>
+                                      </span>
+                                  ) : isCreditEater(m) ? (
+                                      <span className="inline-flex items-center gap-1.5">
+                                          <span className="text-gray-300">0</span>
+                                          <span className="bg-amber-900/50 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded text-[10px] font-sans leading-tight">{t('ce_badgeCredit')}</span>
+                                      </span>
+                                  ) : (
+                                      (Number(m.amount) || 0).toLocaleString()
+                                  )}
+                              </td>
                           </tr>
                       ))}
                   </tbody>
@@ -2173,15 +2189,58 @@ const Home: React.FC = () => {
           </div>
           <div className="relative z-10 grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8 items-center">
               <div className="lg:col-span-2">
-                  <div className="flex items-center gap-3 mb-2">
-                      <div className={`w-3 h-3 rounded-full ${moneyInHand < 0 ? 'bg-red-500 animate-ping' : 'bg-green-500'}`}></div>
-                      <h2 className="text-gray-400 text-xs md:text-sm font-bold uppercase tracking-widest">
-                          {language === 'am' ? `የ${ETHIOPIAN_MONTHS_AMHARIC[parseInt(selectedMonth)-1] || ''} ወር ገቢ/ወጪ (በእጅ ያለ ገንዘብ)` : `${ETHIOPIAN_MONTHS[parseInt(selectedMonth)-1] || ''} Net Position (Cash in Hand)`}
-                      </h2>
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-4">
+                      <div className="min-w-0">
+                          <div className="flex items-center gap-3 mb-2">
+                              <div className={`w-3 h-3 rounded-full ${moneyInHand < 0 ? 'bg-red-500 animate-ping' : 'bg-green-500'}`}></div>
+                              <h2 className="text-gray-400 text-xs md:text-sm font-bold uppercase tracking-widest">
+                                  {language === 'am' ? `የ${ETHIOPIAN_MONTHS_AMHARIC[parseInt(selectedMonth)-1] || ''} ወር ገቢ/ወጪ (በእጅ ያለ ገንዘብ)` : `${ETHIOPIAN_MONTHS[parseInt(selectedMonth)-1] || ''} Net Position (Cash in Hand)`}
+                              </h2>
+                          </div>
+                          <h1 className={`text-4xl md:text-6xl font-black tracking-tighter ${moneyInHand < 0 ? 'text-red-500' : 'text-white'}`}>
+                              {moneyInHand.toLocaleString()} <span className="text-xl md:text-2xl text-gold-500 font-serif">{t('birr')}</span>
+                          </h1>
+                      </div>
+                      {(creditSummary.people.length > 0 || creditSummary.earlierPeople.length > 0) && (
+                          <div className="bg-amber-950/35 border border-amber-500/35 rounded-xl px-4 py-3 text-xs text-amber-100 leading-relaxed sm:max-w-[300px] shrink-0">
+                              <div className="flex items-center justify-between gap-3 mb-1">
+                                  <span className="font-bold text-amber-300">{t('ce_creditEaterTitle')}</span>
+                                  <span className="font-mono text-amber-200 whitespace-nowrap">
+                                      {t('ce_peopleCount').replace('{n}', String(creditSummary.people.length))}
+                                  </span>
+                              </div>
+                              <div>
+                                  <span className="text-gray-300">{t('ce_accumulatedSoFar')} </span>
+                                  <span className="font-mono font-bold text-white whitespace-nowrap">
+                                      {creditSummary.rateKnown && creditSummary.thisMonthAmount !== null
+                                          ? `${creditSummary.thisMonthAmount.toLocaleString()} ${t('birr')}`
+                                          : '—'}
+                                  </span>
+                              </div>
+                              {!creditSummary.rateKnown && (
+                                  <div className="text-amber-300 text-[11px] mt-0.5">{t('ce_rateUnknown')}</div>
+                              )}
+                              {creditSummary.earlierPeople.length > 0 && (creditSummary.earlierMonthsAmount > 0 || !creditSummary.earlierRateKnown) && (
+                                  <div className="mt-1.5 pt-1.5 border-t border-amber-500/25">
+                                      <div>
+                                          <span className="text-gray-300">{t('ce_earlierUnpaid')} </span>
+                                          <span className="font-mono font-bold text-white whitespace-nowrap">
+                                              {creditSummary.earlierMonthsAmount > 0
+                                                  ? `${creditSummary.earlierMonthsAmount.toLocaleString()} ${t('birr')}`
+                                                  : '—'}
+                                          </span>{' '}
+                                          <span className="text-amber-200 whitespace-nowrap">
+                                              ({t('ce_peopleCount').replace('{n}', String(creditSummary.earlierPeople.length))})
+                                          </span>
+                                      </div>
+                                      {!creditSummary.earlierRateKnown && (
+                                          <div className="text-amber-300 text-[11px] mt-0.5">{t('ce_rateUnknown')}</div>
+                                      )}
+                                  </div>
+                              )}
+                          </div>
+                      )}
                   </div>
-                  <h1 className={`text-4xl md:text-6xl font-black tracking-tighter mb-4 ${moneyInHand < 0 ? 'text-red-500' : 'text-white'}`}>
-                      {moneyInHand.toLocaleString()} <span className="text-xl md:text-2xl text-gold-500 font-serif">{t('birr')}</span>
-                  </h1>
                   <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 text-sm font-mono text-gray-400">
                       <div className="flex flex-col">
                           <span className="text-xs uppercase text-green-500 font-bold mb-1">{t('totalInflow')}</span>

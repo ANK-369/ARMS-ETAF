@@ -1,4 +1,4 @@
-import { AppData, Manpower, IncomeItem, Expense, Refund, Subsidy, Transfer, ManpowerType } from '../types';
+import { AppData, Manpower, IncomeItem, Expense, Refund, Subsidy, Transfer } from '../types';
 import { ETHIOPIAN_MONTHS, isSameMonth } from './ethiopianDate';
 import { isManpowerInMonth } from './db';
 
@@ -23,13 +23,7 @@ export interface MonthlyFinanceSummary {
 }
 
 export const getManpowerAmount = (m: Manpower): number => {
-  let amt = Number(m.amount);
-  if (!amt) {
-    if (m.type === ManpowerType.PAYROLL || m.type === ManpowerType.FULL_CASH) amt = 3000;
-    else if (m.type === ManpowerType.HALF_CASH) amt = 1500;
-    else amt = 3000;
-  }
-  return amt;
+  return Number(m.amount) || 0;
 };
 
 export const calculateMonthlyFinanceSummary = (

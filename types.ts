@@ -118,6 +118,8 @@ export interface Manpower {
   description: string;
   amount?: number; 
   savedAsNew?: boolean;
+  creditCancelledAt?: string;
+  creditCancelNote?: string;
 }
 
 export interface IncomeItem {

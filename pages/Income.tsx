@@ -391,7 +391,8 @@ const Income: React.FC = () => {
               />
             </div>
             
-            <label className={LabelClass}>{t('amountBirr')}</label><input type="number" className={InputClass} value={manpowerForm.amount || ''} placeholder="3000" onFocus={(e) => e.target.select()} onChange={e => setManpowerForm({...manpowerForm, amount: Number(e.target.value)})} />
+            <label className={LabelClass}>{t('amountBirr')}</label><input type="number" className={InputClass} value={manpowerForm.amount || ''} placeholder="" onFocus={(e) => e.target.select()} onChange={e => setManpowerForm({...manpowerForm, amount: Number(e.target.value)})} />
+            <p className="-mt-3 mb-4 text-xs text-amber-300/90 leading-relaxed">{t('ce_incomeAmountHint')}</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                <div><label className={LabelClass}>{t('startDate')}</label><EthiopianDatePicker className="mb-4" value={manpowerForm.startDate} onChange={val => handleManpowerDateChange('startDate', val)} /></div>
                <div><label className={LabelClass}>{t('endDate')}</label><EthiopianDatePicker className="mb-4" value={manpowerForm.endDate} onChange={val => handleManpowerDateChange('endDate', val)} /></div>

@@ -1,12 +1,13 @@
 
 import React, { useState, useEffect } from 'react';
-import { getDB, deleteItem, updateItem, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues } from '../services/db';
-import { AppData, Command, COMMITTEE_ROLES, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
+import { getDB, deleteItem, updateItem, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
+import { isCreditEater, isCreditCancelled, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
+import { AppData, Command, COMMITTEE_ROLES, Manpower, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
     Trash2, Edit, Save, X, Search, CheckCircle, Users, TrendingUp, Gift, 
     ArrowRightLeft, ShoppingCart, RotateCcw, Package, ShoppingBag, Book, 
     Database, Filter, ChevronRight, ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Archive, Code,
-    FileText, AlertTriangle
+    FileText, AlertTriangle, Info, ShieldAlert, Check
 } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
@@ -14,7 +15,7 @@ import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankS
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
-import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, addDaysToEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
+import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, addDaysToEthiopianDate, formatEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
 
 const DataEditor: React.FC = () => {
   const [data, setData] = useState<AppData | null>(null);
@@ -31,6 +32,22 @@ const DataEditor: React.FC = () => {
   const [editError, setEditError] = useState('');
   const [showManpowerDiagnostics, setShowManpowerDiagnostics] = useState(true);
   const [complexEditField, setComplexEditField] = useState<{key: string, value: string} | null>(null);
+
+  const [manpowerCreditFilter, setManpowerCreditFilter] = useState<'ALL' | 'CREDIT' | 'CANCELLED'>('ALL');
+  const [showAllCreditMonths, setShowAllCreditMonths] = useState(false);
+
+  const [paymentModal, setPaymentModal] = useState<{
+      member: Manpower;
+      days: number;
+      rateKnown: boolean;
+      amountInput: string;
+      error: string;
+  } | null>(null);
+
+  const [cancelCreditModal, setCancelCreditModal] = useState<{
+      member: Manpower;
+      note: string;
+  } | null>(null);
 
   const [confirmDialog, setConfirmDialog] = useState<{
       isOpen: boolean;
@@ -56,6 +73,18 @@ const DataEditor: React.FC = () => {
     window.addEventListener('arms_data_refreshed', handleDataRefreshed);
     return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
   }, []);
+
+  useEffect(() => {
+    if (!data) return;
+    if (manpowerCreditFilter === 'CANCELLED') {
+      const hasCancelledInMonth = (data.manpower || []).some(
+        (m) => isManpowerInMonth(m, selectedYear, selectedMonth) && isCreditCancelled(m)
+      );
+      if (!hasCancelledInMonth) {
+        setManpowerCreditFilter('ALL');
+      }
+    }
+  }, [data, selectedYear, selectedMonth, manpowerCreditFilter]);
 
   if (!data) return <div className="flex h-full items-center justify-center text-gold-500 animate-pulse">{t('loadingDatabase')}</div>;
 
@@ -358,11 +387,115 @@ const DataEditor: React.FC = () => {
       return false;
   };
 
+  const todayEth = getCurrentEthiopianDate();
+  const rateCache = new Map<string, DailyRateResult>();
+  const getRateForYM = (y: string, m: string): DailyRateResult => {
+    const key = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`;
+    const cached = rateCache.get(key);
+    if (cached) return cached;
+    const res = getDailyRate(data, y, m);
+    rateCache.set(key, res);
+    return res;
+  };
+  const getRateForMember = (member: Manpower): DailyRateResult => {
+    if (manpowerCreditFilter === 'CREDIT' && showAllCreditMonths) {
+      const ym = getEthiopianYearMonth(member.startDate) || getEthiopianYearMonth(member.endDate);
+      if (ym) {
+        const [my, mm] = ym.split('-');
+        return getRateForYM(my, mm);
+      }
+    }
+    return getRateForYM(selectedYear, selectedMonth);
+  };
+  const formatRateDisplay = (rate: number): string =>
+    rate.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
   const items = ((data[activeCollection] as any[]) || []).filter(isRecordInMonth);
-  
-  const filteredItems = items.filter(item => 
+
+  const hasCancelledManpowerInMonth = activeCollection === 'manpower'
+    ? items.some((m: Manpower) => isCreditCancelled(m))
+    : false;
+
+  const manpowerBaseList = (() => {
+    if (activeCollection !== 'manpower') return items;
+    if (manpowerCreditFilter === 'CREDIT') {
+      if (showAllCreditMonths) {
+        return (data.manpower || [])
+          .filter((m) => isCreditEater(m) && !isCreditCancelled(m))
+          .sort((a, b) => {
+            const da = normalizeEthiopianDateString(a.startDate) || normalizeEthiopianDateString(a.endDate) || '';
+            const dbDate = normalizeEthiopianDateString(b.startDate) || normalizeEthiopianDateString(b.endDate) || '';
+            return dbDate.localeCompare(da);
+          });
+      }
+      return items.filter((m: Manpower) => isCreditEater(m) && !isCreditCancelled(m));
+    }
+    if (manpowerCreditFilter === 'CANCELLED') {
+      return items.filter((m: Manpower) => isCreditCancelled(m));
+    }
+    return items;
+  })();
+
+  const filteredItems = manpowerBaseList.filter(item =>
     JSON.stringify(item).toLowerCase().includes(query.toLowerCase())
   );
+
+  const openConfirmPaymentModal = (member: Manpower) => {
+    const rateInfo = getRateForMember(member);
+    const days = getCreditDays(member, todayEth);
+    const calculated = rateInfo.rateKnown ? getCreditAmount(member, rateInfo.rate, todayEth) : null;
+    setPaymentModal({
+      member,
+      days,
+      rateKnown: rateInfo.rateKnown,
+      amountInput: calculated !== null && calculated > 0 ? String(calculated) : '',
+      error: ''
+    });
+  };
+
+  const submitConfirmPayment = () => {
+    if (!paymentModal) return;
+    const parsed = Number(paymentModal.amountInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setPaymentModal((prev) => prev ? { ...prev, error: t('de_amountMustBePositive') } : null);
+      return;
+    }
+    updateItem('manpower', paymentModal.member.id, {
+      amount: parsed,
+      creditCancelledAt: '',
+      creditCancelNote: ''
+    } as Partial<Manpower>);
+    setPaymentModal(null);
+    refreshData();
+    setMsg(t('recordUpdated'));
+    setTimeout(() => setMsg(''), 3000);
+  };
+
+  const openCancelCreditModal = (member: Manpower) => {
+    setCancelCreditModal({ member, note: member.creditCancelNote || '' });
+  };
+
+  const submitCancelCredit = () => {
+    if (!cancelCreditModal) return;
+    updateItem('manpower', cancelCreditModal.member.id, {
+      creditCancelledAt: todayEth,
+      creditCancelNote: cancelCreditModal.note.trim()
+    } as Partial<Manpower>);
+    setCancelCreditModal(null);
+    refreshData();
+    setMsg(t('recordUpdated'));
+    setTimeout(() => setMsg(''), 3000);
+  };
+
+  const handleRestoreCancellation = (member: Manpower) => {
+    updateItem('manpower', member.id, {
+      creditCancelledAt: '',
+      creditCancelNote: ''
+    } as Partial<Manpower>);
+    refreshData();
+    setMsg(t('recordUpdated'));
+    setTimeout(() => setMsg(''), 3000);
+  };
 
   const manpowerIssues = activeCollection === 'manpower'
     ? analyzeManpowerIssues(data.manpower || [])
@@ -718,6 +851,117 @@ const DataEditor: React.FC = () => {
         cancelText={t('cancel')}
       />
 
+      {paymentModal && (
+        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+          <div className="bg-slate-900 border-2 border-gold-500 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-md w-full flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 arms-modal-panel">
+            <div className="p-4 bg-military-800 border-b border-gray-700 flex items-center gap-3 shrink-0">
+              <div className="p-2 rounded-full bg-gold-500 text-black shadow-lg shrink-0">
+                <Info size={24} />
+              </div>
+              <h3 className="text-xl font-bold font-serif tracking-wide text-gold-100">
+                {t('de_confirmPaymentTitle')}
+              </h3>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 text-gray-300 leading-relaxed text-sm border-b border-gray-800 bg-black/20 space-y-4 custom-scrollbar">
+              <div className="space-y-1">
+                <div className="text-base font-bold text-white break-words">
+                  {`${paymentModal.member.firstName || ''} ${paymentModal.member.lastName || ''}`.trim() || '—'}
+                </div>
+                <div className="text-xs text-amber-300 font-semibold">
+                  {t('de_creditDaysLabel').replace('{days}', String(paymentModal.days))}
+                </div>
+              </div>
+              {!paymentModal.rateKnown && (
+                <div className="text-xs text-amber-300 bg-amber-950/40 border border-amber-500/40 rounded-lg px-3 py-2">
+                  {t('de_typeAmountHint')}
+                </div>
+              )}
+              <div className="space-y-1">
+                <label className="text-xs text-gray-400 font-bold uppercase block">{t('amountBirr')}</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={paymentModal.amountInput}
+                  onChange={(e) => setPaymentModal((prev) => prev ? { ...prev, amountInput: e.target.value, error: '' } : null)}
+                  onFocus={(e) => e.target.select()}
+                  className="w-full bg-black/40 border border-gray-600 focus:border-gold-500 rounded-lg px-3 py-2.5 text-white font-mono text-base outline-none"
+                />
+                {paymentModal.error && (
+                  <p className="text-xs text-red-400 font-semibold pt-1">{paymentModal.error}</p>
+                )}
+              </div>
+            </div>
+            <div className="p-4 bg-slate-900 flex justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPaymentModal(null)}
+                className="min-h-[40px] px-5 py-2.5 rounded-lg font-bold text-gray-400 hover:text-white hover:bg-white/10 transition border border-gray-700 hover:border-gray-500 uppercase text-xs tracking-wider"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={submitConfirmPayment}
+                className="min-h-[40px] px-6 py-2.5 rounded-lg font-bold bg-gold-500 hover:bg-gold-600 text-black border border-gold-400 shadow-lg transition flex items-center gap-2 uppercase text-xs tracking-wider transform active:scale-95"
+              >
+                <Check size={16} />
+                {t('de_confirmPayment')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cancelCreditModal && (
+        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+          <div className="bg-slate-900 border-2 border-red-500 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-md w-full flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 arms-modal-panel">
+            <div className="p-4 bg-red-900/30 border-b border-gray-700 flex items-center gap-3 shrink-0">
+              <div className="p-2 rounded-full bg-red-500 text-white shadow-lg shrink-0">
+                <ShieldAlert size={24} />
+              </div>
+              <h3 className="text-xl font-bold font-serif tracking-wide text-red-100">
+                {t('de_cancelCreditTitle')}
+              </h3>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 text-gray-300 leading-relaxed text-sm border-b border-gray-800 bg-black/20 space-y-4 custom-scrollbar">
+              <div className="text-base font-bold text-white break-words">
+                {`${cancelCreditModal.member.firstName || ''} ${cancelCreditModal.member.lastName || ''}`.trim() || '—'}
+              </div>
+              <p className="text-sm text-gray-200 leading-relaxed">
+                {t('de_cancelCreditPrompt')}
+              </p>
+              <div className="space-y-1">
+                <label className="text-xs text-gray-400 font-bold uppercase block">{t('de_cancelNoteLabel')}</label>
+                <textarea
+                  rows={2}
+                  value={cancelCreditModal.note}
+                  onChange={(e) => setCancelCreditModal((prev) => prev ? { ...prev, note: e.target.value } : null)}
+                  className="w-full bg-black/40 border border-gray-600 focus:border-red-400 rounded-lg px-3 py-2 text-white text-sm outline-none"
+                />
+              </div>
+            </div>
+            <div className="p-4 bg-slate-900 flex justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCancelCreditModal(null)}
+                className="min-h-[40px] px-5 py-2.5 rounded-lg font-bold text-gray-400 hover:text-white hover:bg-white/10 transition border border-gray-700 hover:border-gray-500 uppercase text-xs tracking-wider"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={submitCancelCredit}
+                className="min-h-[40px] px-6 py-2.5 rounded-lg font-bold bg-red-600 hover:bg-red-700 text-white border border-red-500 shadow-lg transition flex items-center gap-2 uppercase text-xs tracking-wider transform active:scale-95"
+              >
+                <Check size={16} />
+                {t('de_cancelCredit')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {msg && (
         <div className="fixed top-10 left-1/2 transform -translate-x-1/2 z-[200] w-[90%] max-w-md animate-in slide-in-from-top-4 fade-in duration-300">
             <div className="bg-green-900/90 border-l-4 border-green-500 text-white p-4 rounded-r-lg shadow-2xl backdrop-blur-md flex items-center justify-between gap-4">
@@ -818,6 +1062,56 @@ const DataEditor: React.FC = () => {
           </header>
 
           <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar">
+               {activeCollection === 'manpower' && (
+                 <div className="mb-4 flex flex-wrap items-center gap-2">
+                   <button
+                     type="button"
+                     onClick={() => setManpowerCreditFilter('ALL')}
+                     className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                       manpowerCreditFilter === 'ALL'
+                         ? 'bg-gold-500 text-black border-gold-400'
+                         : 'bg-military-900 text-gray-300 border-gray-700 hover:border-gray-500'
+                     }`}
+                   >
+                     {t('vf_all')}
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setManpowerCreditFilter('CREDIT')}
+                     className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                       manpowerCreditFilter === 'CREDIT'
+                         ? 'bg-amber-400 text-black border-amber-300'
+                         : 'bg-military-900 text-amber-300 border-amber-500/40 hover:border-amber-400'
+                     }`}
+                   >
+                     {t('ce_creditEaterTitle')}
+                   </button>
+                   {hasCancelledManpowerInMonth && (
+                     <button
+                       type="button"
+                       onClick={() => setManpowerCreditFilter('CANCELLED')}
+                       className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                         manpowerCreditFilter === 'CANCELLED'
+                           ? 'bg-gray-200 text-black border-gray-100'
+                           : 'bg-military-900 text-gray-300 border-gray-600 hover:border-gray-400'
+                       }`}
+                     >
+                       {t('de_filterCancelledCredit')}
+                     </button>
+                   )}
+                   {manpowerCreditFilter === 'CREDIT' && (
+                     <label className="ml-auto inline-flex items-center gap-2 min-h-[38px] px-3 py-1.5 rounded-lg bg-military-900 border border-amber-500/35 text-xs font-semibold text-amber-200 cursor-pointer select-none">
+                       <input
+                         type="checkbox"
+                         checked={showAllCreditMonths}
+                         onChange={(e) => setShowAllCreditMonths(e.target.checked)}
+                         className="accent-amber-400 w-4 h-4 cursor-pointer"
+                       />
+                       <span>{t('de_allMonthsToggle')}</span>
+                     </label>
+                   )}
+                 </div>
+               )}
                {activeCollection === 'manpower' && (
                  <div className="mb-6 bg-military-900 border border-amber-500/40 rounded-xl overflow-hidden shadow-lg">
                    <button
@@ -920,11 +1214,28 @@ const DataEditor: React.FC = () => {
                    </div>
                ) : (
                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                       {filteredItems.map((item, idx) => (
+                       {filteredItems.map((item, idx) => {
+                           const isManpower = activeCollection === 'manpower';
+                           const mp = item as Manpower;
+                           const mpIsCredit = isManpower && isCreditEater(mp);
+                           const mpIsCancelled = isManpower && isCreditCancelled(mp);
+                           const mpRateInfo = mpIsCredit && !mpIsCancelled ? getRateForMember(mp) : null;
+                           const mpDays = mpIsCredit && !mpIsCancelled ? getCreditDays(mp, todayEth) : 0;
+                           const mpAmount = mpRateInfo && mpRateInfo.rateKnown ? getCreditAmount(mp, mpRateInfo.rate, todayEth) : null;
+                           const mpYM = isManpower ? (getEthiopianYearMonth(mp.startDate) || getEthiopianYearMonth(mp.endDate)) : '';
+
+                           return (
                            <div key={item.id || idx} className="bg-military-900 border border-military-700 rounded-xl p-4 shadow-lg hover:border-gold-500/50 transition group flex flex-col relative">
-                               <div className="flex justify-between items-start mb-3 border-b border-white/5 pb-2">
-                                   <div className="font-mono text-[10px] text-gray-500 truncate" title={item.id}>ID: {item.id}</div>
-                                   <div className="flex gap-1">
+                               <div className="flex justify-between items-start mb-3 border-b border-white/5 pb-2 gap-2">
+                                   <div className="min-w-0 flex flex-wrap items-center gap-2">
+                                       <div className="font-mono text-[10px] text-gray-500 truncate" title={item.id}>ID: {item.id}</div>
+                                       {isManpower && manpowerCreditFilter === 'CREDIT' && showAllCreditMonths && mpYM && (
+                                           <span className="px-2 py-0.5 rounded bg-slate-800 border border-gray-600 text-[11px] font-semibold text-gray-200 leading-snug">
+                                               {formatMonthKeyLabel(mpYM)}
+                                           </span>
+                                       )}
+                                   </div>
+                                   <div className="flex gap-1 shrink-0">
                                        <button onClick={() => handleEdit(item)} className="p-1.5 text-blue-400 hover:bg-blue-900/30 rounded transition"><Edit size={14}/></button>
                                        <button onClick={() => requestDelete(item.id)} className="p-1.5 text-red-400 hover:bg-red-900/30 rounded transition"><Trash2 size={14}/></button>
                                    </div>
@@ -942,8 +1253,69 @@ const DataEditor: React.FC = () => {
                                        </div>
                                    ))}
                                </div>
+
+                               {mpIsCancelled && (
+                                   <div className="mt-2 pt-3 border-t border-white/10 space-y-2.5">
+                                       <div className="flex flex-wrap items-center gap-2">
+                                           <span className="px-2 py-1 rounded bg-gray-800 text-gray-200 border border-gray-600 text-xs font-semibold leading-snug">
+                                               {t('de_cancelledWithDate').replace('{date}', mp.creditCancelledAt ? formatEthiopianDate(mp.creditCancelledAt, language) : '—')}
+                                           </span>
+                                       </div>
+                                       <div className="flex flex-wrap gap-2">
+                                           <button
+                                               type="button"
+                                               onClick={() => openConfirmPaymentModal(mp)}
+                                               className="min-h-[40px] flex-1 px-3 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition leading-snug"
+                                           >
+                                               {t('de_confirmPayment')}
+                                           </button>
+                                           <button
+                                               type="button"
+                                               onClick={() => handleRestoreCancellation(mp)}
+                                               className="min-h-[40px] flex-1 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-200 border border-gray-500 text-xs font-bold transition leading-snug"
+                                           >
+                                               {t('de_restoreCancellation')}
+                                           </button>
+                                       </div>
+                                   </div>
+                               )}
+
+                               {mpIsCredit && !mpIsCancelled && (
+                                   <div className="mt-2 pt-3 border-t border-amber-500/30 space-y-2.5">
+                                       <div className="flex flex-wrap items-center gap-2">
+                                           <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-500/40 text-xs font-semibold leading-snug">
+                                               {t('ce_badgeCredit')}
+                                           </span>
+                                           <span className="text-xs text-amber-100 leading-snug break-words">
+                                               {mpRateInfo?.rateKnown && mpRateInfo.rate !== null && mpAmount !== null
+                                                   ? t('de_creditCalcLine')
+                                                       .replace('{days}', String(mpDays))
+                                                       .replace('{rate}', formatRateDisplay(mpRateInfo.rate))
+                                                       .replace('{amount}', mpAmount.toLocaleString())
+                                                   : t('ce_rateUnknown')}
+                                           </span>
+                                       </div>
+                                       <div className="flex flex-wrap gap-2">
+                                           <button
+                                               type="button"
+                                               onClick={() => openConfirmPaymentModal(mp)}
+                                               className="min-h-[40px] flex-1 px-3 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition leading-snug"
+                                           >
+                                               {t('de_confirmPayment')}
+                                           </button>
+                                           <button
+                                               type="button"
+                                               onClick={() => openCancelCreditModal(mp)}
+                                               className="min-h-[40px] flex-1 px-3 py-2 rounded-lg bg-transparent hover:bg-red-950/60 text-red-300 border border-red-500/70 text-xs font-bold transition leading-snug"
+                                           >
+                                               {t('de_cancelCredit')}
+                                           </button>
+                                       </div>
+                                   </div>
+                               )}
                            </div>
-                       ))}
+                           );
+                       })}
                    </div>
                )}
           </div>

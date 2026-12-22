@@ -2433,6 +2433,56 @@ export const dictionary: Translations = {
   vf_paNoMatchingItems: {
     en: "No matching compared items found.",
     am: "የሚዛመዱ የተነጻጸሩ ዕቃዎች አልተገኙም።"
+  },
+  ce_badgeCredit: { en: "Credit", am: "በዱቤ" },
+  ce_badgeCreditCancelled: { en: "Credit cancelled", am: "ዱቤ ተሰርዟል" },
+  ce_creditEaterTitle: { en: "Credit Eater", am: "በዱቤ ተመጋቢ" },
+  ce_peopleCount: { en: "{n} people", am: "{n} ሰው" },
+  ce_accumulatedSoFar: { en: "Credit accrued so far:", am: "እስካሁን የተጠራቀመ ዱቤ:" },
+  ce_earlierUnpaid: { en: "Unpaid from earlier months:", am: "ከቀደሙ ወራት ያልተከፈለ:" },
+  ce_rateUnknown: { en: "Daily rate unknown", am: "ዕለታዊ ዋጋ አልታወቀም" },
+  ce_incomeAmountHint: {
+    en: "If the amount is left empty, the person eats on credit and the daily rate is calculated automatically.",
+    am: "መጠን ባዶ ከተተወ በዱቤ ተመጋቢ ይሆናል፤ ዕለታዊ ዋጋው በራሱ ይሰላል።"
+  },
+  de_confirmPayment: { en: "Confirm payment", am: "ክፍያ አረጋግጥ" },
+  de_confirmPaymentTitle: { en: "Confirm credit payment", am: "የዱቤ ክፍያ አረጋግጥ" },
+  de_cancelCredit: { en: "Cancel credit", am: "ዱቤ ሰርዝ" },
+  de_cancelCreditTitle: { en: "Cancel credit", am: "ዱቤ ሰርዝ" },
+  de_cancelCreditPrompt: {
+    en: "If this person left without paying, their credit will be cancelled and this money will not enter the main balance. Do you want to continue?",
+    am: "ይህ ሰው ሳይከፍል ከሆነ ዱቤው ይሰረዛል፤ ይህ ገንዘብ ወደ ዋናው ገንዘብ አይገባም። መቀጠል ይፈልጋሉ?"
+  },
+  de_cancelNoteLabel: { en: "Note (optional)", am: "ማስታወሻ (አማራጭ)" },
+  de_restoreCancellation: { en: "Restore cancellation", am: "ሰረዛውን መልስ" },
+  de_filterCancelledCredit: { en: "Cancelled credit", am: "የተሰረዘ ዱቤ" },
+  de_allMonthsToggle: { en: "All months", am: "ሁሉም ወራት" },
+  de_cancelledWithDate: { en: "Credit cancelled ({date})", am: "ዱቤ ተሰርዟል ({date})" },
+  de_amountMustBePositive: { en: "Enter an amount greater than 0.", am: "ከ0 የሚበልጥ መጠን ያስገቡ።" },
+  de_typeAmountHint: {
+    en: "Daily rate is unknown. Type the payment amount.",
+    am: "ዕለታዊ ዋጋ አልታወቀም፤ የክፍያውን መጠን ይጻፉ።"
+  },
+  de_creditCalcLine: {
+    en: "{days} days × {rate} birr = {amount} birr",
+    am: "{days} ቀን × {rate} ብር = {amount} ብር"
+  },
+  de_creditDaysLabel: { en: "{days} days", am: "{days} ቀን" },
+  vf_creditSummaryLine: {
+    en: "Credit eaters — {n} people; credit accrued so far {amount} birr",
+    am: "በዱቤ ተመጋቢ — {n} ሰው፤ እስካሁን የተጠራቀመ ዱቤ {amount} ብር"
+  },
+  vf_creditSummaryLineUnknown: {
+    en: "Credit eaters — {n} people; credit accrued so far —",
+    am: "በዱቤ ተመጋቢ — {n} ሰው፤ እስካሁን የተጠራቀመ ዱቤ —"
+  },
+  vf_creditCardLine: {
+    en: "Credit — {days} days × {rate} birr = {amount} birr",
+    am: "በዱቤ — {days} ቀን × {rate} ብር = {amount} ብር"
+  },
+  vf_creditCardUnknown: {
+    en: "Credit — Daily rate unknown",
+    am: "በዱቤ — ዕለታዊ ዋጋ አልታወቀም"
   }
 };
 

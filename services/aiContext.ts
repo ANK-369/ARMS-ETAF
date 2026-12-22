@@ -98,19 +98,9 @@ export function buildAIContext(db: AppData, meta?: AIContextMeta): AIContextPayl
   const monthIndex = parseInt(selMonth, 10) - 1;
   const monthName = ETHIOPIAN_MONTHS[monthIndex] || `Month ${selMonth}`;
 
-  // 1. MANPOWER (with Home.tsx default amount fallback rules)
-  // Payroll or FullCash = 3000, HalfCash = 1500, any other type = 3000 when amount is empty or 0
+  // 1. MANPOWER (recorded amount only; empty or 0 means credit eater)
   const computedManpower = (db.manpower || []).map(m => {
-    let effectiveAmount = Number(m.amount);
-    if (!effectiveAmount || isNaN(effectiveAmount) || effectiveAmount <= 0) {
-      if (m.type === ManpowerType.PAYROLL || m.type === ManpowerType.FULL_CASH) {
-        effectiveAmount = 3000;
-      } else if (m.type === ManpowerType.HALF_CASH) {
-        effectiveAmount = 1500;
-      } else {
-        effectiveAmount = 3000;
-      }
-    }
+    const effectiveAmount = Number(m.amount) || 0;
     return {
       id: m.id,
       firstName: m.firstName,

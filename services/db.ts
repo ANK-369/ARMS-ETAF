@@ -748,6 +748,13 @@ export const sanitizeSharedData = (data: AppData): AppData => {
   delete (sanitized as any).apiKeyId;
   delete (sanitized as any).accessKeyHistory;
   delete (sanitized as any).securityCredentials;
+  if (Array.isArray(sanitized.manpower)) {
+    sanitized.manpower = sanitized.manpower.map(m => {
+      if (!m || typeof m !== 'object' || !('creditCancelNote' in m)) return m;
+      const { creditCancelNote: _omit, ...rest } = m;
+      return rest;
+    });
+  }
   return sanitized;
 };
 
@@ -1125,6 +1132,14 @@ export const updateItem = <T>(collection: keyof AppData, id: string, updatedFiel
         delete updated.endDate;
       }
     }
+    if (collection === 'manpower') {
+      if (!updated.creditCancelledAt || String(updated.creditCancelledAt).trim() === '') {
+        delete updated.creditCancelledAt;
+      }
+      if (!updated.creditCancelNote || String(updated.creditCancelNote).trim() === '') {
+        delete updated.creditCancelNote;
+      }
+    }
     list[index] = updated;
 
     if (collection === 'committeeMembers') {
@@ -1406,7 +1421,15 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
         if (newItem.command) existing.command = newItem.command;
         if (newItem.type) existing.type = newItem.type;
         if (newItem.date) existing.date = newItem.date;
-        if (newItem.description) existing.description = newItem.description; 
+        if (newItem.description) existing.description = newItem.description;
+        if (collection === 'manpower') {
+            if (newItem.creditCancelledAt && String(newItem.creditCancelledAt).trim() !== '') {
+                existing.creditCancelledAt = newItem.creditCancelledAt;
+            }
+            if (newItem.creditCancelNote && String(newItem.creditCancelNote).trim() !== '') {
+                existing.creditCancelNote = newItem.creditCancelNote;
+            }
+        }
     } 
     else if (collection === 'refunds') {
         const preservedOriginalEndDate = existing.originalEndDate || newItem.originalEndDate;
