@@ -2375,8 +2375,8 @@ export const dictionary: Translations = {
     am: "ተጨማሪ ወጪ (በጭማሪ ምክንያት)"
   },
   vf_paSavingTitle: {
-    en: "Saving (due to drops)",
-    am: "ቁጠባ (በቅናሽ ምክንያት)"
+    en: "Gain (due to drops)",
+    am: "የተገኘ ትርፍ (በቅናሽ ምክንያት)"
   },
   vf_paNetResultTitle: {
     en: "Net result",
@@ -2424,7 +2424,7 @@ export const dictionary: Translations = {
   vf_paPurchaseCount: { en: "Purchases", am: "የግዥ ብዛት" },
   vf_paLastStepLabel: { en: "Vs previous purchase", am: "ካለፈው ግዥ ጋር" },
   vf_paExtraShort: { en: "Extra cost", am: "ተጨማሪ ወጪ" },
-  vf_paSavingShort: { en: "Saving", am: "ቁጠባ" },
+  vf_paSavingShort: { en: "Gain", am: "የተገኘ ትርፍ" },
   vf_paNotBoughtThisMonth: { en: "Not bought this month", am: "በዚህ ወር አልተገዛም" },
   vf_paBottomNote: {
     en: "Comparison is separated by item name and measurement. The baseline is each item's first recorded purchase price.",
@@ -2501,16 +2501,15 @@ export const dictionary: Translations = {
     en: "Percentages compare each item with its previous purchase by name and measurement.",
     am: "መቶኛው በዕቃው ስም እና መለኪያ ካለፈው ግዥ ጋር የተነጻጸረ ነው።"
   },
-  mv_marketRise: { en: "Market rise", am: "የገበያ ጭማሪ" },
-  mv_marketFall: { en: "Market fall", am: "የገበያ ቅናሽ" },
+  mv_inflationShort: { en: "Inflation", am: "የዋጋ ንረት" },
   mv_scopeSelectedMonth: { en: "Selected month", am: "የተመረጠው ወር" },
   mv_netExtraLine: {
     en: "Net: {amount} birr extra cost",
     am: "የተጣራ: {amount} ብር ተጨማሪ ወጪ"
   },
   mv_netSavingLine: {
-    en: "Net: {amount} birr saving",
-    am: "የተጣራ: {amount} ብር ቁጠባ"
+    en: "Net: {amount} birr gain",
+    am: "የተጣራ: {amount} ብር የተገኘ ትርፍ"
   },
   mv_netEqualLine: {
     en: "Net: no difference",
@@ -2521,29 +2520,57 @@ export const dictionary: Translations = {
     am: "ስለ ገበያ ጭማሪ እና ቅናሽ"
   },
   mv_infoRiseDesc: {
-    en: "How much more (%) we paid for items whose price went up compared with their first purchase.",
-    am: "ዋጋቸው የጨመሩ ዕቃዎችን ከመጀመሪያ ዋጋቸው በስንት % ከፍ ብለን እንደገዛን።"
+    en: "The extra share (%) we paid, due to items whose price rose, on top of what we would have paid if every item had been bought at its first purchase price.",
+    am: "ባለፈው ግዥ ዋጋቸው የጨመሩ ዕቃዎች ምክንያት፣ ሁሉንም ዕቃ በመጀመሪያ ዋጋው ብንገዛ ከምንከፍለው ብር ላይ ተጨማሪ የከፈልነው ድርሻ (%)።"
   },
   mv_infoFallDesc: {
-    en: "How much less (%) we paid for items whose price went down compared with their first purchase.",
-    am: "ዋጋቸው የቀነሱ ዕቃዎችን ከመጀመሪያ ዋጋቸው በስንት % ዝቅ ብለን እንደገዛን።"
+    en: "The share (%) gained due to price drops against that same base.",
+    am: "በዋጋ ቅናሽ ምክንያት ከዚያው መሠረት ላይ ያገኘነው ትርፍ ድርሻ (%)።"
   },
   mv_infoExtraDesc: {
     en: "Extra birr paid due to price rises = quantity × price difference.",
     am: "በጭማሪ ምክንያት ተጨማሪ የከፈልነው ብር = ብዛት × የዋጋ ልዩነት።"
   },
   mv_infoSavingDesc: {
-    en: "Birr saved due to price drops = quantity × price difference.",
-    am: "በቅናሽ ምክንያት ያተረፍነው ብር = ብዛት × የዋጋ ልዩነት።"
+    en: "Birr gained due to price drops = quantity × price difference.",
+    am: "በቅናሽ ምክንያት ያገኘነው ብር = ብዛት × የዋጋ ልዩነት።"
   },
   mv_infoNetDesc: {
-    en: "The result when extra cost is compared with saving.",
-    am: "ተጨማሪ ወጪ ከቁጠባ ሲነጻጸር ውጤቱ።"
+    en: "The result when extra cost is compared with gain.",
+    am: "ተጨማሪ ወጪ ከተገኘ ትርፍ ሲነጻጸር ውጤቱ።"
   },
   mv_infoFootnote: {
-    en: "The percent is weighted by money spent and compared with each item's first purchase price. Because the two sides hold different items, the birr and percent can differ. The chart compares items with their previous purchase.",
-    am: "መቶኛው በገንዘቡ መጠን የተመዘነ ነው፤ ከዕቃው የመጀመሪያ ግዥ ዋጋ ጋር ይነጻጸራል። ሁለቱ ጎኖች የተለያዩ ዕቃዎችን ስለሚይዙ ብሩና መቶኛው ሊለያዩ ይችላሉ። ግራፉ ግን ዕቃዎችን ከቀዳሚው ግዥ ጋር ያነጻጽራል።"
-  }
+    en: "Both percentages use the same base, so whichever birr amount is larger also has the larger percentage. Comparisons use each item's first purchase price. The chart instead compares items with their previous purchase.",
+    am: "ሁለቱ መቶኛዎች በአንድ መሠረት ላይ ይሰላሉ፤ ስለዚህ ብሩ የበለጠ ከሆነ መቶኛውም ይበልጣል። ከእያንዳንዱ ዕቃ የመጀመሪያ ግዥ ዋጋ ጋር ይነጻጸራል። ግራፉ ግን ዕቃዎችን ከቀዳሚው ግዥ ጋር ያነጻጽራል።"
+  },
+  pi_viewByItem: { en: "By item", am: "በዕቃ" },
+  pi_viewByTime: { en: "Over time", am: "በጊዜ" },
+  pi_filterAll: { en: "All", am: "ሁሉም" },
+  pi_filterRise: { en: "Inflation only", am: "የዋጋ ንረት ብቻ" },
+  pi_filterFall: { en: "Deflation only", am: "የዋጋ ቅናሽ ብቻ" },
+  pi_measureBirr: { en: "In birr", am: "በብር" },
+  pi_measurePct: { en: "In %", am: "በ%" },
+  pi_tagRise: { en: "Rise", am: "ንረት" },
+  pi_tagFall: { en: "Drop", am: "ቅናሽ" },
+  pi_showAll: { en: "Show all ({n})", am: "ሁሉንም አሳይ ({n})" },
+  pi_showLess: { en: "Show less", am: "አሳንስ" },
+  pi_noCompared: {
+    en: "No compared items in this scope",
+    am: "በዚህ ክልል የሚነጻጸር ዕቃ የለም"
+  },
+  pi_firstPrice: { en: "First price", am: "የመጀመሪያ ዋጋ" },
+  pi_reconcileRise: { en: "Rise", am: "ንረት" },
+  pi_reconcileFall: { en: "Drop", am: "ቅናሽ" },
+  pi_reconcileNet: { en: "Net", am: "የተጣራ" },
+  pi_reconcileOffsetNote: {
+    en: "At the item level, rises and drops cancel each other out, so the totals can differ from the tiles above; the net amount is equal.",
+    am: "በዕቃ ደረጃ ንረትና ቅናሽ ተቀናንሰዋል፤ ስለዚህ ከላይ ካሉት ሳጥኖች ድምር ሊለይ ይችላል፤ የተጣራው ግን እኩል ነው።"
+  },
+  pi_zeroLine: { en: "No difference", am: "ምንም ልዩነት የለም" },
+  pi_axisExtraTop: { en: "Extra cost ↑", am: "ተጨማሪ ወጪ ↑" },
+  pi_axisGainBottom: { en: "Gain ↓", am: "ትርፍ ↓" },
+  pi_qtyLabel: { en: "Qty", am: "ብዛት" },
+  pi_priceLabel: { en: "Price", am: "ዋጋ" }
 };
 
 type LanguageContextType = {

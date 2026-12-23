@@ -4,10 +4,11 @@ import { useNavigate } from 'react-router-dom';
 import { getDB, prepareSharedDatabaseJson, analyzeManpowerIssues, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { isCreditCancelled, isCreditEater, summarizeCredit } from '../services/creditEaters';
-import { analyzeMarketPriceChanges, buildMarketVolatilityChart } from '../services/priceAnalysis';
+import { analyzeMarketPriceChanges } from '../services/priceAnalysis';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
 import ViewerFinder from '../components/ViewerFinder';
+import PriceInsights from '../components/PriceInsights';
 import {
   checkViewerControl,
   clearViewerSessionAndData,
@@ -34,7 +35,7 @@ import {
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
 import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
 import { 
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer
 } from 'recharts';
 import { 
   TrendingUp, Users, Wallet, ArrowRight, 
@@ -102,7 +103,6 @@ const Home: React.FC = () => {
 
   // Chart View State
   const [volatilityView, setVolatilityView] = useState<'monthly' | 'daily'>('daily');
-  const [selectedVolatilityBucket, setSelectedVolatilityBucket] = useState<string | null>(null);
   const [showVolatilityInfo, setShowVolatilityInfo] = useState<boolean>(false);
 
   // Secret Key / Available File Paths filter state
@@ -684,9 +684,7 @@ const Home: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    setSelectedVolatilityBucket(null);
-  }, [volatilityView, selectedYear, selectedMonth]);
+
 
   if (!data || !selectedMonth || !selectedYear) return <div className="flex items-center justify-center h-full text-gold-500 animate-pulse tracking-widest uppercase text-sm">{t('initializing')}</div>;
 
@@ -990,12 +988,6 @@ const Home: React.FC = () => {
   };
 
   // --- MARKET VOLATILITY ANALYSIS ---
-  const marketVolatilityData = buildMarketVolatilityChart(
-    data.expenses,
-    selectedYear,
-    selectedMonth,
-    volatilityView
-  );
   const { monthSummary, untilMonthSummary } = analyzeMarketPriceChanges(
     data.expenses,
     selectedYear,
@@ -1003,33 +995,6 @@ const Home: React.FC = () => {
     { scope: 'thisMonth' }
   );
   const volatilitySummary = volatilityView === 'daily' ? monthSummary : untilMonthSummary;
-  const volatilityTicks = (() => {
-    if (volatilityView !== 'daily' || marketVolatilityData.length <= 8) {
-      return undefined;
-    }
-    const len = marketVolatilityData.length;
-    return marketVolatilityData
-      .filter((_, idx) => idx === 0 || idx === len - 1 || (idx % 2 === 0 && idx < len - 2))
-      .map((d) => d.displayName);
-  })();
-  const activeVolatilityPoint = selectedVolatilityBucket
-    ? marketVolatilityData.find((p) => p.name === selectedVolatilityBucket) || null
-    : null;
-  const handleToggleVolatilityBucket = (bucketName: string) => {
-    setSelectedVolatilityBucket((prev) => (prev === bucketName ? null : bucketName));
-  };
-  const formatVolatilityBucketTitle = (bucketName: string): string => {
-    if (volatilityView === 'daily') {
-      return formatEthiopianDate(bucketName, language);
-    }
-    const parts = bucketName.split('-');
-    if (parts.length === 2) {
-      const mIdx = parseInt(parts[1], 10) - 1;
-      const mName = language === 'am' ? ETHIOPIAN_MONTHS_AMHARIC[mIdx] : ETHIOPIAN_MONTHS[mIdx];
-      if (mName) return `${mName} ${parts[0]}`;
-    }
-    return bucketName;
-  };
 
   // --- TOP 4 LISTS (Filtered by Month, Display-Only Grouping) ---
   const normalizeTopListName = (name?: string) => (name || '').trim().replace(/\s+/g, ' ');
@@ -2694,40 +2659,48 @@ const Home: React.FC = () => {
                      </button>
                  </div>
 
-                 <div className="grid grid-cols-2 gap-3 mb-2">
-                     <div className="bg-military-900/50 p-2 rounded border border-red-900/30 min-w-0">
-                         <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_marketRise')}</span>
-                         <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.weightedRisePct !== null ? 'text-red-500' : 'text-gray-500'}`}>
-                             {volatilitySummary.weightedRisePct !== null ? `${volatilitySummary.weightedRisePct.toFixed(1)}%` : '—'}
-                         </span>
-                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.weightedRisePct !== null ? 'text-red-400' : 'text-gray-500'}`}>
-                             {volatilitySummary.weightedRisePct !== null
-                                 ? `${t('vf_paExtraShort')}: ${volatilitySummary.extraCost.toLocaleString()} ${t('birr')}`
-                                 : '—'}
-                         </span>
-                     </div>
-                     <div className="bg-military-900/50 p-2 rounded border border-green-900/30 min-w-0">
-                         <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_marketFall')}</span>
-                         <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block truncate ${volatilitySummary.weightedFallPct !== null ? 'text-green-500' : 'text-gray-500'}`}>
-                             {volatilitySummary.weightedFallPct !== null ? `${volatilitySummary.weightedFallPct.toFixed(1)}%` : '—'}
-                         </span>
-                         <span className={`block text-[10px] leading-snug break-words mt-0.5 ${volatilitySummary.weightedFallPct !== null ? 'text-green-400' : 'text-gray-500'}`}>
-                             {volatilitySummary.weightedFallPct !== null
-                                 ? `${t('vf_paSavingShort')}: ${volatilitySummary.saving.toLocaleString()} ${t('birr')}`
-                                 : '—'}
-                         </span>
-                     </div>
+                 <div className="grid grid-cols-2 gap-3 mb-2 items-stretch">
+                     {(() => {
+                         const showRise = volatilitySummary.weightedRisePct !== null && volatilitySummary.weightedRisePct > 0;
+                         const showFall = volatilitySummary.weightedFallPct !== null && volatilitySummary.weightedFallPct > 0;
+                         return (
+                             <>
+                                 <div className="bg-military-900/50 p-2 rounded border border-red-900/30 min-w-0 h-full flex flex-col">
+                                     <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('mv_inflationShort')}</span>
+                                     <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block ${showRise ? 'text-red-500' : 'text-gray-500'}`}>
+                                         {showRise ? `${volatilitySummary.weightedRisePct!.toFixed(1)}%` : '—'}
+                                     </span>
+                                     <span className={`block text-[10px] leading-snug break-words whitespace-normal mt-0.5 ${showRise ? 'text-red-400' : 'text-gray-500'}`}>
+                                         {showRise
+                                             ? `${t('vf_paExtraShort')}: ${volatilitySummary.extraCost.toLocaleString()} ${t('birr')}`
+                                             : '—'}
+                                     </span>
+                                 </div>
+                                 <div className="bg-military-900/50 p-2 rounded border border-green-900/30 min-w-0 h-full flex flex-col">
+                                     <span className="block text-[10px] text-gray-400 leading-snug break-words">{t('deflation')}</span>
+                                     <span className={`text-xs sm:text-sm md:text-base xl:text-xl font-mono font-black block ${showFall ? 'text-green-500' : 'text-gray-500'}`}>
+                                         {showFall ? `${volatilitySummary.weightedFallPct!.toFixed(1)}%` : '—'}
+                                     </span>
+                                     <span className={`block text-[10px] leading-snug break-words whitespace-normal mt-0.5 ${showFall ? 'text-green-400' : 'text-gray-500'}`}>
+                                         {showFall
+                                             ? `${t('vf_paSavingShort')}: ${volatilitySummary.saving.toLocaleString()} ${t('birr')}`
+                                             : '—'}
+                                     </span>
+                                 </div>
+                             </>
+                         );
+                     })()}
                  </div>
 
                  {showVolatilityInfo && (
                      <div className="mb-3 p-3 rounded-lg bg-slate-950/90 border border-gray-700 text-sm text-gray-200 leading-relaxed space-y-2 break-words whitespace-normal min-w-0">
                          <p>
-                             <span className="font-bold text-red-500">{t('mv_marketRise')}</span>
+                             <span className="font-bold text-red-500">{t('mv_inflationShort')}</span>
                              {': '}
                              <span>{t('mv_infoRiseDesc')}</span>
                          </p>
                          <p>
-                             <span className="font-bold text-green-500">{t('mv_marketFall')}</span>
+                             <span className="font-bold text-green-500">{t('deflation')}</span>
                              {': '}
                              <span>{t('mv_infoFallDesc')}</span>
                          </p>
@@ -2755,17 +2728,20 @@ const Home: React.FC = () => {
                  {volatilitySummary.comparedCount > 0 && (() => {
                      const diff = volatilitySummary.extraCost - volatilitySummary.saving;
                      const absText = Math.abs(diff).toLocaleString();
+                     const netPctSuffix = volatilitySummary.netPct !== null
+                         ? ` (${Math.abs(volatilitySummary.netPct).toFixed(1)}%)`
+                         : '';
                      if (diff > 0) {
                          return (
                              <p className="text-xs font-bold text-red-400 leading-relaxed mb-3 break-words">
-                                 {t('mv_netExtraLine').replace('{amount}', absText)}
+                                 {t('mv_netExtraLine').replace('{amount}', absText)}{netPctSuffix}
                              </p>
                          );
                      }
                      if (diff < 0) {
                          return (
                              <p className="text-xs font-bold text-green-400 leading-relaxed mb-3 break-words">
-                                 {t('mv_netSavingLine').replace('{amount}', absText)}
+                                 {t('mv_netSavingLine').replace('{amount}', absText)}{netPctSuffix}
                              </p>
                          );
                      }
@@ -2777,8 +2753,8 @@ const Home: React.FC = () => {
                  })()}
 
                  <div className="mt-2 bg-military-900/50 p-3 rounded text-xs text-gray-400 border border-gray-800 space-y-1">
-                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-red-500 rounded-full shrink-0"></div> <span className="break-words">{t('mv_marketRise')}</span></div>
-                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-green-500 rounded-full shrink-0"></div> <span className="break-words">{t('mv_marketFall')}</span></div>
+                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-red-500 rounded-full shrink-0"></div> <span className="break-words">{t('inflation')}</span></div>
+                     <div className="flex items-center gap-2"><div className="w-3 h-3 bg-green-500 rounded-full shrink-0"></div> <span className="break-words">{t('deflation')}</span></div>
                  </div>
 
                  <button onClick={() => navigate('/search', { state: { defaultTab: 'trends' } })} className="mt-4 text-xs text-blue-400 hover:text-white flex items-center gap-1 border border-blue-900/50 p-2 rounded hover:bg-blue-900/20 transition w-fit shrink-0">
@@ -2787,11 +2763,8 @@ const Home: React.FC = () => {
              </div>
 
              <div className="w-full xl:w-2/3 min-w-0 flex flex-col">
-                 <div className="h-72 sm:h-64 min-w-0 flex flex-col justify-between">
-                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-2">
-                         <h4 className="text-gray-300 font-bold text-xs uppercase flex items-center gap-2">
-                             <Activity size={12}/> {t('avgFluctuation')}
-                         </h4>
+                 <div className="min-w-0 flex flex-col gap-3">
+                     <div className="flex flex-col sm:flex-row justify-end items-start sm:items-center gap-2">
                          <div className="flex items-center gap-1 bg-black/40 rounded-lg p-1 border border-gray-700 w-full sm:w-auto justify-between sm:justify-start">
                             <button 
                                 onClick={() => setVolatilityView('monthly')}
@@ -2808,199 +2781,13 @@ const Home: React.FC = () => {
                          </div>
                      </div>
 
-                     <div className="text-[10px] font-medium text-slate-400 pl-1 pb-0.5 shrink-0">
-                         {t('priceChangePercentAxis')}
-                     </div>
-                     <div className="relative flex-1 min-h-0 w-full">
-                         <ResponsiveContainer width="100%" height="100%">
-                             <LineChart
-                                 data={marketVolatilityData}
-                                 margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
-                                 onClick={(state: any) => {
-                                     const idx = state?.activeTooltipIndex;
-                                     if (typeof idx === 'number' && marketVolatilityData[idx]) {
-                                         handleToggleVolatilityBucket(marketVolatilityData[idx].name);
-                                     } else if (state?.activePayload?.[0]?.payload?.name) {
-                                         handleToggleVolatilityBucket(state.activePayload[0].payload.name);
-                                     }
-                                 }}
-                             >
-                                 <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                                 <XAxis
-                                     dataKey="displayName"
-                                     stroke="#94a3b8"
-                                     tick={{ fontSize: 10 }}
-                                     interval={0}
-                                     ticks={volatilityTicks}
-                                 />
-                                 <YAxis stroke="#94a3b8" tick={{ fontSize: 10 }} width={36} />
-                                 <RechartsTooltip 
-                                     contentStyle={{ backgroundColor: '#0f172a', borderColor: '#d4af37', color: '#fff' }}
-                                     labelFormatter={(label) => `${volatilityView === 'monthly' ? t('month') : t('dateLabel')}: ${label}`}
-                                     formatter={(value: any, name: string) => [
-                                         value === null || value === undefined || Number.isNaN(Number(value)) ? '—' : `${value}%`,
-                                         name === 'inflation' ? t('avgPriceHike') : t('avgPriceDrop')
-                                     ]}
-                                 />
-                                 <Line
-                                     type="linear"
-                                     dataKey="inflation"
-                                     stroke="#ef4444"
-                                     strokeWidth={2}
-                                     connectNulls={false}
-                                     name="inflation"
-                                     dot={(dotProps: any) => {
-                                         const { cx, cy, value, payload } = dotProps;
-                                         if (cx === undefined || cy === undefined || value === null || value === undefined) return <g key={`empty-inc-${payload?.name || ''}`} />;
-                                         const isSelected = selectedVolatilityBucket === payload?.name;
-                                         return (
-                                             <g key={`dot-inc-${payload.name}`} style={{ cursor: 'pointer' }}>
-                                                 <circle
-                                                     cx={cx}
-                                                     cy={cy}
-                                                     r={isSelected ? 6 : 4}
-                                                     fill="#ef4444"
-                                                     stroke={isSelected ? '#ffffff' : '#0f172a'}
-                                                     strokeWidth={2}
-                                                 />
-                                             </g>
-                                         );
-                                     }}
-                                     activeDot={{ r: 6, fill: '#ef4444', stroke: '#ffffff', strokeWidth: 2 }}
-                                 />
-                                 <Line
-                                     type="linear"
-                                     dataKey="deflation"
-                                     stroke="#22c55e"
-                                     strokeWidth={2}
-                                     connectNulls={false}
-                                     name="deflation"
-                                     dot={(dotProps: any) => {
-                                         const { cx, cy, value, payload } = dotProps;
-                                         if (cx === undefined || cy === undefined || value === null || value === undefined) return <g key={`empty-dec-${payload?.name || ''}`} />;
-                                         const isSelected = selectedVolatilityBucket === payload?.name;
-                                         return (
-                                             <g key={`dot-dec-${payload.name}`} style={{ cursor: 'pointer' }}>
-                                                 <circle
-                                                     cx={cx}
-                                                     cy={cy}
-                                                     r={isSelected ? 6 : 4}
-                                                     fill="#22c55e"
-                                                     stroke={isSelected ? '#ffffff' : '#0f172a'}
-                                                     strokeWidth={2}
-                                                 />
-                                             </g>
-                                         );
-                                     }}
-                                     activeDot={{ r: 6, fill: '#22c55e', stroke: '#ffffff', strokeWidth: 2 }}
-                                 />
-                             </LineChart>
-                         </ResponsiveContainer>
-                         {marketVolatilityData.length === 0 && (
-                             <div className="absolute inset-0 flex items-center justify-center text-gray-600 text-xs italic pointer-events-none">
-                                 {t('noTrendData')}
-                             </div>
-                         )}
-                     </div>
-                     <div className="text-[10px] font-medium text-slate-400 text-center pt-0.5 shrink-0">
-                         {volatilityView === 'daily' ? t('dateMonthDayAxis') : t('month')}
-                     </div>
+                     <PriceInsights
+                         expenses={data.expenses}
+                         selectedYear={selectedYear}
+                         selectedMonth={selectedMonth}
+                         volatilityView={volatilityView}
+                     />
                  </div>
-
-                 {activeVolatilityPoint && (() => {
-                     const risingRows = activeVolatilityPoint.comparisons
-                         .filter((c) => c.direction === 'rising')
-                         .sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct));
-                     const fallingRows = activeVolatilityPoint.comparisons
-                         .filter((c) => c.direction === 'falling')
-                         .sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct));
-                     const fmtNum = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-
-                     return (
-                         <div className="mt-4 bg-military-900/70 border border-gold-500/40 rounded-xl p-3 sm:p-4 space-y-3 min-w-0">
-                             <div className="flex items-start justify-between gap-3 border-b border-gray-800 pb-2">
-                                 <div className="min-w-0">
-                                     <div className="text-sm font-bold text-white leading-snug break-words">
-                                         {formatVolatilityBucketTitle(activeVolatilityPoint.name)}
-                                     </div>
-                                     <div className="text-xs text-gold-400 font-semibold mt-0.5 leading-snug">
-                                         {t('mv_itemsComparedCount').replace('{n}', String(activeVolatilityPoint.comparisons.length))}
-                                     </div>
-                                 </div>
-                                 <button
-                                     type="button"
-                                     onClick={() => setSelectedVolatilityBucket(null)}
-                                     aria-label={t('close')}
-                                     className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 border border-gray-700 text-gray-200 transition cursor-pointer"
-                                 >
-                                     <X size={18} />
-                                 </button>
-                             </div>
-
-                             {risingRows.length > 0 && (
-                                 <div className="space-y-1.5">
-                                     <div className="text-xs font-bold text-red-400 leading-snug">
-                                         {t('vf_paRising')}
-                                     </div>
-                                     <div className="space-y-1.5">
-                                         {risingRows.map((c, idx) => (
-                                             <div key={`r-${idx}-${c.itemName}-${c.measurement}`} className="bg-slate-950/70 border border-red-900/40 rounded-lg px-3 py-2 text-xs leading-relaxed break-words min-w-0">
-                                                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                                                     <span className="font-bold text-white break-words">
-                                                         {c.itemName}
-                                                         {c.measurement ? ` (${t(c.measurement)})` : ''}
-                                                     </span>
-                                                     <span className="font-mono font-bold text-red-400 whitespace-nowrap">
-                                                         +{fmtNum(c.changeBirr)} {t('birr')} (+{c.changePct.toFixed(1)}%)
-                                                     </span>
-                                                 </div>
-                                                 <div className="text-[11px] text-gray-300 mt-0.5 break-words">
-                                                     {t('mv_prevPurchaseArrow')
-                                                         .replace('{prevPrice}', fmtNum(c.prevPrice))
-                                                         .replace('{prevDate}', formatEthiopianDate(c.prevDate, language))
-                                                         .replace('{newPrice}', fmtNum(c.newPrice))}
-                                                 </div>
-                                             </div>
-                                         ))}
-                                     </div>
-                                 </div>
-                             )}
-
-                             {fallingRows.length > 0 && (
-                                 <div className="space-y-1.5">
-                                     <div className="text-xs font-bold text-green-400 leading-snug">
-                                         {t('vf_paFalling')}
-                                     </div>
-                                     <div className="space-y-1.5">
-                                         {fallingRows.map((c, idx) => (
-                                             <div key={`f-${idx}-${c.itemName}-${c.measurement}`} className="bg-slate-950/70 border border-green-900/40 rounded-lg px-3 py-2 text-xs leading-relaxed break-words min-w-0">
-                                                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                                                     <span className="font-bold text-white break-words">
-                                                         {c.itemName}
-                                                         {c.measurement ? ` (${t(c.measurement)})` : ''}
-                                                     </span>
-                                                     <span className="font-mono font-bold text-green-400 whitespace-nowrap">
-                                                         {fmtNum(c.changeBirr)} {t('birr')} ({c.changePct.toFixed(1)}%)
-                                                     </span>
-                                                 </div>
-                                                 <div className="text-[11px] text-gray-300 mt-0.5 break-words">
-                                                     {t('mv_prevPurchaseArrow')
-                                                         .replace('{prevPrice}', fmtNum(c.prevPrice))
-                                                         .replace('{prevDate}', formatEthiopianDate(c.prevDate, language))
-                                                         .replace('{newPrice}', fmtNum(c.newPrice))}
-                                                 </div>
-                                             </div>
-                                         ))}
-                                     </div>
-                                 </div>
-                             )}
-
-                             <p className="text-[11px] text-gray-400 leading-relaxed pt-1 border-t border-gray-800 break-words">
-                                 {t('mv_stepCompareNote')}
-                             </p>
-                         </div>
-                     );
-                 })()}
              </div>
          </div>
       </div>
