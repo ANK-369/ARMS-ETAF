@@ -185,6 +185,23 @@ const PriceInsights: React.FC<PriceInsightsProps> = ({
     return [min, max];
   }, [chartData, filter]);
 
+  const hasNegativeValue = useMemo(
+    () => chartData.some((d) => d.value < 0),
+    [chartData]
+  );
+
+  const zeroLabelAlignRight = useMemo(() => {
+    if (filter !== 'all' || chartData.length <= 1) return false;
+    const [min, max] = chartDomain;
+    const span = max - min;
+    if (span <= 0) return false;
+    const plotHeight = 154; // h-[220px] - top(18) - bottom(18) - XAxis(~30)
+    const firstVal = chartData[0].value;
+    const firstDotOffsetFromZero = -(firstVal / span) * plotHeight;
+    const labelOffsetFromZero = -6;
+    return Math.abs(firstDotOffsetFromZero - labelOffsetFromZero) <= 14;
+  }, [chartData, chartDomain, filter]);
+
   const activeBucket: PriceInsightBucket | null = useMemo(() => {
     if (!selectedBucketKey) return null;
     return insights.buckets.find((b) => b.key === selectedBucketKey) || null;
@@ -428,7 +445,7 @@ const PriceInsights: React.FC<PriceInsightsProps> = ({
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
                 data={chartData}
-                margin={{ top: 10, right: 12, left: 0, bottom: 4 }}
+                margin={{ top: 18, right: 12, left: 0, bottom: 18 }}
                 onClick={(state: any) => {
                   const idx = state?.activeTooltipIndex;
                   if (typeof idx === 'number' && chartData[idx]) {
@@ -443,6 +460,7 @@ const PriceInsights: React.FC<PriceInsightsProps> = ({
                   dataKey="label"
                   stroke="#94a3b8"
                   tick={{ fontSize: 10 }}
+                  tickMargin={6}
                   interval={chartTicks ? 0 : 'preserveStartEnd'}
                   ticks={chartTicks}
                 />
@@ -458,11 +476,27 @@ const PriceInsights: React.FC<PriceInsightsProps> = ({
                     y={0}
                     stroke="#64748b"
                     strokeWidth={1}
-                    label={{
-                      value: t('pi_zeroLine'),
-                      position: 'insideTopRight',
-                      fill: '#94a3b8',
-                      fontSize: 10,
+                    label={(props: any) => {
+                      const vb = props?.viewBox;
+                      if (!vb || typeof vb.x !== 'number' || typeof vb.y !== 'number') {
+                        return <g />;
+                      }
+                      const lineWidth = typeof vb.width === 'number' ? vb.width : 0;
+                      const x = zeroLabelAlignRight ? vb.x + lineWidth - 6 : vb.x + 6;
+                      const y = vb.y - 6;
+                      return (
+                        <text
+                          x={x}
+                          y={y}
+                          textAnchor={zeroLabelAlignRight ? 'end' : 'start'}
+                          dominantBaseline="auto"
+                          fill="#94a3b8"
+                          fontSize={10}
+                          pointerEvents="none"
+                        >
+                          {t('pi_zeroLine')}
+                        </text>
+                      );
                     }}
                   />
                 )}
@@ -538,7 +572,7 @@ const PriceInsights: React.FC<PriceInsightsProps> = ({
             </ResponsiveContainer>
           </div>
 
-          {filter === 'all' && (
+          {filter === 'all' && hasNegativeValue && (
             <div className="text-[11px] font-bold text-green-400 pl-1 leading-snug">
               {t('pi_axisGainBottom')}
             </div>
