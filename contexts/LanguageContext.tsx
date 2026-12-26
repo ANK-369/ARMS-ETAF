@@ -2844,6 +2844,26 @@ export const dictionary: Translations = {
   de_bulkCreditReasonLaterInBatch: {
     en: "Another later record is selected for this person",
     am: "ለዚህ ሰው ሌላ ቀጣይ መዝገብ ተመርጧል"
+  },
+  de_startCreditBtn: {
+    en: "Start on credit",
+    am: "በዱቤ ጀምር"
+  },
+  de_startCreditPaidPeriodLine: {
+    en: "Paid period: {startDate} - {endDate} ({amount} birr)",
+    am: "የተከፈለ ጊዜ: {startDate} - {endDate} ({amount} ብር)"
+  },
+  de_startCreditEndLabel: {
+    en: "Credit end date",
+    am: "የዱቤ ማብቂያ ቀን"
+  },
+  de_startCreditDayPlaceholder: {
+    en: "Select day",
+    am: "ቀን ይምረጡ"
+  },
+  de_startCreditStartRequiredError: {
+    en: "Please select a credit start date.",
+    am: "እባክዎ የዱቤ መጀመሪያ ቀን ይምረጡ።"
   }
 };
 

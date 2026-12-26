@@ -1,5 +1,5 @@
-import { AppData, Manpower, ManpowerType } from '../types';
-import { getEthiopianYearMonth, isManpowerInMonth, normalizeEthiopianDateString } from './db';
+import { AppData, Manpower, ManpowerType, Refund } from '../types';
+import { getEthiopianYearMonth, isManpowerInMonth, isRefundForManpower, normalizeEthiopianDateString } from './db';
 import {
   ethiopianDateToDayNumber,
   getCurrentEthiopianDate,
@@ -224,3 +224,60 @@ export const summarizeCredit = (
     earlierUnknownCount
   };
 };
+
+export const canStartCredit = (
+  person: Manpower | null | undefined,
+  todayEthiopian: string,
+  refunds: Refund[] = [],
+  manpowerList: Manpower[] = [],
+  isReadOnly: boolean = false
+): boolean => {
+  if (!person || isReadOnly) return false;
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('arms_readonly_mode') === 'true') {
+      return false;
+    }
+  } catch {
+    // ignore storage errors in non-browser contexts
+  }
+
+  // Always evaluate against the SAVED record in manpowerList (never unsaved form edits)
+  const saved = (manpowerList || []).find((m) => String(m.id) === String(person.id));
+  if (!saved) return false;
+
+  const amt = Number(saved.amount);
+  if (!Number.isFinite(amt) || amt <= 0) return false;
+
+  const normEnd = normalizeEthiopianDateString(saved.endDate);
+  const normToday = normalizeEthiopianDateString(todayEthiopian);
+  if (!normEnd || !normToday) return false;
+  if (!(normEnd < normToday)) return false;
+
+  const hasOpenRefund = (refunds || []).some((r) => {
+    if (!isRefundForManpower(r, saved)) return false;
+    const normReturn = normalizeEthiopianDateString(r.returnDate) || (r.returnDate ? r.returnDate.trim() : '');
+    return !normReturn;
+  });
+  if (hasOpenRefund) return false;
+
+  const savedYM = getEthiopianYearMonth(saved.endDate) || getEthiopianYearMonth(saved.startDate);
+  const savedFirst = (saved.firstName || '').trim().toLowerCase();
+  const savedLast = (saved.lastName || '').trim().toLowerCase();
+  if (savedYM && (savedFirst || savedLast)) {
+    const hasFollowingCredit = (manpowerList || []).some((m) => {
+      if (String(m.id) === String(saved.id)) return false;
+      if (!isCreditEater(m)) return false;
+      const mFirst = (m.firstName || '').trim().toLowerCase();
+      const mLast = (m.lastName || '').trim().toLowerCase();
+      if (mFirst !== savedFirst || mLast !== savedLast) return false;
+      const mYM = getEthiopianYearMonth(m.startDate) || getEthiopianYearMonth(m.endDate);
+      if (!mYM || mYM !== savedYM) return false;
+      const mStart = normalizeEthiopianDateString(m.startDate);
+      return Boolean(mStart && mStart > normEnd);
+    });
+    if (hasFollowingCredit) return false;
+  }
+
+  return true;
+};
+

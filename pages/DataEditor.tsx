@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { getDB, addItem, addItems, removeItemsByIds, deleteItem, updateItem, updateItems, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth, canContinueOnCredit, evaluateBulkContinueCandidates } from '../services/db';
-import { isCreditEater, isCreditCancelled, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
+import { getDB, addItem, deleteItem, updateItem, updateItems, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
+import { isCreditEater, isCreditCancelled, canStartCredit, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
 import { buildRecordSearchText, matchesSearchTerms, normalizeSearchText, parseSearchInput } from '../services/searchText';
 import { AppData, Command, COMMITTEE_ROLES, Manpower, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
@@ -15,8 +15,7 @@ import CustomSelect from '../components/CustomSelect';
 import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankSelect';
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
 import ManpowerBulkEditSheet, { BulkApplyPayload, formatSignedBirrDiff } from '../components/ManpowerBulkEditSheet';
-import ContinueOnCreditDialog, { ContinueCreditPayload } from '../components/ContinueOnCreditDialog';
-import BulkContinueCreditSheet, { BulkContinueApplyPayload } from '../components/BulkContinueCreditSheet';
+import { StartCreditSection, ContinueCreditPayload, validateContinueCreditDates } from '../components/ContinueOnCreditDialog';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
 import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, addDaysToEthiopianDate, formatEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
@@ -35,10 +34,7 @@ const DataEditor: React.FC = () => {
     entries: { id: string; appliedFields: Record<string, any>; restoreFields: Partial<Manpower> }[];
   } | null>(null);
   const [bulkNotice, setBulkNotice] = useState('');
-  const [continueCreditMember, setContinueCreditMember] = useState<Manpower | null>(null);
   const [continueCreditUndoState, setContinueCreditUndoState] = useState<{ id: string; name: string } | null>(null);
-  const [isBulkCreditSheetOpen, setIsBulkCreditSheetOpen] = useState(false);
-  const [bulkCreditUndoState, setBulkCreditUndoState] = useState<{ ids: string[]; count: number } | null>(null);
   const [msg, setMsg] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
@@ -542,13 +538,10 @@ const DataEditor: React.FC = () => {
       });
 
   const canShowBulkEdit = activeCollection === 'manpower' && !isReadOnly && filteredItems.length >= 2;
-  const bulkCreditEligibleCount = canShowBulkEdit
-    ? evaluateBulkContinueCandidates(
-        filteredItems as Manpower[],
-        data?.manpower || [],
-        'month_end'
-      ).filter((c) => c.eligible).length
-    : 0;
+  const editingSavedMember =
+    editingId && activeCollection === 'manpower'
+      ? (data.manpower || []).find((m) => String(m.id) === String(editingId)) || null
+      : null;
 
   const normalizeFieldForCompare = (key: string, val: any): any => {
     if (key === 'creditCancelledAt' || key === 'creditCancelNote') {
@@ -758,32 +751,38 @@ const DataEditor: React.FC = () => {
   const handleConfirmContinueCredit = (payload: ContinueCreditPayload) => {
     if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') return;
     const latestDb = getDB();
-    const existingIds = new Set((latestDb.manpower || []).map((m) => String(m.id)));
+    const allManpower = latestDb.manpower || [];
+    const savedSource = allManpower.find((m) => String(m.id) === String(payload.source.id));
+    if (!savedSource) return;
+    if (!canStartCredit(savedSource, todayEth, latestDb.refunds || [], allManpower, isReadOnly)) return;
+    if (validateContinueCreditDates(savedSource, payload.startDate, payload.endDate, allManpower, t) !== '') return;
+
+    const existingIds = new Set(allManpower.map((m) => String(m.id)));
     let newId = '';
     do {
       newId = Math.random().toString(36).substr(2, 9);
     } while (!newId || existingIds.has(newId));
 
-    const { source, startDate, endDate } = payload;
+    const normStart = normalizeEthiopianDateString(payload.startDate) || payload.startDate;
+    const normEnd = normalizeEthiopianDateString(payload.endDate) || payload.endDate;
     const newRecord: Manpower = {
       id: newId,
-      firstName: source.firstName,
-      lastName: source.lastName,
-      rank: source.rank,
-      command: source.command,
-      type: source.type,
-      description: source.description,
+      firstName: savedSource.firstName,
+      lastName: savedSource.lastName,
+      rank: savedSource.rank,
+      command: savedSource.command,
+      type: savedSource.type,
+      description: savedSource.description,
       amount: 0,
-      startDate,
-      endDate,
+      startDate: normStart,
+      endDate: normEnd,
       savedAsNew: true
     };
 
     addItem('manpower', newRecord);
-    setContinueCreditMember(null);
     setBulkUndoState(null);
     setBulkNotice('');
-    const fullName = `${source.firstName || ''} ${source.lastName || ''}`.trim();
+    const fullName = `${savedSource.firstName || ''} ${savedSource.lastName || ''}`.trim();
     setContinueCreditUndoState({ id: newId, name: fullName });
     refreshData();
   };
@@ -807,129 +806,6 @@ const DataEditor: React.FC = () => {
       setBulkNotice(t('de_continueCreditUndoBlocked'));
       setTimeout(() => setBulkNotice(''), 5000);
     }
-  };
-
-  const executeBulkContinueCredit = (payload: BulkContinueApplyPayload) => {
-    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') return;
-    const latestDb = getDB();
-    const allManpower = latestDb.manpower || [];
-    const selectedSet = new Set(payload.selectedSourceIds.map((id) => String(id)));
-    const sourceRecords = allManpower.filter((m) => selectedSet.has(String(m.id)));
-
-    // Re-check eligibility, overlap against getDB().manpower, and batch-level per-person deduplication
-    const evaluated = evaluateBulkContinueCandidates(
-      sourceRecords,
-      allManpower,
-      payload.endDateMode,
-      payload.customEndDay,
-      selectedSet
-    );
-
-    const existingIds = new Set(allManpower.map((m) => String(m.id)));
-    const chosenPersonMonthKeys = new Set<string>();
-    const newRecords: Manpower[] = [];
-
-    for (let i = 0; i < evaluated.length; i++) {
-      const c = evaluated[i];
-      if (!c.eligible) continue;
-      if (chosenPersonMonthKeys.has(c.personMonthKey)) continue;
-      chosenPersonMonthKeys.add(c.personMonthKey);
-
-      let newId = '';
-      do {
-        newId = Math.random().toString(36).substr(2, 9);
-      } while (!newId || existingIds.has(newId));
-      existingIds.add(newId);
-
-      const src = c.source;
-      newRecords.push({
-        id: newId,
-        firstName: src.firstName,
-        lastName: src.lastName,
-        rank: src.rank,
-        command: src.command,
-        type: src.type,
-        description: src.description,
-        amount: 0,
-        startDate: c.newStartDate,
-        endDate: c.newEndDate,
-        savedAsNew: true
-      });
-    }
-
-    setIsBulkCreditSheetOpen(false);
-    if (newRecords.length === 0) return;
-
-    const addedIds = addItems('manpower', newRecords);
-    setBulkUndoState(null);
-    setContinueCreditUndoState(null);
-    setBulkNotice('');
-    setBulkCreditUndoState({ ids: addedIds, count: addedIds.length });
-    refreshData();
-  };
-
-  const handleBulkCreditRequestApply = (
-    payload: BulkContinueApplyPayload,
-    eligibleCount: number,
-    selectedCount: number
-  ) => {
-    setConfirmDialog({
-      isOpen: true,
-      title: t('de_bulkCreditConfirmTitle'),
-      message: (
-        <div className="space-y-2 text-sm">
-          <p>{t('de_bulkCreditConfirmBody').replace('{m}', String(selectedCount))}</p>
-          {!hasActiveSearch && (
-            <p className="text-xs font-semibold text-amber-300 bg-amber-950/50 border border-amber-500/40 rounded-lg px-2.5 py-2 leading-snug">
-              {t('de_bulkCreditNoFilterWarning').replace('{n}', String(eligibleCount))}
-            </p>
-          )}
-        </div>
-      ),
-      isDanger: false,
-      onConfirm: () => {
-        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-        executeBulkContinueCredit(payload);
-      }
-    });
-  };
-
-  const handleBulkCreditUndo = () => {
-    if (!bulkCreditUndoState) return;
-    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') {
-      setBulkCreditUndoState(null);
-      return;
-    }
-    const latestDb = getDB();
-    const byId = new Map<string, Manpower>(
-      (latestDb.manpower || []).map((m): [string, Manpower] => [String(m.id), m])
-    );
-    const removableIds: string[] = [];
-    let skippedCount = 0;
-
-    for (let i = 0; i < bulkCreditUndoState.ids.length; i++) {
-      const id = String(bulkCreditUndoState.ids[i]);
-      const rec = byId.get(id);
-      if (rec && Number.isFinite(Number(rec.amount)) && Number(rec.amount) === 0) {
-        removableIds.push(id);
-      } else {
-        skippedCount += 1;
-      }
-    }
-
-    if (removableIds.length > 0) {
-      removeItemsByIds('manpower', removableIds);
-      refreshData();
-    }
-
-    setBulkCreditUndoState(null);
-    if (skippedCount > 0) {
-      const skipMsg = t('de_bulkCreditUndoSkipped').replace('{k}', String(skippedCount));
-      setBulkNotice(removableIds.length > 0 ? `${t('de_bulkUndoneToast')} — ${skipMsg}` : skipMsg);
-    } else {
-      setBulkNotice(t('de_bulkUndoneToast'));
-    }
-    setTimeout(() => setBulkNotice(''), 5000);
   };
 
   const manpowerIssues = activeCollection === 'manpower'
@@ -1543,23 +1419,6 @@ const DataEditor: React.FC = () => {
         onRequestApply={handleBulkRequestApply}
       />
 
-      <ContinueOnCreditDialog
-        isOpen={Boolean(continueCreditMember)}
-        source={continueCreditMember}
-        data={data}
-        onClose={() => setContinueCreditMember(null)}
-        onConfirm={handleConfirmContinueCredit}
-      />
-
-      <BulkContinueCreditSheet
-        isOpen={isBulkCreditSheetOpen}
-        filteredRecords={filteredItems as Manpower[]}
-        allManpower={data?.manpower || []}
-        hasActiveSearch={hasActiveSearch}
-        onClose={() => setIsBulkCreditSheetOpen(false)}
-        onRequestApply={handleBulkCreditRequestApply}
-      />
-
       {bulkUndoState && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-gold-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
@@ -1621,34 +1480,7 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {!bulkUndoState && !continueCreditUndoState && bulkCreditUndoState && (
-        <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
-          <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
-              {t('de_bulkCreditToast').replace('{m}', String(bulkCreditUndoState.count))}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleBulkCreditUndo}
-                className="min-h-[40px] px-4 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition whitespace-nowrap"
-              >
-                {t('de_bulkUndoBtn')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setBulkCreditUndoState(null)}
-                aria-label={t('close')}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!bulkUndoState && !continueCreditUndoState && !bulkCreditUndoState && bulkNotice && (
+      {!bulkUndoState && !continueCreditUndoState && bulkNotice && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-emerald-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1756,23 +1588,14 @@ const DataEditor: React.FC = () => {
                                </span>
                            )}
                            {canShowBulkEdit && (
-                               <>
-                                 <button
-                                   type="button"
-                                   onClick={() => setIsBulkSheetOpen(true)}
-                                   className="min-h-[40px] px-3 py-1.5 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold border border-gold-400 shadow transition whitespace-nowrap inline-flex items-center gap-1.5"
-                                 >
-                                   <Edit size={14} className="shrink-0" />
-                                   <span>{t('de_bulkEditBtn').replace('{n}', String(filteredItems.length))}</span>
-                                 </button>
-                                 <button
-                                   type="button"
-                                   onClick={() => setIsBulkCreditSheetOpen(true)}
-                                   className="min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/75 text-amber-200 text-xs font-bold border border-amber-500/50 shadow transition whitespace-nowrap inline-flex items-center gap-1.5"
-                                 >
-                                   <span>{t('de_bulkCreditBtn').replace('{n}', String(bulkCreditEligibleCount))}</span>
-                                 </button>
-                               </>
+                               <button
+                                 type="button"
+                                 onClick={() => setIsBulkSheetOpen(true)}
+                                 className="min-h-[40px] px-3 py-1.5 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold border border-gold-400 shadow transition whitespace-nowrap inline-flex items-center gap-1.5"
+                               >
+                                 <Edit size={14} className="shrink-0" />
+                                 <span>{t('de_bulkEditBtn').replace('{n}', String(filteredItems.length))}</span>
+                               </button>
                            )}
                        </h2>
                   </div>
@@ -2109,18 +1932,6 @@ const DataEditor: React.FC = () => {
                                        </div>
                                    </div>
                                )}
-
-                               {activeCollection === 'manpower' && canContinueOnCredit(mp, isReadOnly) && (
-                                   <div className="mt-2 pt-3 border-t border-white/10">
-                                       <button
-                                           type="button"
-                                           onClick={() => setContinueCreditMember(mp)}
-                                           className="min-h-[40px] w-full px-3 py-2 rounded-lg bg-amber-950/40 hover:bg-amber-900/55 text-amber-200 border border-amber-500/45 text-xs font-bold transition leading-snug"
-                                       >
-                                           {t('de_continueCreditBtn')}
-                                       </button>
-                                   </div>
-                               )}
                            </div>
                            );
                        })}
@@ -2132,14 +1943,14 @@ const DataEditor: React.FC = () => {
       {editingId && (
           <div className="fixed inset-0 z-[150] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
                <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[85vh] flex flex-col overflow-hidden arms-modal-panel">
-                   <div className="p-4 sm:p-5 border-b border-gray-700 flex justify-between items-center bg-military-800 rounded-t-xl shrink-0">
-                       <h3 className="text-white font-bold text-lg flex items-center gap-2"><Edit size={20} className="text-blue-500 shrink-0"/> {t('editRecord')}</h3>
-                       <button onClick={() => { setEditingId(null); setEditForm({}); }} className="text-gray-400 hover:text-white shrink-0"><X size={24}/></button>
+                   <div className="p-4 sm:p-5 border-b border-gray-700 flex justify-between items-center bg-military-800 rounded-t-xl shrink-0 gap-2">
+                       <h3 className="text-white font-bold text-lg flex items-center gap-2 min-w-0 break-words"><Edit size={20} className="text-blue-500 shrink-0"/> {t('editRecord')}</h3>
+                       <button type="button" onClick={() => { setEditingId(null); setEditForm({}); }} aria-label={t('close')} className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 shrink-0 transition"><X size={24}/></button>
                    </div>
                    
                    <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4 custom-scrollbar bg-slate-900">
                        <div className="bg-blue-900/20 border border-blue-500/30 p-3 rounded text-blue-300 text-xs flex gap-2 items-center mb-4">
-                           <AlertTriangle size={16}/> {t('dbEditCaution')}
+                           <AlertTriangle size={16} className="shrink-0"/> <span className="break-words min-w-0">{t('dbEditCaution')}</span>
                        </div>
 
                        {Object.keys(editForm)
@@ -2152,18 +1963,29 @@ const DataEditor: React.FC = () => {
                                {renderEditControl(key)}
                            </div>
                        ))}
+
+                       {activeCollection === 'manpower' &&
+                           editingSavedMember &&
+                           canStartCredit(editingSavedMember, todayEth, data.refunds || [], data.manpower || [], isReadOnly) && (
+                               <StartCreditSection
+                                   source={editingSavedMember}
+                                   data={data}
+                                   todayEthiopian={todayEth}
+                                   onStartCredit={handleConfirmContinueCredit}
+                               />
+                           )}
                    </div>
 
                    <div className="px-4 py-2.5 border-t border-gray-700 bg-military-800 rounded-b-xl space-y-2 shrink-0">
                        {editError && (
                            <div className="bg-red-950/70 border border-red-500/60 text-red-200 px-3 py-2 rounded text-xs font-bold flex items-center gap-2">
                                <AlertTriangle size={16} className="text-red-400 shrink-0" />
-                               <span>{editError}</span>
+                               <span className="break-words min-w-0">{editError}</span>
                            </div>
                        )}
-                       <div className="flex items-center justify-end gap-2">
-                           <button type="button" onClick={() => { setEditingId(null); setEditForm({}); setEditError(''); }} className="px-3 py-2 text-sm text-gray-300 hover:text-white bg-slate-900/60 hover:bg-white/10 border border-gray-600 rounded font-bold whitespace-nowrap transition">{t('cancel')}</button>
-                           <button type="button" onClick={handleSave} className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 text-sm rounded shadow-lg transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                       <div className="flex flex-wrap items-center justify-end gap-2">
+                           <button type="button" onClick={() => { setEditingId(null); setEditForm({}); setEditError(''); }} className="min-h-[40px] px-3 py-2 text-sm text-gray-300 hover:text-white bg-slate-900/60 hover:bg-white/10 border border-gray-600 rounded font-bold whitespace-nowrap transition">{t('cancel')}</button>
+                           <button type="button" onClick={handleSave} className="min-h-[40px] bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 text-sm rounded shadow-lg transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
                                <Save size={16} className="shrink-0"/> {t('saveChanges')}
                            </button>
                        </div>
