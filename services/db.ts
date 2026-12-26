@@ -1179,6 +1179,107 @@ export const updateItem = <T>(collection: keyof AppData, id: string, updatedFiel
   }
 };
 
+export const updateItems = <T>(
+  collection: keyof AppData,
+  changes: { id: string; fields: Partial<T> }[]
+): string[] => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') return [];
+  if (!Array.isArray(changes) || changes.length === 0) return [];
+
+  const db = getDB();
+  const list = db[collection] as any[];
+  if (!Array.isArray(list) || list.length === 0) return [];
+
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < list.length; i++) {
+    indexById.set(String(list[i].id), i);
+  }
+
+  const changedIds: string[] = [];
+  const changedRefundIndexes: number[] = [];
+
+  for (let c = 0; c < changes.length; c++) {
+    const change = changes[c];
+    const index = indexById.get(String(change.id));
+    if (index === undefined) continue;
+
+    const updated = { ...list[index], ...change.fields };
+
+    if (collection === 'refunds') {
+      if (!updated.returnDate || String(updated.returnDate).trim() === '') {
+        delete updated.returnDate;
+      }
+      if (!updated.originalEndDate || String(updated.originalEndDate).trim() === '') {
+        delete updated.originalEndDate;
+      }
+    }
+    if (collection === 'committeeMembers') {
+      if (!updated.endDate || String(updated.endDate).trim() === '') delete updated.endDate;
+      if (!updated.department || String(updated.department).trim() === '') delete updated.department;
+      if (!updated.description || String(updated.description).trim() === '') delete updated.description;
+      if (updated.termType === 'permanent') {
+        delete updated.termMonths;
+        delete updated.endDate;
+      }
+    }
+    if (collection === 'manpower') {
+      if (!updated.creditCancelledAt || String(updated.creditCancelledAt).trim() === '') {
+        delete updated.creditCancelledAt;
+      }
+      if (!updated.creditCancelNote || String(updated.creditCancelNote).trim() === '') {
+        delete updated.creditCancelNote;
+      }
+    }
+
+    list[index] = updated;
+    changedIds.push(String(change.id));
+
+    if (collection === 'refunds') {
+      changedRefundIndexes.push(index);
+    }
+  }
+
+  if (changedIds.length === 0) return [];
+
+  if (collection === 'committeeMembers') {
+    saveCommitteeMembers(list as CommitteeMember[]);
+    return changedIds;
+  }
+
+  if (collection === 'refunds') {
+    for (let r = 0; r < changedRefundIndexes.length; r++) {
+      const savedRefund: Refund = list[changedRefundIndexes[r]];
+      const manpowerIndex = db.manpower.findIndex((m) => isRefundForManpower(savedRefund, m));
+      if (manpowerIndex !== -1) {
+        const member = db.manpower[manpowerIndex];
+        const hasReturnDate = Boolean(savedRefund.returnDate && savedRefund.returnDate.trim() !== '');
+        if (!hasReturnDate && !savedRefund.originalEndDate) {
+          const priorOriginal = (db.refunds || [])
+            .filter((ref) => ref.id !== savedRefund.id && isRefundForManpower(ref, member))
+            .map((ref) => ref.originalEndDate)
+            .find((d) => d && d.trim() !== '');
+          savedRefund.originalEndDate = priorOriginal || member.endDate;
+        }
+        let fallbackRestore = savedRefund.originalEndDate;
+        const normMemberEnd = normalizeEthiopianDateString(member.endDate) || member.endDate;
+        const normStop = normalizeEthiopianDateString(savedRefund.stopDate) || savedRefund.stopDate;
+        if (hasReturnDate && !fallbackRestore && normMemberEnd <= normStop) {
+          const restoreYM = getEthiopianYearMonth(member.startDate) || getEthiopianYearMonth(savedRefund.stopDate);
+          if (restoreYM) {
+            const [rY, rM] = restoreYM.split('-');
+            const days = getDaysInEthiopianMonth(rY, rM);
+            fallbackRestore = `${rY}-${rM}-${days.toString().padStart(2, '0')}`;
+          }
+        }
+        syncManpowerEndDateFromRefunds(db, manpowerIndex, fallbackRestore);
+      }
+    }
+  }
+
+  saveDB(db);
+  return changedIds;
+};
+
 export const deleteItem = (collection: keyof AppData, id: string) => {
   if (localStorage.getItem('arms_readonly_mode') === 'true') return;
   const db = getDB();

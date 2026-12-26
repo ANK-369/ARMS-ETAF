@@ -2570,7 +2570,66 @@ export const dictionary: Translations = {
   pi_axisExtraTop: { en: "Extra cost ↑", am: "ተጨማሪ ወጪ ↑" },
   pi_axisGainBottom: { en: "Gain ↓", am: "ትርፍ ↓" },
   pi_qtyLabel: { en: "Qty", am: "ብዛት" },
-  pi_priceLabel: { en: "Price", am: "ዋጋ" }
+  pi_priceLabel: { en: "Price", am: "ዋጋ" },
+  de_paidLabel: { en: "Paid", am: "የተከፈለ" },
+  de_searchHint: {
+    en: "Press space twice, Enter, or tap + to add a filter.",
+    am: "ማጣሪያ ለመጨመር ሁለት ጊዜ space ይጫኑ፣ ወይም Enter ወይም + ይንኩ።"
+  },
+  de_clearAllFilters: { en: "Clear all", am: "ሁሉንም አጽዳ" },
+  de_addFilter: { en: "Add filter", am: "ማጣሪያ ጨምር" },
+  de_removeFilter: { en: "Remove filter", am: "ማጣሪያ አስወግድ" },
+  de_bulkEditBtn: { en: "Edit all ({n})", am: "ሁሉንም አስተካክል ({n})" },
+  de_bulkTitle: { en: "Bulk Edit Manpower", am: "የሰው ኃይል በአንድ ጊዜ ማስተካከያ" },
+  de_bulkSafetyLine: {
+    en: "Changes apply only to the filtered records. Before using 'Add', confirm the filter contains only the right people.",
+    am: "ለውጡ በተጣሩት መዝገቦች ላይ ብቻ ይተገበራል። 'ጨምር' የሚለውን ከመጠቀምዎ በፊት ማጣሪያው ትክክለኛዎቹን ሰዎች ብቻ እንደያዘ ያረጋግጡ።"
+  },
+  de_bulkEndDateLabel: { en: "End Date", am: "የማብቂያ ቀን" },
+  de_bulkAmountLabel: { en: "Amount (Birr)", am: "መጠን (ብር)" },
+  de_bulkNoChange: { en: "No change", am: "ምንም አይቀየር" },
+  de_bulkSetEndDay: { en: "Set end date to day...", am: "ማብቂያ ቀን ወደ ቀን ... አድርግ" },
+  de_bulkExtendEndDays: { en: "Extend end date by ... days", am: "ማብቂያ ቀንን ... ቀን ጨምር" },
+  de_bulkSetAmount: { en: "Set amount to ...", am: "መጠኑን ... አድርግ" },
+  de_bulkAddAmount: { en: "Add ... Birr", am: "... ብር ጨምር" },
+  de_bulkDayPlaceholder: { en: "Day (e.g. 30)", am: "ቀን (ለምሳሌ 30)" },
+  de_bulkDaysPlaceholder: { en: "Days to add (e.g. 15)", am: "የሚጨመሩ ቀናት (ለምሳሌ 15)" },
+  de_bulkBirrPlaceholder: { en: "Amount in Birr (e.g. 1500)", am: "ብር (ለምሳሌ 1500)" },
+  de_bulkSelectAll: { en: "Select all", am: "ሁሉንም ምረጥ" },
+  de_bulkSelectNone: { en: "Select none", am: "ምንም አትምረጥ" },
+  de_bulkWillChange: { en: "{m} records will change", am: "{m} መዝገቦች ይቀየራሉ" },
+  de_bulkTotalSummary: {
+    en: "Total: {old} Birr → {new} Birr ({diff} Birr)",
+    am: "ጠቅላላ: {old} ብር → {new} ብር ({diff} ብር)"
+  },
+  de_bulkExceedsMonthEnd: { en: "Exceeds the end of the month", am: "ከወሩ ማብቂያ ይበልጣል" },
+  de_bulkEndBeforeStart: { en: "End date cannot be before start date", am: "ማብቂያ ቀን ከመነሻ ቀን በፊት ሊሆን አይችልም" },
+  de_bulkInvalidDate: { en: "Invalid date", am: "ትክክለኛ ያልሆነ ቀን" },
+  de_bulkCrossMonth: { en: "Dates must stay in the same month", am: "ቀናቱ በተመሳሳይ ወር መሆን አለባቸው" },
+  de_bulkDaysInvalid: { en: "Enter a whole number of days (0 or more)", am: "ትክክለኛ የቀን ብዛት ያስገቡ (0 ወይም በላይ)" },
+  de_bulkDayInvalid: { en: "Enter a valid day number (1 or more)", am: "ትክክለኛ ቀን ያስገቡ (1 ወይም በላይ)" },
+  de_bulkAmountInvalid: { en: "Amount must be greater than 0", am: "መጠኑ ከ 0 መብለጥ አለበት" },
+  de_bulkApplyBtn: { en: "Apply change ({m})", am: "ለውጡን ተግብር ({m})" },
+  de_bulkConfirmTitle: { en: "Confirm Bulk Edit", am: "የጅምላ ማስተካከያ አረጋግጥ" },
+  de_bulkConfirmMessage: {
+    en: "{m} records will be changed. Do you want to continue?",
+    am: "{m} መዝገቦች ይቀየራሉ። መቀጠል ይፈልጋሉ?"
+  },
+  de_bulkNoFilterWarning: {
+    en: "No filter is active; this change will apply to all {n} records in this month.",
+    am: "ምንም ማጣሪያ የለም፤ ለውጡ የዚህ ወር ሁሉም {n} መዝገቦች ላይ ይተገበራል።"
+  },
+  de_bulkUpdatedToast: { en: "{m} records updated", am: "{m} መዝገቦች ተቀይረዋል" },
+  de_bulkUndoBtn: { en: "Undo", am: "ተመለስ" },
+  de_bulkUndoneToast: { en: "Restored", am: "ተመልሷል" },
+  de_bulkUndoSkippedNote: {
+    en: "{k} records were not restored because they were edited elsewhere after the change.",
+    am: "{k} መዝገቦች ከተቀየሩ በኋላ በሌላ ስለተስተካከሉ አልተመለሱም።"
+  },
+  de_bulkStaleExcludedNote: {
+    en: "{k} records were skipped because they changed before applying.",
+    am: "{k} መዝገቦች ከመተግበሩ በፊት ስለተቀየሩ ተዘለዋል።"
+  }
 };
 
 type LanguageContextType = {

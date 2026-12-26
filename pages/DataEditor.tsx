@@ -1,18 +1,20 @@
 
-import React, { useState, useEffect } from 'react';
-import { getDB, deleteItem, updateItem, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
+import React, { useState, useEffect, useMemo } from 'react';
+import { getDB, deleteItem, updateItem, updateItems, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
 import { isCreditEater, isCreditCancelled, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
+import { buildRecordSearchText, matchesSearchTerms, normalizeSearchText, parseSearchInput } from '../services/searchText';
 import { AppData, Command, COMMITTEE_ROLES, Manpower, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
     Trash2, Edit, Save, X, Search, CheckCircle, Users, TrendingUp, Gift, 
     ArrowRightLeft, ShoppingCart, RotateCcw, Package, ShoppingBag, Book, 
     Database, Filter, ChevronRight, ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Archive, Code,
-    FileText, AlertTriangle, Info, ShieldAlert, Check
+    FileText, AlertTriangle, Info, ShieldAlert, Check, Plus
 } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
 import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankSelect';
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
+import ManpowerBulkEditSheet, { BulkApplyPayload, formatSignedBirrDiff } from '../components/ManpowerBulkEditSheet';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
 import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, addDaysToEthiopianDate, formatEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
@@ -21,6 +23,16 @@ const DataEditor: React.FC = () => {
   const [data, setData] = useState<AppData | null>(null);
   const [activeCollection, setActiveCollection] = useState<keyof AppData>('manpower');
   const [query, setQuery] = useState('');
+  const [searchChips, setSearchChips] = useState<string[]>([]);
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isReadOnly, setIsReadOnly] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
+  const [isBulkSheetOpen, setIsBulkSheetOpen] = useState(false);
+  const [bulkUndoState, setBulkUndoState] = useState<{
+    count: number;
+    staleExcluded: number;
+    entries: { id: string; appliedFields: Record<string, any>; restoreFields: Partial<Manpower> }[];
+  } | null>(null);
+  const [bulkNotice, setBulkNotice] = useState('');
   const [msg, setMsg] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
@@ -70,8 +82,13 @@ const DataEditor: React.FC = () => {
 
   useEffect(() => {
     const handleDataRefreshed = () => refreshData();
+    const handleReadOnlyUpdate = () => setIsReadOnly(localStorage.getItem('arms_readonly_mode') === 'true');
     window.addEventListener('arms_data_refreshed', handleDataRefreshed);
-    return () => window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
+    window.addEventListener('arms_readonly_update', handleReadOnlyUpdate);
+    return () => {
+      window.removeEventListener('arms_data_refreshed', handleDataRefreshed);
+      window.removeEventListener('arms_readonly_update', handleReadOnlyUpdate);
+    };
   }, []);
 
   useEffect(() => {
@@ -85,6 +102,28 @@ const DataEditor: React.FC = () => {
       }
     }
   }, [data, selectedYear, selectedMonth, manpowerCreditFilter]);
+
+  useEffect(() => {
+    setSearchChips([]);
+    setQuery('');
+    setIsBulkSheetOpen(false);
+    setBulkUndoState(null);
+    setBulkNotice('');
+  }, [activeCollection]);
+
+  const searchTextMap = useMemo(() => {
+    const map = new Map<any, string>();
+    if (!data) return map;
+    const records = (data[activeCollection] as any[]) || [];
+    const manpowerById = activeCollection === 'refunds'
+      ? new Map<string, Manpower>((data.manpower || []).map((m): [string, Manpower] => [m.id, m]))
+      : undefined;
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      map.set(rec, buildRecordSearchText(rec, activeCollection, manpowerById ? { manpowerById } : undefined));
+    }
+    return map;
+  }, [data, activeCollection]);
 
   if (!data) return <div className="flex h-full items-center justify-center text-gold-500 animate-pulse">{t('loadingDatabase')}</div>;
 
@@ -436,9 +475,215 @@ const DataEditor: React.FC = () => {
     return items;
   })();
 
-  const filteredItems = manpowerBaseList.filter(item =>
-    JSON.stringify(item).toLowerCase().includes(query.toLowerCase())
-  );
+  const handleSearchChange = (rawValue: string) => {
+    const parsed = parseSearchInput(rawValue);
+    if (parsed.committed.length > 0) {
+      setSearchChips((prev) => [...prev, ...parsed.committed]);
+      setQuery(parsed.active);
+    } else {
+      setQuery(rawValue);
+    }
+  };
+
+  const commitActiveSearchTerm = () => {
+    const parsed = parseSearchInput(query);
+    const toCommit = [...parsed.committed];
+    const remaining = parsed.active.trim();
+    if (remaining) toCommit.push(remaining);
+    if (toCommit.length > 0) {
+      setSearchChips((prev) => [...prev, ...toCommit]);
+      setQuery('');
+    }
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitActiveSearchTerm();
+    } else if (e.key === 'Backspace' && query === '' && searchChips.length > 0) {
+      e.preventDefault();
+      setSearchChips((prev) => prev.slice(0, -1));
+    }
+  };
+
+  const removeSearchChip = (index: number) => {
+    setSearchChips((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const clearAllSearch = () => {
+    setSearchChips([]);
+    setQuery('');
+  };
+
+  const activeNormalizedTerms = (() => {
+    const parsedLive = parseSearchInput(query);
+    const allRawTerms = [...searchChips, ...parsedLive.committed, parsedLive.active];
+    const normalized: string[] = [];
+    for (let i = 0; i < allRawTerms.length; i++) {
+      const nt = normalizeSearchText(allRawTerms[i]);
+      if (nt) normalized.push(nt);
+    }
+    return normalized;
+  })();
+
+  const hasActiveSearch = searchChips.length > 0 || query.trim() !== '';
+
+  const filteredItems = activeNormalizedTerms.length === 0
+    ? manpowerBaseList
+    : manpowerBaseList.filter((item) => {
+        const text = searchTextMap.get(item) ?? '';
+        return matchesSearchTerms(text, activeNormalizedTerms);
+      });
+
+  const canShowBulkEdit = activeCollection === 'manpower' && !isReadOnly && filteredItems.length >= 2;
+
+  const normalizeFieldForCompare = (key: string, val: any): any => {
+    if (key === 'creditCancelledAt' || key === 'creditCancelNote') {
+      return val === undefined || val === null ? '' : String(val);
+    }
+    if (key === 'amount') {
+      if (val === undefined || val === null || val === '') return undefined;
+      return Number(val);
+    }
+    if (key === 'endDate') {
+      return val === undefined || val === null ? '' : String(val);
+    }
+    return val;
+  };
+
+  const executeBulkApply = (payload: BulkApplyPayload) => {
+    setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+    const freshDb = getDB();
+    const freshById = new Map<string, Manpower>((freshDb.manpower || []).map((m): [string, Manpower] => [String(m.id), m]));
+
+    let staleCount = 0;
+    const changes: { id: string; fields: Partial<Manpower> }[] = [];
+    const undoEntries: { id: string; appliedFields: Record<string, any>; restoreFields: Partial<Manpower> }[] = [];
+
+    for (let i = 0; i < payload.rows.length; i++) {
+      const row = payload.rows[i];
+      const current = freshById.get(String(row.record.id));
+      if (!current) {
+        staleCount++;
+        continue;
+      }
+
+      const snapshotMatch =
+        normalizeFieldForCompare('endDate', current.endDate) === normalizeFieldForCompare('endDate', row.snapshot.endDate) &&
+        normalizeFieldForCompare('amount', current.amount) === normalizeFieldForCompare('amount', row.snapshot.amount) &&
+        normalizeFieldForCompare('creditCancelledAt', current.creditCancelledAt) === normalizeFieldForCompare('creditCancelledAt', row.snapshot.creditCancelledAt) &&
+        normalizeFieldForCompare('creditCancelNote', current.creditCancelNote) === normalizeFieldForCompare('creditCancelNote', row.snapshot.creditCancelNote);
+
+      if (!snapshotMatch) {
+        staleCount++;
+        continue;
+      }
+
+      if (Object.keys(row.fieldsToApply).length === 0) continue;
+
+      changes.push({ id: row.record.id, fields: row.fieldsToApply });
+      undoEntries.push({
+        id: row.record.id,
+        appliedFields: { ...row.fieldsToApply },
+        restoreFields: { ...row.restoreFields }
+      });
+    }
+
+    const changedIds = changes.length > 0 ? updateItems<Manpower>('manpower', changes) : [];
+    const changedIdSet = new Set(changedIds);
+    const appliedUndoEntries = undoEntries.filter((e) => changedIdSet.has(String(e.id)));
+
+    setIsBulkSheetOpen(false);
+    refreshData();
+
+    if (appliedUndoEntries.length > 0) {
+      setBulkNotice('');
+      setBulkUndoState({
+        count: appliedUndoEntries.length,
+        staleExcluded: staleCount,
+        entries: appliedUndoEntries
+      });
+    } else if (staleCount > 0) {
+      setBulkUndoState(null);
+      setBulkNotice(t('de_bulkStaleExcludedNote').replace('{k}', String(staleCount)));
+    }
+  };
+
+  const handleBulkRequestApply = (payload: BulkApplyPayload) => {
+    const m = payload.rows.length;
+    const formatMoney = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const summaryText = t('de_bulkTotalSummary')
+      .replace('{old}', formatMoney(payload.oldTotal))
+      .replace('{new}', formatMoney(payload.newTotal))
+      .replace('{diff}', formatSignedBirrDiff(payload.diff));
+
+    setConfirmDialog({
+      isOpen: true,
+      title: t('de_bulkConfirmTitle'),
+      isDanger: false,
+      confirmText: t('confirm'),
+      onConfirm: () => executeBulkApply(payload),
+      message: (
+        <div className="space-y-3">
+          <p className="text-sm text-white font-semibold leading-relaxed">
+            {t('de_bulkConfirmMessage').replace('{m}', String(m))}
+          </p>
+          <p className="text-xs sm:text-sm font-mono text-gold-300 bg-black/30 border border-gold-500/30 rounded-lg px-3 py-2 leading-relaxed break-words">
+            {summaryText}
+          </p>
+          {!hasActiveSearch && (
+            <div className="flex items-start gap-2 text-xs font-semibold text-amber-200 bg-amber-950/50 border border-amber-500/50 rounded-lg px-3 py-2 leading-relaxed">
+              <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+              <span>{t('de_bulkNoFilterWarning').replace('{n}', String(filteredItems.length))}</span>
+            </div>
+          )}
+        </div>
+      )
+    });
+  };
+
+  const handleBulkUndo = () => {
+    if (!bulkUndoState) return;
+    const freshDb = getDB();
+    const freshById = new Map<string, Manpower>((freshDb.manpower || []).map((m): [string, Manpower] => [String(m.id), m]));
+
+    let skippedCount = 0;
+    const restoreChanges: { id: string; fields: Partial<Manpower> }[] = [];
+
+    for (let i = 0; i < bulkUndoState.entries.length; i++) {
+      const entry = bulkUndoState.entries[i];
+      const current = freshById.get(String(entry.id));
+      if (!current) {
+        skippedCount++;
+        continue;
+      }
+
+      const appliedKeys = Object.keys(entry.appliedFields);
+      const stillMatches = appliedKeys.every((k) =>
+        normalizeFieldForCompare(k, (current as any)[k]) === normalizeFieldForCompare(k, entry.appliedFields[k])
+      );
+
+      if (!stillMatches) {
+        skippedCount++;
+        continue;
+      }
+
+      restoreChanges.push({ id: entry.id, fields: entry.restoreFields });
+    }
+
+    if (restoreChanges.length > 0) {
+      updateItems<Manpower>('manpower', restoreChanges);
+      refreshData();
+    }
+
+    setBulkUndoState(null);
+    if (skippedCount > 0) {
+      const skippedMsg = t('de_bulkUndoSkippedNote').replace('{k}', String(skippedCount));
+      setBulkNotice(restoreChanges.length > 0 ? `${t('de_bulkUndoneToast')} — ${skippedMsg}` : skippedMsg);
+    } else {
+      setBulkNotice(t('de_bulkUndoneToast'));
+    }
+  };
 
   const openConfirmPaymentModal = (member: Manpower) => {
     const rateInfo = getRateForMember(member);
@@ -836,6 +1081,144 @@ const DataEditor: React.FC = () => {
       return [...withoutDate.slice(0, 4), dateEntry];
   };
 
+  const hasNumericVal = (val: any): boolean =>
+      val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val));
+
+  const formatCardNum = (val: any): string =>
+      Math.abs(Number(val)).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+  const translateUnit = (measurement?: string): string => {
+      if (!measurement) return '';
+      const strVal = String(measurement).trim();
+      if (!strVal) return '';
+      if (strVal.toLowerCase() === 'birr') return t('birr');
+      const translated = t(strVal);
+      if (translated !== strVal) return translated;
+      return t(strVal.toLowerCase());
+  };
+
+  const getRefundManpowerLabel = (rawId: any): string | null => {
+      if (rawId === null || rawId === undefined || rawId === '') return null;
+      const targetId = String(rawId);
+      const matched = (data.manpower || []).find((m) => m.id === targetId);
+      if (!matched) return null;
+      const fullName = `${matched.firstName || ''} ${matched.lastName || ''}`.trim();
+      if (!fullName) return null;
+      const rankText = matched.rank ? formatRankDisplay(matched.rank, matched.command, t) : '';
+      return rankText && rankText !== '-' && rankText !== '' ? `${fullName} (${rankText})` : fullName;
+  };
+
+  const renderCardDetailsRow = (
+      item: any,
+      shownKeys: Set<string>,
+      isCreditMember: boolean
+  ): React.ReactNode => {
+      const birr = t('birr');
+      const tokens: React.ReactNode[] = [];
+      let tone: 'gold' | 'green' = 'gold';
+
+      const pushLabel = (key: string, label: string, value: string, emphasize = false) => {
+          tokens.push(
+              <span key={key} className="inline-flex flex-wrap items-baseline gap-x-1 leading-snug break-words min-w-0">
+                  <span className="text-gray-400 text-[10px] font-semibold">{label}:</span>
+                  <span className={`font-mono text-xs whitespace-nowrap ${emphasize ? 'font-bold text-gold-300' : 'font-semibold text-white'}`}>
+                      {value}
+                  </span>
+              </span>
+          );
+      };
+
+      const pushQty = (amount: any, measurement: any) => {
+          if (shownKeys.has('amount') || !hasNumericVal(amount)) return;
+          const unit = translateUnit(measurement);
+          const qtyText = unit ? `${formatCardNum(amount)} ${unit}` : formatCardNum(amount);
+          pushLabel('qty', t('quantity'), qtyText);
+      };
+
+      if (activeCollection === 'manpower') {
+          tone = 'gold';
+          if (!shownKeys.has('type') && item.type) {
+              tokens.push(
+                  <span
+                      key="type"
+                      className="px-2 py-0.5 rounded bg-blue-900/50 text-blue-300 border border-blue-500/40 text-[10px] font-bold leading-snug break-words"
+                  >
+                      {t(String(item.type))}
+                  </span>
+              );
+          }
+          const startStr = item.startDate ? String(item.startDate).trim() : '';
+          const endStr = item.endDate ? String(item.endDate).trim() : '';
+          if ((startStr || endStr) && !(shownKeys.has('startDate') && shownKeys.has('endDate'))) {
+              const periodText = startStr && endStr ? `${startStr} - ${endStr}` : (startStr || endStr);
+              tokens.push(
+                  <span key="period" className="font-mono text-[11px] text-gray-200 leading-snug break-words">
+                      {periodText}
+                  </span>
+              );
+          }
+          if (!isCreditMember && hasNumericVal(item.amount) && Number(item.amount) !== 0) {
+              pushLabel('paid', t('de_paidLabel'), `${formatCardNum(item.amount)} ${birr}`, true);
+          }
+      } else if (activeCollection === 'storeItems' || activeCollection === 'incomeItems') {
+          tone = activeCollection === 'incomeItems' ? 'green' : 'gold';
+          if (hasNumericVal(item.singlePrice)) {
+              pushLabel('singlePrice', t('singlePrice'), `${formatCardNum(item.singlePrice)} ${birr}`);
+          }
+          pushQty(item.amount, item.measurement);
+          if (hasNumericVal(item.amount) && hasNumericVal(item.singlePrice)) {
+              const total = Number(item.amount) * Number(item.singlePrice);
+              pushLabel('total', t('total'), `${formatCardNum(total)} ${birr}`, true);
+          }
+      } else if (activeCollection === 'expenses') {
+          tone = 'gold';
+          if (item.category === 'Market') {
+              pushQty(item.amount, item.measurement);
+              if (hasNumericVal(item.singlePrice)) {
+                  pushLabel('singlePrice', t('singlePrice'), `${formatCardNum(item.singlePrice)} ${birr}`);
+              }
+              if (hasNumericVal(item.amount) && hasNumericVal(item.singlePrice)) {
+                  const total = Number(item.amount) * Number(item.singlePrice);
+                  pushLabel('total', t('total'), `${formatCardNum(total)} ${birr}`, true);
+              }
+          } else if (item.category === 'Wage' || item.category === 'Other') {
+              if (hasNumericVal(item.amount)) {
+                  pushLabel('expense', t('expenditure'), `${formatCardNum(item.amount)} ${birr}`, true);
+              }
+          }
+      } else if (activeCollection === 'subsidies') {
+          tone = 'green';
+          if (item.type === 'Financial') {
+              if (hasNumericVal(item.amount)) {
+                  pushLabel('amount', t('amount'), `${formatCardNum(item.amount)} ${birr}`, true);
+              }
+          } else if (item.type === 'Food') {
+              pushQty(item.amount, item.measurement);
+          }
+      } else if (activeCollection === 'refunds' || activeCollection === 'transfers') {
+          tone = activeCollection === 'transfers' ? 'green' : 'gold';
+          if (hasNumericVal(item.amount)) {
+              pushLabel('amount', t('amount'), `${formatCardNum(item.amount)} ${birr}`, true);
+          }
+      } else if (activeCollection === 'storeOrders') {
+          tone = 'gold';
+          pushQty(item.amount, item.measurement);
+      }
+
+      if (tokens.length === 0) return null;
+
+      const toneClasses =
+          tone === 'green'
+              ? 'bg-emerald-950/35 border-emerald-500/35'
+              : 'bg-gold-500/10 border-gold-500/35';
+
+      return (
+          <div className={`mt-1 pt-2 px-2.5 pb-2 rounded-lg border flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 break-words whitespace-normal ${toneClasses}`}>
+              {tokens}
+          </div>
+      );
+  };
+
   return (
     <div className="flex h-full min-h-[calc(100vh-160px)] md:min-h-0 bg-slate-900 overflow-hidden relative">
       
@@ -962,6 +1345,68 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
+      <ManpowerBulkEditSheet
+        isOpen={isBulkSheetOpen}
+        records={filteredItems as Manpower[]}
+        onClose={() => setIsBulkSheetOpen(false)}
+        onRequestApply={handleBulkRequestApply}
+      />
+
+      {bulkUndoState && (
+        <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
+          <div className="bg-slate-900/95 border border-gold-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="text-sm font-bold text-gold-200 leading-snug break-words">
+                {t('de_bulkUpdatedToast').replace('{m}', String(bulkUndoState.count))}
+              </div>
+              {bulkUndoState.staleExcluded > 0 && (
+                <div className="text-xs text-amber-300 leading-snug break-words">
+                  {t('de_bulkStaleExcludedNote').replace('{k}', String(bulkUndoState.staleExcluded))}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleBulkUndo}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition whitespace-nowrap"
+              >
+                {t('de_bulkUndoBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkUndoState(null)}
+                aria-label={t('close')}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!bulkUndoState && bulkNotice && (
+        <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
+          <div className="bg-slate-900/95 border border-emerald-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <CheckCircle size={18} className="text-emerald-400 shrink-0" />
+              <span className="text-sm font-semibold text-emerald-100 leading-snug break-words">
+                {bulkNotice}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBulkNotice('')}
+              aria-label={t('close')}
+              className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {msg && (
         <div className="fixed top-10 left-1/2 transform -translate-x-1/2 z-[200] w-[90%] max-w-md animate-in slide-in-from-top-4 fade-in duration-300">
             <div className="bg-green-900/90 border-l-4 border-green-500 text-white p-4 rounded-r-lg shadow-2xl backdrop-blur-md flex items-center justify-between gap-4">
@@ -1031,37 +1476,98 @@ const DataEditor: React.FC = () => {
       </aside>
 
       <main className="flex-1 flex flex-col min-w-0 bg-slate-900">
-          <header className="bg-military-800 border-b border-military-700 p-4 flex flex-col sm:flex-row sm:items-center gap-4 z-40 shadow-md">
-              <div className="flex items-center gap-4 w-full sm:w-auto">
+          <header className="bg-military-800 border-b border-military-700 p-4 flex flex-col sm:flex-row sm:items-center gap-3 z-40 shadow-md">
+              <div className="flex items-center gap-3 w-full sm:w-auto min-w-0">
                   <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="text-gray-400 hover:text-white p-2 hover:bg-white/5 rounded-lg transition shrink-0">
                       {isSidebarOpen ? <PanelLeftClose size={20}/> : <PanelLeftOpen size={20}/>}
                   </button>
                   
-                  <div className="flex-1 sm:flex-none">
-                       <h2 className="text-white font-bold text-lg flex items-center justify-between sm:justify-start gap-2">
-                           <span>{activeCollectionLabel}</span>
-                           <span className="bg-military-900 text-gray-400 text-xs px-2 py-0.5 rounded-full border border-gray-700 ml-auto sm:ml-0">{items.length} {t('records')}</span>
-                           {query.trim() !== '' && (
-                               <span className="bg-military-900 text-gold-400 text-xs px-2 py-0.5 rounded-full border border-gold-500/40 font-medium">
+                  <div className="flex-1 min-w-0 sm:flex-none">
+                       <h2 className="text-white font-bold text-lg flex items-center flex-wrap gap-2">
+                           <span className="break-words">{activeCollectionLabel}</span>
+                           <span className="bg-military-900 text-gray-400 text-xs px-2 py-0.5 rounded-full border border-gray-700 whitespace-nowrap">
+                               {hasActiveSearch ? filteredItems.length : items.length} {t('records')}
+                           </span>
+                           {hasActiveSearch && (
+                               <span className="bg-military-900 text-gold-400 text-xs px-2 py-0.5 rounded-full border border-gold-500/40 font-medium whitespace-nowrap">
                                    {filteredItems.length} {t('found')}
                                </span>
+                           )}
+                           {canShowBulkEdit && (
+                               <button
+                                 type="button"
+                                 onClick={() => setIsBulkSheetOpen(true)}
+                                 className="min-h-[40px] px-3 py-1.5 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold border border-gold-400 shadow transition whitespace-nowrap inline-flex items-center gap-1.5"
+                               >
+                                 <Edit size={14} className="shrink-0" />
+                                 <span>{t('de_bulkEditBtn').replace('{n}', String(filteredItems.length))}</span>
+                               </button>
                            )}
                        </h2>
                   </div>
               </div>
 
-              <div data-arms-allow="true" className="relative group w-full sm:w-48 md:w-64 sm:ml-auto">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-gold-500" size={16} />
-                  <input 
-                    className="w-full bg-black/20 border border-gray-600 rounded-full py-2 pl-10 pr-4 text-sm text-white focus:border-gold-500 outline-none transition"
-                    placeholder={t('searchRecords')}
-                    value={query}
-                    onChange={e => setQuery(e.target.value)}
-                  />
+              <div data-arms-allow="true" className="w-full sm:w-64 md:w-80 sm:ml-auto min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                      <div className="relative group flex-1 min-w-0">
+                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-gold-500 pointer-events-none" size={16} />
+                          <input 
+                            className="w-full min-h-[40px] bg-black/20 border border-gray-600 rounded-full py-2 pl-10 pr-4 text-sm text-white focus:border-gold-500 outline-none transition"
+                            placeholder={t('searchRecords')}
+                            value={query}
+                            onChange={e => handleSearchChange(e.target.value)}
+                            onKeyDown={handleSearchKeyDown}
+                            onFocus={() => setIsSearchFocused(true)}
+                            onBlur={() => setIsSearchFocused(false)}
+                          />
+                      </div>
+                      <button
+                        type="button"
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={commitActiveSearchTerm}
+                        aria-label={t('de_addFilter')}
+                        title={t('de_addFilter')}
+                        className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-full bg-military-900 hover:bg-gold-500 text-gold-400 hover:text-black border border-gray-600 hover:border-gold-400 transition"
+                      >
+                        <Plus size={18} />
+                      </button>
+                  </div>
+                  {isSearchFocused && (
+                      <p className="mt-1.5 px-1 text-[11px] leading-snug text-gray-400 break-words whitespace-normal">
+                          {t('de_searchHint')}
+                      </p>
+                  )}
               </div>
           </header>
 
           <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar">
+               {searchChips.length > 0 && (
+                 <div className="mb-4 flex flex-wrap items-center gap-2 min-w-0">
+                   {searchChips.map((chip, chipIdx) => (
+                     <span
+                       key={`${chip}-${chipIdx}`}
+                       className="inline-flex items-center min-h-[40px] max-w-full rounded-full bg-gold-500/15 border border-gold-500/45 pl-3 pr-1 text-xs font-semibold text-gold-200 leading-snug"
+                     >
+                       <span className="break-words whitespace-normal min-w-0 py-1">{chip}</span>
+                       <button
+                         type="button"
+                         onClick={() => removeSearchChip(chipIdx)}
+                         aria-label={`${t('de_removeFilter')}: ${chip}`}
+                         className="ml-1 min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-full text-gold-300 hover:text-white hover:bg-gold-500/25 transition"
+                       >
+                         <X size={14} />
+                       </button>
+                     </span>
+                   ))}
+                   <button
+                     type="button"
+                     onClick={clearAllSearch}
+                     className="min-h-[40px] px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-gray-600 text-xs font-semibold text-gray-200 transition whitespace-nowrap"
+                   >
+                     {t('de_clearAllFilters')}
+                   </button>
+                 </div>
+               )}
                {activeCollection === 'manpower' && (
                  <div className="mb-4 flex flex-wrap items-center gap-2">
                    <button
@@ -1242,16 +1748,35 @@ const DataEditor: React.FC = () => {
                                </div>
                                
                                <div className="flex-1 space-y-1.5 mb-2 overflow-hidden">
-                                   {getDisplayFields(item).map(([key, val]) => (
-                                       <div key={key} className="grid grid-cols-3 gap-2 text-xs">
-                                           <span className="text-gray-500 font-bold uppercase truncate text-[10px] pt-0.5">
-                                               {getFieldLabel(key, activeCollection)}
-                                           </span>
-                                           <span className="col-span-2 text-gray-300 truncate font-mono">
-                                               {getFieldValue(key, val, item, activeCollection)}
-                                           </span>
-                                       </div>
-                                   ))}
+                                   {(() => {
+                                       const displayFields = getDisplayFields(item);
+                                       const shownKeys = new Set(displayFields.map(([k]) => k));
+                                       return (
+                                           <>
+                                               {displayFields.map(([key, val]) => {
+                                                   const refundLabel =
+                                                       activeCollection === 'refunds' && key === 'manpowerId'
+                                                           ? getRefundManpowerLabel(val)
+                                                           : null;
+                                                   return (
+                                                       <div key={key} className="grid grid-cols-3 gap-2 text-xs">
+                                                           <span className="text-gray-500 font-bold uppercase truncate text-[10px] pt-0.5">
+                                                               {getFieldLabel(key, activeCollection)}
+                                                           </span>
+                                                           <span
+                                                               className={`col-span-2 text-gray-300 ${
+                                                                   refundLabel ? 'break-words whitespace-normal leading-snug' : 'truncate font-mono'
+                                                               }`}
+                                                           >
+                                                               {refundLabel ?? getFieldValue(key, val, item, activeCollection)}
+                                                           </span>
+                                                       </div>
+                                                   );
+                                               })}
+                                               {renderCardDetailsRow(item, shownKeys, mpIsCredit)}
+                                           </>
+                                       );
+                                   })()}
                                </div>
 
                                {mpIsCancelled && (

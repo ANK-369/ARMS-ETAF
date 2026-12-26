@@ -2945,7 +2945,7 @@ const Home: React.FC = () => {
                           ...thisMonthRefunds.map((r, _i) => ({ id: r.id, type: 'Refunds', label: `${r.firstName} ${r.lastName}`, amount: -Number(r.amount), date: r.stopDate, _seq: _i })),
                           ...thisMonthSubsidies.map((s, _i) => ({ id: s.id, type: 'Subsidy', label: s.itemName || s.source || t('subsidy'), amount: s.type === 'Financial' ? Number(s.amount) : 0, date: s.date, _seq: _i })),
                           ...thisMonthTransfers.map((tr, _i) => ({ id: tr.id, type: 'Transfer', label: tr.description || t('transfer'), amount: Number(tr.amount), date: `${selectedYear}-${selectedMonth}-01`, _seq: _i })),
-                          ...monthlyManpower.map((m, _i) => ({ id: m.id, type: 'Manpower', label: `${m.firstName} ${m.lastName} (${m.type})`, amount: m.amount ? Number(m.amount) : 0, date: m.startDate, _seq: _i })),
+                          ...monthlyManpower.map((m, _i) => ({ id: m.id, type: 'Manpower', label: `${m.firstName} ${m.lastName} (${t(m.type)})`, amount: m.amount ? Number(m.amount) : 0, date: m.startDate, _seq: _i })),
                           ...data.storeItems.filter(si => isSameMonth(si.date, `${filterDatePrefix}-01`)).map((si, _i) => ({ id: si.id, type: 'StoreItem', label: si.name, amount: 0, date: si.date, _seq: _i })),
                           ...data.storeOrders.filter(so => isSameMonth(so.date, `${filterDatePrefix}-01`)).map((so, _i) => ({ id: so.id, type: 'StoreOrder', label: so.itemName, amount: 0, date: so.date, _seq: _i })),
                           ...data.notes.filter(n => isSameMonth(n.date, `${filterDatePrefix}-01`)).map((n, _i) => ({ id: n.id, type: 'Note', label: n.title, amount: 0, date: n.date, _seq: _i }))
@@ -2970,7 +2970,7 @@ const Home: React.FC = () => {
                                       {t(item.type.toLowerCase())}
                                   </span>
                               </td>
-                              <td className="p-3 font-medium text-white max-w-[120px] truncate">{item.label || t('notAvailable')}</td>
+                              <td className="p-3 font-medium text-white break-words whitespace-normal min-w-0 leading-snug">{item.label || t('notAvailable')}</td>
                               <td className="p-3 text-xs">{formatEthiopianDate(item.date, language)}</td>
                               <td className={`p-3 text-right font-mono font-bold ${item.amount > 0 ? 'text-green-500' : 'text-red-500'}`}>
                                   {item.amount > 0 ? '+' : ''}{item.amount.toLocaleString()}
