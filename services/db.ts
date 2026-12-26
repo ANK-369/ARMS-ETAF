@@ -1,7 +1,7 @@
 
 import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord, CostOfLivingLevel, MealPlannerData, MealPlannerLevelThresholds, AccessKeyHistoryEntry } from '../types';
 import { MealTag, normalizeRationMeals, deriveRationMealSummary } from './recipeHelpers';
-import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addMonthsToEthiopianDate, getRemainingEthiopianDays } from './ethiopianDate';
+import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addDaysToEthiopianDate, addMonthsToEthiopianDate, getRemainingEthiopianDays } from './ethiopianDate';
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
 
 const DB_KEY = 'arms_database';
@@ -536,6 +536,200 @@ export interface ManpowerDuplicateGroup {
   members: Manpower[];
 }
 
+export const hasManpowerPeriodOverlap = (
+  aStart?: string,
+  aEnd?: string,
+  bStart?: string,
+  bEnd?: string
+): boolean => {
+  const nAStart = normalizeEthiopianDateString(aStart);
+  const nAEnd = normalizeEthiopianDateString(aEnd);
+  const nBStart = normalizeEthiopianDateString(bStart);
+  const nBEnd = normalizeEthiopianDateString(bEnd);
+  if (!nAStart || !nAEnd || !nBStart || !nBEnd) return false;
+  return nAStart <= nBEnd && nBStart <= nAEnd;
+};
+
+export const findSamePersonOverlap = (
+  manpowerList: Manpower[],
+  sourceId: string,
+  firstName: string,
+  lastName: string,
+  startDate: string,
+  endDate: string
+): Manpower | null => {
+  const normF = (firstName || '').trim().toLowerCase();
+  const normL = (lastName || '').trim().toLowerCase();
+  const normStart = normalizeEthiopianDateString(startDate);
+  const normEnd = normalizeEthiopianDateString(endDate);
+  if (!normF && !normL) return null;
+  if (!normStart || !normEnd) return null;
+  const targetYM = normStart.slice(0, 7);
+
+  for (let i = 0; i < (manpowerList || []).length; i++) {
+    const other = manpowerList[i];
+    if (!other || String(other.id) === String(sourceId)) continue;
+    const samePerson =
+      (other.firstName || '').trim().toLowerCase() === normF &&
+      (other.lastName || '').trim().toLowerCase() === normL;
+    if (!samePerson) continue;
+    const otherYM = getEthiopianYearMonth(other.startDate) || getEthiopianYearMonth(other.endDate);
+    if (otherYM !== targetYM) continue;
+    if (hasManpowerPeriodOverlap(normStart, normEnd, other.startDate, other.endDate)) {
+      return other;
+    }
+  }
+  return null;
+};
+
+export const canContinueOnCredit = (member: Manpower, isReadOnly: boolean): boolean => {
+  if (isReadOnly || !member) return false;
+  const amt = Number(member.amount);
+  if (!Number.isFinite(amt) || amt <= 0) return false;
+  const normEnd = normalizeEthiopianDateString(member.endDate);
+  if (!normEnd) return false;
+  const [yStr, mStr, dStr] = normEnd.split('-');
+  const yearNum = parseInt(yStr, 10);
+  const monthNum = parseInt(mStr, 10);
+  const dayNum = parseInt(dStr, 10);
+  if (!Number.isFinite(yearNum) || !Number.isFinite(monthNum) || !Number.isFinite(dayNum)) return false;
+  const lastDay = getDaysInEthiopianMonth(yearNum, monthNum);
+  return dayNum < lastDay;
+};
+
+export type BulkContinueIneligibleReason =
+  | 'already_credit'
+  | 'invalid_date'
+  | 'ends_month_end'
+  | 'invalid_end_day'
+  | 'overlap'
+  | 'later_record_in_batch'
+  | null;
+
+export interface BulkContinueCandidate {
+  source: Manpower;
+  eligible: boolean;
+  reason: BulkContinueIneligibleReason;
+  newStartDate: string;
+  newEndDate: string;
+  personMonthKey: string;
+}
+
+/**
+ * Evaluates filtered manpower records for bulk continue-on-credit.
+ * Guarantees at most one eligible record per person (same trimmed lowercase
+ * firstName + lastName) per month: when multiple selected/filtered records
+ * belong to the same person-month, only the one with the latest endDate is
+ * eligible; the others receive reason 'later_record_in_batch'.
+ */
+export const evaluateBulkContinueCandidates = (
+  filteredRecords: Manpower[],
+  allManpower: Manpower[],
+  endDateMode: 'month_end' | 'custom_day',
+  customEndDay?: number | string,
+  selectedIdsForDedup?: Set<string>
+): BulkContinueCandidate[] => {
+  const candidates: BulkContinueCandidate[] = (filteredRecords || []).map((rec) => {
+    const fName = (rec.firstName || '').trim().toLowerCase();
+    const lName = (rec.lastName || '').trim().toLowerCase();
+    const normEnd = normalizeEthiopianDateString(rec.endDate);
+    const ym = normEnd ? normEnd.slice(0, 7) : (getEthiopianYearMonth(rec.startDate) || 'unknown');
+    const personMonthKey = `${ym}|${fName}|${lName}`;
+
+    const amt = Number(rec.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return { source: rec, eligible: false, reason: 'already_credit', newStartDate: '', newEndDate: '', personMonthKey };
+    }
+    if (!normEnd) {
+      return { source: rec, eligible: false, reason: 'invalid_date', newStartDate: '', newEndDate: '', personMonthKey };
+    }
+
+    const [yStr, mStr, dStr] = normEnd.split('-');
+    const yearNum = parseInt(yStr, 10);
+    const monthNum = parseInt(mStr, 10);
+    const dayNum = parseInt(dStr, 10);
+    if (!Number.isFinite(yearNum) || !Number.isFinite(monthNum) || !Number.isFinite(dayNum)) {
+      return { source: rec, eligible: false, reason: 'invalid_date', newStartDate: '', newEndDate: '', personMonthKey };
+    }
+
+    const lastDayNum = getDaysInEthiopianMonth(yearNum, monthNum);
+    if (dayNum >= lastDayNum) {
+      return { source: rec, eligible: false, reason: 'ends_month_end', newStartDate: '', newEndDate: '', personMonthKey };
+    }
+
+    const newStartDate = addDaysToEthiopianDate(normEnd, 1);
+    const monthLastDate = `${yStr}-${mStr}-${String(lastDayNum).padStart(2, '0')}`;
+    let newEndDate = monthLastDate;
+
+    if (endDateMode === 'custom_day') {
+      const parsedDay = typeof customEndDay === 'number' ? customEndDay : parseInt(String(customEndDay || '').trim(), 10);
+      if (!Number.isFinite(parsedDay) || parsedDay < 1 || parsedDay > lastDayNum) {
+        return { source: rec, eligible: false, reason: 'invalid_end_day', newStartDate, newEndDate: '', personMonthKey };
+      }
+      newEndDate = `${yStr}-${mStr}-${String(parsedDay).padStart(2, '0')}`;
+      if (newEndDate < newStartDate) {
+        return { source: rec, eligible: false, reason: 'invalid_end_day', newStartDate, newEndDate, personMonthKey };
+      }
+    }
+
+    return { source: rec, eligible: true, reason: null, newStartDate, newEndDate, personMonthKey };
+  });
+
+  // Batch-level per-person deduplication BEFORE overlap check:
+  // when a person has multiple paid splits in the same month (e.g. 1-10 and 11-15),
+  // keep only the record with the latest endDate and mark earlier ones 'later_record_in_batch'.
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (!c.eligible) continue;
+    if (selectedIdsForDedup && !selectedIdsForDedup.has(String(c.source.id))) continue;
+    const list = groups.get(c.personMonthKey);
+    if (list) list.push(i);
+    else groups.set(c.personMonthKey, [i]);
+  }
+
+  groups.forEach((indices) => {
+    if (indices.length <= 1) return;
+    let bestIdx = indices[0];
+    let bestEnd = normalizeEthiopianDateString(candidates[bestIdx].source.endDate) || '';
+    for (let k = 1; k < indices.length; k++) {
+      const idx = indices[k];
+      const curEnd = normalizeEthiopianDateString(candidates[idx].source.endDate) || '';
+      if (curEnd > bestEnd) {
+        bestEnd = curEnd;
+        bestIdx = idx;
+      }
+    }
+    for (let k = 0; k < indices.length; k++) {
+      const idx = indices[k];
+      if (idx !== bestIdx) {
+        candidates[idx].eligible = false;
+        candidates[idx].reason = 'later_record_in_batch';
+      }
+    }
+  });
+
+  // Now check overlap against allManpower for the surviving candidate per person-month
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (!c.eligible) continue;
+    const overlap = findSamePersonOverlap(
+      allManpower || [],
+      c.source.id,
+      c.source.firstName,
+      c.source.lastName,
+      c.newStartDate,
+      c.newEndDate
+    );
+    if (overlap) {
+      c.eligible = false;
+      c.reason = 'overlap';
+    }
+  }
+
+  return candidates;
+};
+
 export const analyzeManpowerIssues = (manpowerList: Manpower[]): {
   crossMonthRecords: ManpowerIssueItem[];
   duplicateGroups: ManpowerDuplicateGroup[];
@@ -569,7 +763,21 @@ export const analyzeManpowerIssues = (manpowerList: Manpower[]): {
   });
 
   const duplicateGroups = Array.from(groups.values())
-    .filter((g) => g.members.length > 1)
+    .filter((g) => {
+      if (g.members.length <= 1) return false;
+      // Preserve existing behavior if any member in the group has an invalid or missing date range
+      const hasInvalid = g.members.some((m) => validateManpowerDateRange(m.startDate, m.endDate) !== null);
+      if (hasInvalid) return true;
+      // Valid split periods are duplicates only if at least two periods overlap
+      for (let i = 0; i < g.members.length; i++) {
+        for (let j = i + 1; j < g.members.length; j++) {
+          if (hasManpowerPeriodOverlap(g.members[i].startDate, g.members[i].endDate, g.members[j].startDate, g.members[j].endDate)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    })
     .sort((a, b) => b.monthKey.localeCompare(a.monthKey) || a.fullName.localeCompare(b.fullName));
 
   return { crossMonthRecords, duplicateGroups };
@@ -1109,6 +1317,29 @@ export const addItem = <T>(collection: keyof AppData, item: T) => {
   saveDB(db);
 };
 
+// Batch add: appends all new records with ONE getDB, ONE saveDB, ONE sync push
+export const addItems = <T extends { id?: string }>(collection: keyof AppData, items: T[]): string[] => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') return [];
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const db = getDB();
+  if (!db[collection]) {
+    // @ts-ignore
+    db[collection] = [];
+  }
+  const target = db[collection] as T[];
+  const addedIds: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    target.push(items[i]);
+    if (items[i]?.id !== undefined) addedIds.push(String(items[i].id));
+  }
+  if (collection === 'committeeMembers') {
+    saveCommitteeMembers(db.committeeMembers || []);
+    return addedIds;
+  }
+  saveDB(db);
+  return addedIds;
+};
+
 export const updateItem = <T>(collection: keyof AppData, id: string, updatedFields: Partial<T>) => {
   if (localStorage.getItem('arms_readonly_mode') === 'true') return;
   const db = getDB();
@@ -1302,6 +1533,31 @@ export const deleteItem = (collection: keyof AppData, id: string) => {
     }
     saveDB(db);
   }
+};
+
+// Batch delete by id in one save (used for undo)
+export const removeItemsByIds = (collection: keyof AppData, ids: string[]): string[] => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') return [];
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  const idSet = new Set(ids.map((id) => String(id)));
+  const db = getDB();
+  if (!Array.isArray(db[collection])) return [];
+  const list = db[collection] as any[];
+  const removedIds: string[] = [];
+  const remaining = list.filter((item) => {
+    const match = item && idSet.has(String(item.id));
+    if (match) removedIds.push(String(item.id));
+    return !match;
+  });
+  if (removedIds.length === 0) return [];
+  // @ts-ignore
+  db[collection] = remaining;
+  if (collection === 'committeeMembers') {
+    saveCommitteeMembers(db.committeeMembers || []);
+    return removedIds;
+  }
+  saveDB(db);
+  return removedIds;
 };
 
 /**

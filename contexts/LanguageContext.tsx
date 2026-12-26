@@ -2717,6 +2717,133 @@ export const dictionary: Translations = {
   rationNoGroupSelected: {
     en: "Select at least one group to issue.",
     am: "ለማውጣት ቢያንስ አንድ ቡድን ይምረጡ።"
+  },
+  de_continueCreditBtn: {
+    en: "Continue remaining on credit",
+    am: "ቀሪውን በዱቤ ቀጥል"
+  },
+  de_continueCreditConfirm: {
+    en: "Continue on credit",
+    am: "በዱቤ ቀጥል"
+  },
+  de_continueCreditExistingPeriod: {
+    en: "Existing period",
+    am: "ያለው ጊዜ"
+  },
+  de_continueCreditStartLabel: {
+    en: "Credit start date",
+    am: "የዱቤ መጀመሪያ ቀን"
+  },
+  de_continueCreditEndLabel: {
+    en: "Credit end date",
+    am: "የዱቤ መጨረሻ ቀን"
+  },
+  de_continueCreditOverlapError: {
+    en: "Overlaps with another record",
+    am: "ከሌላ መዝገብ ጋር ይደራረባል"
+  },
+  de_continueCreditStartAfterSourceError: {
+    en: "Start date must be after the existing period's end date.",
+    am: "የመጀመሪያ ቀኑ ከነባሩ መዝገብ መጨረሻ ቀን በኋላ መሆን አለበት።"
+  },
+  de_continueCreditSameMonthError: {
+    en: "Both dates must stay inside the same month.",
+    am: "ሁለቱም ቀናት በተመሳሳይ ወር ውስጥ መሆን አለባቸው።"
+  },
+  de_continueCreditInvalidRangeError: {
+    en: "Please choose a valid start and end date.",
+    am: "እባክዎ ትክክለኛ የመጀመሪያ እና መጨረሻ ቀን ይምረጡ።"
+  },
+  de_continueCreditPreviewLine: {
+    en: "On credit: {days} days × {rate} birr = {amount} birr (up to today)",
+    am: "በዱቤ: {days} ቀን × {rate} ብር = {amount} ብር (እስከ ዛሬ)"
+  },
+  de_continueCreditSuccessToast: {
+    en: "{name} continued on credit",
+    am: "{name} በዱቤ ቀጥሏል"
+  },
+  de_continueCreditUndoBlocked: {
+    en: "Cannot undo: the new record was already changed or removed.",
+    am: "መመለስ አልተቻለም፤ አዲሱ መዝገብ ተቀይሯል ወይም ተወግዷል።"
+  },
+  de_bulkCreditBtn: {
+    en: "Continue all on credit ({n})",
+    am: "ሁሉንም በዱቤ ቀጥል ({n})"
+  },
+  de_bulkCreditSheetTitle: {
+    en: "Bulk Continue on Credit",
+    am: "ሁሉንም በዱቤ ቀጥል"
+  },
+  de_bulkCreditStartRuleLabel: {
+    en: "Start date rule",
+    am: "የመጀመሪያ ቀን ደንብ"
+  },
+  de_bulkCreditStartRuleValue: {
+    en: "Day after each paid period",
+    am: "ከተከፈለው ጊዜ በኋላ ባለው ቀን"
+  },
+  de_bulkCreditEndRuleLabel: {
+    en: "End date",
+    am: "የመጨረሻ ቀን"
+  },
+  de_bulkCreditEndMonthEnd: {
+    en: "End of month",
+    am: "የወሩ መጨረሻ"
+  },
+  de_bulkCreditEndCustomDay: {
+    en: "Chosen day",
+    am: "የተመረጠ ቀን"
+  },
+  de_bulkCreditSelectAll: { en: "Select all", am: "ሁሉንም ምረጥ" },
+  de_bulkCreditSelectNone: { en: "Select none", am: "ምንም አትምረጥ" },
+  de_bulkCreditSummary: {
+    en: "{m} people will continue on credit",
+    am: "{m} ሰዎች በዱቤ ይቀጥላሉ"
+  },
+  de_bulkCreditMutedNote: {
+    en: "Credit accumulates daily automatically; it is not added to main money.",
+    am: "ዱቤው በየቀኑ በራሱ ይጨምራል፤ ወደ ዋናው ገንዘብ አይገባም።"
+  },
+  de_bulkCreditNoFilterWarning: {
+    en: "No filter active; all {n} eligible records of this month will be included.",
+    am: "ምንም ማጣሪያ የለም፤ ለዚህ ወር ብቁ የሆኑ ሁሉም {n} መዝገቦች ይካተታሉ።"
+  },
+  de_bulkCreditApplyBtn: { en: "Apply ({m})", am: "ተግብር ({m})" },
+  de_bulkCreditConfirmTitle: {
+    en: "Confirm Bulk Credit Continuation",
+    am: "በዱቤ መቀጠልን አረጋግጥ"
+  },
+  de_bulkCreditConfirmBody: {
+    en: "{m} new credit record(s) will be created. Source records will not be changed.",
+    am: "{m} አዲስ የዱቤ መዝገቦች ይፈጠራሉ። ነባር መዝገቦች አይቀየሩም።"
+  },
+  de_bulkCreditToast: {
+    en: "{m} people continued on credit",
+    am: "{m} ሰዎች በዱቤ ቀጥለዋል"
+  },
+  de_bulkCreditUndoSkipped: {
+    en: "{k} record(s) were skipped because their amount changed.",
+    am: "{k} መዝገቦች መጠናቸው ስለተቀየረ አልተመለሱም።"
+  },
+  de_bulkCreditReasonAlreadyCredit: {
+    en: "Amount is already 0 (credit)",
+    am: "መጠኑ ቀድሞ 0 ነው (ዱቤ)"
+  },
+  de_bulkCreditReasonEndsMonthEnd: {
+    en: "Already ends on last day of month",
+    am: "ቀድሞ የወሩ መጨረሻ ቀን ላይ ያበቃል"
+  },
+  de_bulkCreditReasonInvalidDate: {
+    en: "Invalid end date",
+    am: "ልክ ያልሆነ የመጨረሻ ቀን"
+  },
+  de_bulkCreditReasonInvalidEndDay: {
+    en: "Chosen end day is outside the allowed range",
+    am: "የተመረጠው የመጨረሻ ቀን ከተፈቀደው ውጭ ነው"
+  },
+  de_bulkCreditReasonLaterInBatch: {
+    en: "Another later record is selected for this person",
+    am: "ለዚህ ሰው ሌላ ቀጣይ መዝገብ ተመርጧል"
   }
 };
 
