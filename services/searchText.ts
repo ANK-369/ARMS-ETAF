@@ -2,6 +2,7 @@ import { dictionary } from '../contexts/LanguageContext';
 import { formatExpenseBuyer } from './db';
 import { ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, formatEthiopianDate } from './ethiopianDate';
 import { AppData, Manpower } from '../types';
+import { hasCreditPortion, isCreditCancelled } from './creditEaters';
 
 /**
  * Search-only aliases for fixed-list values whose common spelling differs
@@ -21,6 +22,8 @@ const EXCLUDED_KEYS = new Set([
   'id',
   'manpowerId',
   'createdAt',
+  'creditStartDate',
+  'creditEndDate',
   'creditCancelledAt',
   'creditCancelNote',
   'savedAsNew'
@@ -356,6 +359,12 @@ export const buildRecordSearchText = (
 
   if (displaysBirr) {
     pushDictionaryKey(parts, 'birr');
+  }
+
+  // Addition 1: allow searching by "በዱቤ" or "credit" for active credit portions (without indexing credit dates)
+  if (collection === 'manpower' && hasCreditPortion(item as Manpower) && !isCreditCancelled(item as Manpower)) {
+    parts.push('በዱቤ');
+    parts.push('credit');
   }
 
   return normalizeSearchText(parts.join(' '));

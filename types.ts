@@ -118,6 +118,8 @@ export interface Manpower {
   description: string;
   amount?: number; 
   savedAsNew?: boolean;
+  creditStartDate?: string;
+  creditEndDate?: string;
   creditCancelledAt?: string;
   creditCancelNote?: string;
 }

@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { getDB, addItem, deleteItem, updateItem, updateItems, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
-import { isCreditEater, isCreditCancelled, canStartCredit, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
+import { getDB, deleteItem, updateItem, updateItems, mergeSplitCreditIntoSibling, restoreMergedCreditSplit, MergeSplitCreditResult, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
+import { isCreditEater, isCreditCancelled, hasCreditPortion, getCreditPeriod, isOnCredit, findMergeablePaidSiblings, canStartCredit, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
 import { buildRecordSearchText, matchesSearchTerms, normalizeSearchText, parseSearchInput } from '../services/searchText';
 import { AppData, Command, COMMITTEE_ROLES, Manpower, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
@@ -14,7 +14,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
 import GroupedRankSelect, { formatRankDisplay } from '../components/GroupedRankSelect';
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
-import ManpowerBulkEditSheet, { BulkApplyPayload, formatSignedBirrDiff } from '../components/ManpowerBulkEditSheet';
+import ManpowerBulkEditSheet, { BulkApplyPayload, BulkStartCreditApplyPayload, formatSignedBirrDiff } from '../components/ManpowerBulkEditSheet';
 import { StartCreditSection, ContinueCreditPayload, validateContinueCreditDates } from '../components/ContinueOnCreditDialog';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
@@ -34,7 +34,25 @@ const DataEditor: React.FC = () => {
     entries: { id: string; appliedFields: Record<string, any>; restoreFields: Partial<Manpower> }[];
   } | null>(null);
   const [bulkNotice, setBulkNotice] = useState('');
-  const [continueCreditUndoState, setContinueCreditUndoState] = useState<{ id: string; name: string } | null>(null);
+  const [continueCreditUndoState, setContinueCreditUndoState] = useState<{
+    id: string;
+    name: string;
+    appliedStart: string;
+    appliedEnd: string;
+    prevStart?: string;
+    prevEnd?: string;
+    messageKey: 'de_continueCreditSuccessToast' | 'de_creditDatesUpdatedToast';
+  } | null>(null);
+  const [bulkCreditStartUndoState, setBulkCreditStartUndoState] = useState<{
+    entries: { id: string; creditStartDate: string; creditEndDate: string }[];
+    count: number;
+  } | null>(null);
+  const [mergeDialogState, setMergeDialogState] = useState<{
+    creditRecord: Manpower;
+    candidates: Manpower[];
+    selectedSiblingId: string;
+  } | null>(null);
+  const [mergeUndoState, setMergeUndoState] = useState<(MergeSplitCreditResult & { name: string }) | null>(null);
   const [msg, setMsg] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
@@ -56,6 +74,9 @@ const DataEditor: React.FC = () => {
       rateKnown: boolean;
       amountInput: string;
       error: string;
+      isCreditPortion: boolean;
+      creditEnd: string;
+      extendEndDate: boolean;
   } | null>(null);
 
   const [cancelCreditModal, setCancelCreditModal] = useState<{
@@ -110,6 +131,8 @@ const DataEditor: React.FC = () => {
     setQuery('');
     setIsBulkSheetOpen(false);
     setBulkUndoState(null);
+    setBulkCreditStartUndoState(null);
+    setMergeDialogState(null);
     setBulkNotice('');
   }, [activeCollection]);
 
@@ -185,6 +208,12 @@ const DataEditor: React.FC = () => {
         }
         sanitizedForm.startDate = normalizeEthiopianDateString(sanitizedForm.startDate) || sanitizedForm.startDate;
         sanitizedForm.endDate = normalizeEthiopianDateString(sanitizedForm.endDate) || sanitizedForm.endDate;
+        // Preserve credit/cancellation/internal fields on unrelated saves
+        delete sanitizedForm.creditStartDate;
+        delete sanitizedForm.creditEndDate;
+        delete sanitizedForm.creditCancelledAt;
+        delete sanitizedForm.creditCancelNote;
+        delete sanitizedForm.savedAsNew;
       }
       if (activeCollection === 'refunds') {
         if (!sanitizedForm.manpowerId || String(sanitizedForm.manpowerId).trim() === '') {
@@ -462,14 +491,14 @@ const DataEditor: React.FC = () => {
     if (manpowerCreditFilter === 'CREDIT') {
       if (showAllCreditMonths) {
         return (data.manpower || [])
-          .filter((m) => isCreditEater(m) && !isCreditCancelled(m))
+          .filter((m) => isOnCredit(m) && !isCreditCancelled(m))
           .sort((a, b) => {
             const da = normalizeEthiopianDateString(a.startDate) || normalizeEthiopianDateString(a.endDate) || '';
             const dbDate = normalizeEthiopianDateString(b.startDate) || normalizeEthiopianDateString(b.endDate) || '';
             return dbDate.localeCompare(da);
           });
       }
-      return items.filter((m: Manpower) => isCreditEater(m) && !isCreditCancelled(m));
+      return items.filter((m: Manpower) => isOnCredit(m) && !isCreditCancelled(m));
     }
     if (manpowerCreditFilter === 'CANCELLED') {
       return items.filter((m: Manpower) => isCreditCancelled(m));
@@ -695,12 +724,17 @@ const DataEditor: React.FC = () => {
     const rateInfo = getRateForMember(member);
     const days = getCreditDays(member, todayEth);
     const calculated = rateInfo.rateKnown ? getCreditAmount(member, rateInfo.rate, todayEth) : null;
+    const period = getCreditPeriod(member);
+    const creditPortion = hasCreditPortion(member) && !isCreditEater(member);
     setPaymentModal({
       member,
       days,
       rateKnown: rateInfo.rateKnown,
       amountInput: calculated !== null && calculated > 0 ? String(calculated) : '',
-      error: ''
+      error: '',
+      isCreditPortion: creditPortion,
+      creditEnd: period?.end || '',
+      extendEndDate: true
     });
   };
 
@@ -711,11 +745,34 @@ const DataEditor: React.FC = () => {
       setPaymentModal((prev) => prev ? { ...prev, error: t('de_amountMustBePositive') } : null);
       return;
     }
-    updateItem('manpower', paymentModal.member.id, {
-      amount: parsed,
+    const freshDb = getDB();
+    const saved = (freshDb.manpower || []).find((m) => String(m.id) === String(paymentModal.member.id));
+    if (!saved) {
+      setPaymentModal(null);
+      refreshData();
+      return;
+    }
+
+    const patch: Partial<Manpower> = {
+      creditStartDate: '',
+      creditEndDate: '',
       creditCancelledAt: '',
       creditCancelNote: ''
-    } as Partial<Manpower>);
+    };
+
+    if (paymentModal.isCreditPortion) {
+      const existingPaid = Number.isFinite(Number(saved.amount)) ? Number(saved.amount) : 0;
+      patch.amount = existingPaid + parsed;
+      if (paymentModal.extendEndDate && paymentModal.creditEnd) {
+        const normSavedEnd = normalizeEthiopianDateString(saved.endDate) || '';
+        const normCreditEnd = normalizeEthiopianDateString(paymentModal.creditEnd) || paymentModal.creditEnd;
+        patch.endDate = normSavedEnd && normSavedEnd > normCreditEnd ? normSavedEnd : normCreditEnd;
+      }
+    } else {
+      patch.amount = parsed;
+    }
+
+    updateItem('manpower', saved.id, patch);
     setPaymentModal(null);
     refreshData();
     setMsg(t('recordUpdated'));
@@ -754,37 +811,54 @@ const DataEditor: React.FC = () => {
     const allManpower = latestDb.manpower || [];
     const savedSource = allManpower.find((m) => String(m.id) === String(payload.source.id));
     if (!savedSource) return;
-    if (!canStartCredit(savedSource, todayEth, latestDb.refunds || [], allManpower, isReadOnly)) return;
-    if (validateContinueCreditDates(savedSource, payload.startDate, payload.endDate, allManpower, t) !== '') return;
 
-    const existingIds = new Set(allManpower.map((m) => String(m.id)));
-    let newId = '';
-    do {
-      newId = Math.random().toString(36).substr(2, 9);
-    } while (!newId || existingIds.has(newId));
+    const editingExisting = hasCreditPortion(savedSource) && Number(savedSource.amount) > 0;
+    if (!editingExisting && !canStartCredit(savedSource, todayEth, latestDb.refunds || [], allManpower, isReadOnly)) {
+      return;
+    }
+    if (validateContinueCreditDates(savedSource, payload.startDate, payload.endDate, allManpower, t) !== '') return;
 
     const normStart = normalizeEthiopianDateString(payload.startDate) || payload.startDate;
     const normEnd = normalizeEthiopianDateString(payload.endDate) || payload.endDate;
-    const newRecord: Manpower = {
-      id: newId,
-      firstName: savedSource.firstName,
-      lastName: savedSource.lastName,
-      rank: savedSource.rank,
-      command: savedSource.command,
-      type: savedSource.type,
-      description: savedSource.description,
-      amount: 0,
-      startDate: normStart,
-      endDate: normEnd,
-      savedAsNew: true
-    };
+    const prevStart = savedSource.creditStartDate;
+    const prevEnd = savedSource.creditEndDate;
 
-    addItem('manpower', newRecord);
+    updateItem('manpower', savedSource.id, {
+      creditStartDate: normStart,
+      creditEndDate: normEnd
+    } as Partial<Manpower>);
+
     setBulkUndoState(null);
+    setBulkCreditStartUndoState(null);
+    setMergeUndoState(null);
     setBulkNotice('');
     const fullName = `${savedSource.firstName || ''} ${savedSource.lastName || ''}`.trim();
-    setContinueCreditUndoState({ id: newId, name: fullName });
+    setContinueCreditUndoState({
+      id: savedSource.id,
+      name: fullName,
+      appliedStart: normStart,
+      appliedEnd: normEnd,
+      prevStart,
+      prevEnd,
+      messageKey: editingExisting ? 'de_creditDatesUpdatedToast' : 'de_continueCreditSuccessToast'
+    });
     refreshData();
+  };
+
+  const handleClearCreditDates = (source: Manpower) => {
+    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') return;
+    const latestDb = getDB();
+    const savedSource = (latestDb.manpower || []).find((m) => String(m.id) === String(source.id));
+    if (!savedSource || !hasCreditPortion(savedSource)) return;
+
+    updateItem('manpower', savedSource.id, {
+      creditStartDate: '',
+      creditEndDate: ''
+    } as Partial<Manpower>);
+    setContinueCreditUndoState(null);
+    refreshData();
+    setBulkNotice(t('de_creditDatesClearedToast'));
+    setTimeout(() => setBulkNotice(''), 4000);
   };
 
   const handleContinueCreditUndo = () => {
@@ -795,8 +869,16 @@ const DataEditor: React.FC = () => {
     }
     const latestDb = getDB();
     const target = (latestDb.manpower || []).find((m) => String(m.id) === String(continueCreditUndoState.id));
-    if (target && Number.isFinite(Number(target.amount)) && Number(target.amount) === 0) {
-      deleteItem('manpower', target.id);
+    const matches =
+      target &&
+      String(target.creditStartDate || '') === String(continueCreditUndoState.appliedStart || '') &&
+      String(target.creditEndDate || '') === String(continueCreditUndoState.appliedEnd || '');
+
+    if (matches && target) {
+      updateItem('manpower', target.id, {
+        creditStartDate: continueCreditUndoState.prevStart || '',
+        creditEndDate: continueCreditUndoState.prevEnd || ''
+      } as Partial<Manpower>);
       refreshData();
       setContinueCreditUndoState(null);
       setBulkNotice(t('de_bulkUndoneToast'));
@@ -804,6 +886,151 @@ const DataEditor: React.FC = () => {
     } else {
       setContinueCreditUndoState(null);
       setBulkNotice(t('de_continueCreditUndoBlocked'));
+      setTimeout(() => setBulkNotice(''), 5000);
+    }
+  };
+
+  const handleBulkStartCreditApply = (payload: BulkStartCreditApplyPayload) => {
+    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') return;
+    if (!payload.items || payload.items.length === 0) return;
+
+    const freshDb = getDB();
+    const allManpower = freshDb.manpower || [];
+    const refunds = freshDb.refunds || [];
+    const byId = new Map<string, Manpower>(allManpower.map((m): [string, Manpower] => [String(m.id), m]));
+
+    const changes: { id: string; fields: Partial<Manpower> }[] = [];
+    const undoEntries: { id: string; creditStartDate: string; creditEndDate: string }[] = [];
+
+    for (let i = 0; i < payload.items.length; i++) {
+      const item = payload.items[i];
+      const rec = byId.get(String(item.id));
+      if (!rec) continue;
+      if (!canStartCredit(rec, todayEth, refunds, allManpower, isReadOnly)) continue;
+      if (validateContinueCreditDates(rec, item.creditStartDate, item.creditEndDate, allManpower, t) !== '') continue;
+
+      const normStart = normalizeEthiopianDateString(item.creditStartDate) || item.creditStartDate;
+      const normEnd = normalizeEthiopianDateString(item.creditEndDate) || item.creditEndDate;
+      changes.push({
+        id: rec.id,
+        fields: { creditStartDate: normStart, creditEndDate: normEnd }
+      });
+      undoEntries.push({
+        id: rec.id,
+        creditStartDate: normStart,
+        creditEndDate: normEnd
+      });
+    }
+
+    if (changes.length === 0) {
+      setIsBulkSheetOpen(false);
+      return;
+    }
+
+    updateItems<Manpower>('manpower', changes);
+    setIsBulkSheetOpen(false);
+    setBulkUndoState(null);
+    setContinueCreditUndoState(null);
+    setMergeUndoState(null);
+    setBulkNotice('');
+    setBulkCreditStartUndoState({ entries: undoEntries, count: undoEntries.length });
+    refreshData();
+  };
+
+  const handleBulkStartCreditUndo = () => {
+    if (!bulkCreditStartUndoState) return;
+    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') {
+      setBulkCreditStartUndoState(null);
+      return;
+    }
+    const freshDb = getDB();
+    const byId = new Map<string, Manpower>((freshDb.manpower || []).map((m): [string, Manpower] => [String(m.id), m]));
+    const restoreChanges: { id: string; fields: Partial<Manpower> }[] = [];
+    let skippedCount = 0;
+
+    for (let i = 0; i < bulkCreditStartUndoState.entries.length; i++) {
+      const entry = bulkCreditStartUndoState.entries[i];
+      const current = byId.get(String(entry.id));
+      if (
+        !current ||
+        String(current.creditStartDate || '') !== String(entry.creditStartDate || '') ||
+        String(current.creditEndDate || '') !== String(entry.creditEndDate || '')
+      ) {
+        skippedCount++;
+        continue;
+      }
+      restoreChanges.push({
+        id: entry.id,
+        fields: { creditStartDate: '', creditEndDate: '' }
+      });
+    }
+
+    if (restoreChanges.length > 0) {
+      updateItems<Manpower>('manpower', restoreChanges);
+      refreshData();
+    }
+
+    setBulkCreditStartUndoState(null);
+    if (skippedCount > 0) {
+      const skippedText = t('de_bulkCreditStartUndoSkipped').replace('{k}', String(skippedCount));
+      setBulkNotice(restoreChanges.length > 0 ? `${t('de_bulkUndoneToast')} — ${skippedText}` : skippedText);
+    } else {
+      setBulkNotice(t('de_bulkUndoneToast'));
+    }
+    setTimeout(() => setBulkNotice(''), 5000);
+  };
+
+  const openMergeCreditDialog = (creditRecord: Manpower) => {
+    if (isReadOnly) return;
+    const candidates = findMergeablePaidSiblings(creditRecord, data.manpower || []);
+    if (candidates.length === 0) return;
+    setMergeDialogState({
+      creditRecord,
+      candidates,
+      selectedSiblingId: candidates[0].id
+    });
+  };
+
+  const handleConfirmMergeCredit = () => {
+    if (!mergeDialogState) return;
+    const { creditRecord, selectedSiblingId } = mergeDialogState;
+    const result = mergeSplitCreditIntoSibling(creditRecord.id, selectedSiblingId);
+    setMergeDialogState(null);
+
+    if (!result) {
+      refreshData();
+      setBulkNotice(t('de_mergeCreditBlockedToast'));
+      setTimeout(() => setBulkNotice(''), 5000);
+      return;
+    }
+
+    const fullName = `${result.siblingSnapshot.firstName || ''} ${result.siblingSnapshot.lastName || ''}`.trim();
+    setBulkUndoState(null);
+    setBulkCreditStartUndoState(null);
+    setContinueCreditUndoState(null);
+    setBulkNotice('');
+    setMergeUndoState({ ...result, name: fullName });
+    refreshData();
+  };
+
+  const handleMergeCreditUndo = () => {
+    if (!mergeUndoState) return;
+    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') {
+      setMergeUndoState(null);
+      return;
+    }
+    const ok = restoreMergedCreditSplit(
+      mergeUndoState.creditSnapshot,
+      mergeUndoState.siblingSnapshot,
+      mergeUndoState.mergedRecord
+    );
+    setMergeUndoState(null);
+    refreshData();
+    if (ok) {
+      setBulkNotice(t('de_bulkUndoneToast'));
+      setTimeout(() => setBulkNotice(''), 4000);
+    } else {
+      setBulkNotice(t('de_mergeCreditBlockedToast'));
       setTimeout(() => setBulkNotice(''), 5000);
     }
   };
@@ -1130,8 +1357,13 @@ const DataEditor: React.FC = () => {
 
   const getDisplayFields = (item: any) => {
       const validEntries = Object.entries(item).filter(([k, v]) => {
-          if (k === 'id') return false;
-          if (activeCollection === 'manpower' && ['startDate', 'endDate', 'type', 'amount'].includes(k)) return false;
+          if (k === 'id' || k === 'savedAsNew') return false;
+          if (
+              activeCollection === 'manpower' &&
+              ['startDate', 'endDate', 'type', 'amount', 'creditStartDate', 'creditEndDate', 'creditCancelledAt', 'creditCancelNote', 'createdAt'].includes(k)
+          ) {
+              return false;
+          }
           const valStr = getFieldValue(k, v, item, activeCollection);
           return valStr !== '' && valStr !== null && valStr !== undefined;
       });
@@ -1341,6 +1573,19 @@ const DataEditor: React.FC = () => {
                   <p className="text-xs text-red-400 font-semibold pt-1">{paymentModal.error}</p>
                 )}
               </div>
+              {paymentModal.isCreditPortion && paymentModal.creditEnd && (
+                <label className="min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-lg bg-amber-950/30 border border-amber-500/40 text-xs sm:text-sm text-amber-100 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={paymentModal.extendEndDate}
+                    onChange={(e) => setPaymentModal((prev) => prev ? { ...prev, extendEndDate: e.target.checked } : null)}
+                    className="w-4 h-4 accent-gold-500 shrink-0 cursor-pointer"
+                  />
+                  <span className="leading-snug break-words min-w-0">
+                    {t('de_extendEndDateCheckbox').replace('{creditEnd}', paymentModal.creditEnd)}
+                  </span>
+                </label>
+              )}
             </div>
             <div className="p-4 bg-slate-900 flex justify-end gap-3 shrink-0">
               <button
@@ -1412,11 +1657,118 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
+      {mergeDialogState && (() => {
+        const { creditRecord, candidates, selectedSiblingId } = mergeDialogState;
+        const selectedSibling = candidates.find((c) => String(c.id) === String(selectedSiblingId)) || candidates[0];
+        const fullName = `${creditRecord.firstName || ''} ${creditRecord.lastName || ''}`.trim() || '—';
+        const creditStart = normalizeEthiopianDateString(creditRecord.startDate) || creditRecord.startDate || '—';
+        const creditEnd = normalizeEthiopianDateString(creditRecord.endDate) || creditRecord.endDate || '—';
+        const paidStart = selectedSibling ? (normalizeEthiopianDateString(selectedSibling.startDate) || selectedSibling.startDate || '—') : '—';
+        const paidEnd = selectedSibling ? (normalizeEthiopianDateString(selectedSibling.endDate) || selectedSibling.endDate || '—') : '—';
+        const paidAmt = selectedSibling ? Number(selectedSibling.amount || 0).toLocaleString() : '0';
+
+        return (
+          <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-200 arms-modal-backdrop">
+            <div className="bg-slate-900 border-2 border-amber-500 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 arms-modal-panel">
+              <div className="p-4 bg-military-800 border-b border-gray-700 flex items-center gap-3 shrink-0">
+                <div className="p-2 rounded-full bg-amber-500 text-black shadow-lg shrink-0">
+                  <ArrowRightLeft size={20} />
+                </div>
+                <h3 className="text-lg font-bold font-serif tracking-wide text-amber-100 break-words min-w-0">
+                  {t('de_mergeCreditConfirmTitle')}
+                </h3>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 text-gray-200 leading-relaxed text-sm border-b border-gray-800 bg-black/20 space-y-4 custom-scrollbar">
+                <p className="text-sm text-gray-200 leading-relaxed break-words">
+                  {t('de_mergeCreditConfirmBody').replace('{name}', fullName)}
+                </p>
+
+                {candidates.length > 1 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold uppercase text-gray-400">
+                      {t('de_mergeCreditChooseSibling')}
+                    </div>
+                    <div className="space-y-2">
+                      {candidates.map((cand) => {
+                        const isSelected = String(cand.id) === String(selectedSibling?.id);
+                        return (
+                          <label
+                            key={cand.id}
+                            className={`min-h-[40px] flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition ${
+                              isSelected
+                                ? 'bg-amber-950/40 border-amber-400 text-white'
+                                : 'bg-slate-900/70 border-gray-700 text-gray-300 hover:border-gray-500'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="mergeSiblingChoice"
+                              checked={isSelected}
+                              onChange={() => setMergeDialogState((prev) => prev ? { ...prev, selectedSiblingId: cand.id } : null)}
+                              className="accent-amber-400 shrink-0"
+                            />
+                            <span className="text-xs font-mono break-words min-w-0">
+                              {`${cand.startDate || '—'} - ${cand.endDate || '—'} • ${Number(cand.amount || 0).toLocaleString()} ${t('birr')}`}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {selectedSibling && (
+                  <div className="rounded-lg bg-slate-900/90 border border-gold-500/40 p-3 space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-gold-300">
+                      {t('de_mergeCreditPreviewTitle')}
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                      <span className="text-gray-400">{t('de_paidLabel')}:</span>
+                      <span className="font-mono text-white font-semibold break-words">
+                        {`${paidStart} - ${paidEnd} • ${paidAmt} ${t('birr')}`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                      <span className="text-amber-300">{t('ce_badgeCredit')}:</span>
+                      <span className="font-mono text-amber-200 font-semibold break-words">
+                        {`${creditStart} - ${creditEnd}`}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="p-4 bg-slate-900 flex flex-wrap justify-end gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMergeDialogState(null)}
+                  className="min-h-[40px] px-4 py-2 rounded-lg font-bold text-gray-300 hover:text-white hover:bg-white/10 transition border border-gray-700 hover:border-gray-500 text-xs uppercase tracking-wider"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmMergeCredit}
+                  className="min-h-[40px] px-5 py-2 rounded-lg font-bold bg-amber-500 hover:bg-amber-400 text-black border border-amber-300 shadow-lg transition flex items-center gap-2 text-xs uppercase tracking-wider"
+                >
+                  <Check size={16} />
+                  {t('de_mergeCreditLink')}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       <ManpowerBulkEditSheet
         isOpen={isBulkSheetOpen}
         records={filteredItems as Manpower[]}
+        allManpower={data.manpower || []}
+        refunds={data.refunds || []}
+        todayEthiopian={todayEth}
+        isReadOnly={isReadOnly}
         onClose={() => setIsBulkSheetOpen(false)}
         onRequestApply={handleBulkRequestApply}
+        onRequestStartCreditApply={handleBulkStartCreditApply}
       />
 
       {bulkUndoState && (
@@ -1453,11 +1805,65 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {!bulkUndoState && continueCreditUndoState && (
+      {!bulkUndoState && mergeUndoState && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
-              {t('de_continueCreditSuccessToast').replace('{name}', continueCreditUndoState.name)}
+              {t('de_mergeCreditSuccessToast').replace('{name}', mergeUndoState.name)}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleMergeCreditUndo}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition whitespace-nowrap"
+              >
+                {t('de_bulkUndoBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMergeUndoState(null)}
+                aria-label={t('close')}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!bulkUndoState && !mergeUndoState && bulkCreditStartUndoState && (
+        <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
+          <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
+              {t('de_bulkCreditStartUpdatedToast').replace('{m}', String(bulkCreditStartUndoState.count))}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleBulkStartCreditUndo}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition whitespace-nowrap"
+              >
+                {t('de_bulkUndoBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkCreditStartUndoState(null)}
+                aria-label={t('close')}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!bulkUndoState && !mergeUndoState && !bulkCreditStartUndoState && continueCreditUndoState && (
+        <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
+          <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
+              {t(continueCreditUndoState.messageKey).replace('{name}', continueCreditUndoState.name)}
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -1480,7 +1886,7 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {!bulkUndoState && !continueCreditUndoState && bulkNotice && (
+      {!bulkUndoState && !mergeUndoState && !bulkCreditStartUndoState && !continueCreditUndoState && bulkNotice && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-emerald-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1817,11 +2223,15 @@ const DataEditor: React.FC = () => {
                        {filteredItems.map((item, idx) => {
                            const isManpower = activeCollection === 'manpower';
                            const mp = item as Manpower;
-                           const mpIsCredit = isManpower && isCreditEater(mp);
+                           const mpIsPureCredit = isManpower && isCreditEater(mp);
+                           const mpHasCreditPortion = isManpower && hasCreditPortion(mp) && !mpIsPureCredit;
+                           const mpIsOnCredit = isManpower && isOnCredit(mp);
                            const mpIsCancelled = isManpower && isCreditCancelled(mp);
-                           const mpRateInfo = mpIsCredit && !mpIsCancelled ? getRateForMember(mp) : null;
-                           const mpDays = mpIsCredit && !mpIsCancelled ? getCreditDays(mp, todayEth) : 0;
+                           const mpCreditPeriod = mpHasCreditPortion ? getCreditPeriod(mp) : null;
+                           const mpRateInfo = mpIsOnCredit && !mpIsCancelled ? getRateForMember(mp) : null;
+                           const mpDays = mpIsOnCredit && !mpIsCancelled ? getCreditDays(mp, todayEth) : 0;
                            const mpAmount = mpRateInfo && mpRateInfo.rateKnown ? getCreditAmount(mp, mpRateInfo.rate, todayEth) : null;
+                           const mpMergeCandidates = mpIsPureCredit && !isReadOnly ? findMergeablePaidSiblings(mp, data.manpower || []) : [];
                            const mpYM = isManpower ? (getEthiopianYearMonth(mp.startDate) || getEthiopianYearMonth(mp.endDate)) : '';
 
                            return (
@@ -1867,7 +2277,7 @@ const DataEditor: React.FC = () => {
                                                        </div>
                                                    );
                                                })}
-                                               {renderCardDetailsRow(item, shownKeys, mpIsCredit)}
+                                               {renderCardDetailsRow(item, shownKeys, mpIsPureCredit)}
                                            </>
                                        );
                                    })()}
@@ -1899,19 +2309,31 @@ const DataEditor: React.FC = () => {
                                    </div>
                                )}
 
-                               {mpIsCredit && !mpIsCancelled && (
+                               {mpIsOnCredit && !mpIsCancelled && (
                                    <div className="mt-2 pt-3 border-t border-amber-500/30 space-y-2.5">
                                        <div className="flex flex-wrap items-center gap-2">
                                            <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-500/40 text-xs font-semibold leading-snug">
                                                {t('ce_badgeCredit')}
                                            </span>
                                            <span className="text-xs text-amber-100 leading-snug break-words">
-                                               {mpRateInfo?.rateKnown && mpRateInfo.rate !== null && mpAmount !== null
-                                                   ? t('de_creditCalcLine')
-                                                       .replace('{days}', String(mpDays))
-                                                       .replace('{rate}', formatRateDisplay(mpRateInfo.rate))
-                                                       .replace('{amount}', mpAmount.toLocaleString())
-                                                   : t('ce_rateUnknown')}
+                                               {mpHasCreditPortion && mpCreditPeriod
+                                                   ? (mpRateInfo?.rateKnown && mpRateInfo.rate !== null && mpAmount !== null
+                                                       ? t('de_creditPortionLine')
+                                                           .replace('{start}', mpCreditPeriod.start)
+                                                           .replace('{end}', mpCreditPeriod.end || '—')
+                                                           .replace('{days}', String(mpDays))
+                                                           .replace('{rate}', formatRateDisplay(mpRateInfo.rate))
+                                                           .replace('{amount}', mpAmount.toLocaleString())
+                                                       : t('de_creditPortionLineUnknown')
+                                                           .replace('{start}', mpCreditPeriod.start)
+                                                           .replace('{end}', mpCreditPeriod.end || '—')
+                                                           .replace('{days}', String(mpDays)))
+                                                   : (mpRateInfo?.rateKnown && mpRateInfo.rate !== null && mpAmount !== null
+                                                       ? t('de_creditCalcLine')
+                                                           .replace('{days}', String(mpDays))
+                                                           .replace('{rate}', formatRateDisplay(mpRateInfo.rate))
+                                                           .replace('{amount}', mpAmount.toLocaleString())
+                                                       : t('ce_rateUnknown'))}
                                            </span>
                                        </div>
                                        <div className="flex flex-wrap gap-2">
@@ -1930,6 +2352,19 @@ const DataEditor: React.FC = () => {
                                                {t('de_cancelCredit')}
                                            </button>
                                        </div>
+                                   </div>
+                               )}
+
+                               {mpMergeCandidates.length > 0 && (
+                                   <div className="mt-2 pt-2 border-t border-white/10">
+                                       <button
+                                           type="button"
+                                           onClick={() => openMergeCreditDialog(mp)}
+                                           className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-amber-950/40 hover:bg-amber-900/50 text-amber-200 border border-amber-500/45 text-xs font-bold transition flex items-center justify-center gap-2 leading-snug"
+                                       >
+                                           <ArrowRightLeft size={14} className="shrink-0" />
+                                           <span>{t('de_mergeCreditLink')}</span>
+                                       </button>
                                    </div>
                                )}
                            </div>
@@ -1954,7 +2389,11 @@ const DataEditor: React.FC = () => {
                        </div>
 
                        {Object.keys(editForm)
-                           .filter((key) => !(activeCollection === 'refunds' && (key === 'manpowerId' || key === 'originalEndDate')))
+                           .filter((key) => {
+                               if (activeCollection === 'refunds' && (key === 'manpowerId' || key === 'originalEndDate')) return false;
+                               if (activeCollection === 'manpower' && ['savedAsNew', 'creditStartDate', 'creditEndDate', 'creditCancelledAt', 'creditCancelNote'].includes(key)) return false;
+                               return true;
+                           })
                            .map((key) => (
                            <div key={key} className="space-y-1">
                                <label className="text-xs text-gray-400 font-bold uppercase ml-1 block">
@@ -1966,12 +2405,14 @@ const DataEditor: React.FC = () => {
 
                        {activeCollection === 'manpower' &&
                            editingSavedMember &&
-                           canStartCredit(editingSavedMember, todayEth, data.refunds || [], data.manpower || [], isReadOnly) && (
+                           (canStartCredit(editingSavedMember, todayEth, data.refunds || [], data.manpower || [], isReadOnly) ||
+                               (hasCreditPortion(editingSavedMember) && Number(editingSavedMember.amount) > 0 && !isReadOnly)) && (
                                <StartCreditSection
                                    source={editingSavedMember}
                                    data={data}
                                    todayEthiopian={todayEth}
                                    onStartCredit={handleConfirmContinueCredit}
+                                   onClearCreditDates={handleClearCreditDates}
                                />
                            )}
                    </div>

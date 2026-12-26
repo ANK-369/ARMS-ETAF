@@ -2864,6 +2864,134 @@ export const dictionary: Translations = {
   de_startCreditStartRequiredError: {
     en: "Please select a credit start date.",
     am: "እባክዎ የዱቤ መጀመሪያ ቀን ይምረጡ።"
+  },
+  de_creditPortionLine: {
+    en: "On credit {start} - {end}: {days} days × {rate} birr = {amount} birr",
+    am: "በዱቤ {start} - {end}: {days} ቀን × {rate} ብር = {amount} ብር"
+  },
+  de_creditPortionLineUnknown: {
+    en: "On credit {start} - {end}: {days} days (daily rate unknown)",
+    am: "በዱቤ {start} - {end}: {days} ቀን (ዕለታዊ ዋጋ አልታወቀም)"
+  },
+  de_editCreditDatesLink: {
+    en: "Edit credit dates",
+    am: "የዱቤ ቀኖችን ቀይር"
+  },
+  de_clearCreditDatesBtn: {
+    en: "Clear credit dates",
+    am: "የዱቤ ቀኖችን አጥፋ"
+  },
+  de_creditDatesUpdatedToast: {
+    en: "Credit dates updated",
+    am: "የዱቤ ቀኖች ተዘምነዋል"
+  },
+  de_creditDatesClearedToast: {
+    en: "Credit dates cleared",
+    am: "የዱቤ ቀኖች ተሰርዘዋል"
+  },
+  de_extendEndDateCheckbox: {
+    en: "Extend end date to {creditEnd}",
+    am: "ማብቂያ ቀኑን ወደ {creditEnd} አራዝም"
+  },
+  de_mergeCreditLink: {
+    en: "Merge into main record",
+    am: "ወደ ዋናው መዝገብ አዋህድ"
+  },
+  de_mergeCreditConfirmTitle: {
+    en: "Merge Split Credit Record",
+    am: "የዱቤ መዝገብ አዋህድ"
+  },
+  de_mergeCreditConfirmBody: {
+    en: "This credit record will be merged into {name}'s paid record; the credit dates will be saved on that record and this extra record will be deleted.",
+    am: "ይህ የዱቤ መዝገብ ወደ {name} የከፈለ መዝገብ ይዋሃዳል፤ የዱቤ ቀኖቹ በዚያው መዝገብ ላይ ይቀመጣሉ፣ ይህ ተጨማሪ መዝገብ ይሰረዛል።"
+  },
+  de_mergeCreditChooseSibling: {
+    en: "Choose the paid record to merge into:",
+    am: "የሚዋሃድበትን የከፈለ መዝገብ ይምረጡ:"
+  },
+  de_mergeCreditPreviewTitle: {
+    en: "Resulting single record preview",
+    am: "የውጤቱ አንድ መዝገብ ቅድመ እይታ"
+  },
+  de_mergeCreditSuccessToast: {
+    en: "Credit merged into {name}'s main record",
+    am: "የዱቤ መዝገቡ ወደ {name} ዋና መዝገብ ተዋህዷል"
+  },
+  de_mergeCreditBlockedToast: {
+    en: "Merge could not be completed because the records changed.",
+    am: "መዝገቦቹ ስለተቀየሩ ማዋሃድ አልተቻለም።"
+  },
+  de_bulkTabEdit: {
+    en: "Edit",
+    am: "አስተካክል"
+  },
+  de_bulkCreditCommonStartLabel: {
+    en: "Common credit start day",
+    am: "የጋራ የዱቤ መጀመሪያ ቀን"
+  },
+  de_bulkCreditCommonEndLabel: {
+    en: "Credit end day",
+    am: "የዱቤ ማብቂያ ቀን"
+  },
+  de_bulkCreditRowStartLabel: {
+    en: "Start day",
+    am: "መጀመሪያ ቀን"
+  },
+  de_bulkCreditSelectAllEligible: {
+    en: "Select all eligible",
+    am: "ብቁዎችን ሁሉ ምረጥ"
+  },
+  de_bulkCreditClearSelection: {
+    en: "Clear selection",
+    am: "ምርጫን አጽዳ"
+  },
+  de_bulkCreditDayInputPlaceholder: {
+    en: "Day (1-30)",
+    am: "ቀን (1-30)"
+  },
+  de_bulkCreditReasonNotEnded: {
+    en: "Paid period has not ended yet",
+    am: "የተከፈለው ጊዜ ገና አላለቀም"
+  },
+  de_bulkCreditReasonOpenRefund: {
+    en: "Person left (open refund)",
+    am: "ሰውዬው ወጥቷል (ያልተመለሰ ተመላሽ)"
+  },
+  de_bulkCreditReasonHasCreditPortion: {
+    en: "Already has a credit portion",
+    am: "ቀድሞ የዱቤ ጊዜ አለው"
+  },
+  de_bulkCreditReasonNotPaid: {
+    en: "Not a paid record (amount must be > 0)",
+    am: "የተከፈለ መዝገብ አይደለም (መጠኑ > 0 መሆን አለበት)"
+  },
+  de_bulkCreditReasonStartNotAfterEnd: {
+    en: "Start date must be after the paid end date",
+    am: "የመጀመሪያ ቀኑ ከተከፈለው ማብቂያ ቀን በኋላ መሆን አለበት"
+  },
+  de_bulkCreditReasonStartRequired: {
+    en: "Choose a credit start day",
+    am: "የዱቤ መጀመሪያ ቀን ይምረጡ"
+  },
+  de_bulkCreditReasonOverlap: {
+    en: "Overlaps with another record",
+    am: "ከሌላ መዝገብ ጋር ይደራረባል"
+  },
+  de_bulkCreditStartUpdatedToast: {
+    en: "{m} people started on credit",
+    am: "{m} ሰዎች በዱቤ ጀምረዋል"
+  },
+  de_bulkCreditStartUndoSkipped: {
+    en: "{k} record(s) were skipped because their credit dates changed.",
+    am: "{k} መዝገቦች የዱቤ ቀኖቻቸው ስለተቀየሩ አልተመለሱም።"
+  },
+  vf_creditPortionCardLine: {
+    en: "On credit ({start} - {end}): {days} days × {rate} = {amount} birr",
+    am: "በዱቤ ({start} - {end}): {days} ቀን × {rate} = {amount} ብር"
+  },
+  vf_creditPortionCardUnknown: {
+    en: "On credit ({start} - {end}): daily rate unknown",
+    am: "በዱቤ ({start} - {end}): ዕለታዊ ዋጋ አልታወቀም"
   }
 };
 

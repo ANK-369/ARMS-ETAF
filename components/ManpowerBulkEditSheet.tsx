@@ -2,9 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import CustomSelect from './CustomSelect';
 import { formatRankDisplay } from './GroupedRankSelect';
-import { Manpower } from '../types';
+import { Manpower, Refund } from '../types';
 import { getDaysInEthiopianMonth } from '../services/ethiopianDate';
-import { getEthiopianYearMonth, normalizeEthiopianDateString, validateManpowerDateRange } from '../services/db';
+import {
+  findSamePersonOverlap,
+  getEthiopianYearMonth,
+  isRefundForManpower,
+  normalizeEthiopianDateString,
+  validateManpowerDateRange
+} from '../services/db';
+import { canStartCredit, hasCreditPortion } from '../services/creditEaters';
 import { useLanguage } from '../contexts/LanguageContext';
 
 export type BulkEndDateMode = 'none' | 'set_day' | 'extend_days';
@@ -46,6 +53,25 @@ export interface BulkApplyPayload {
   oldTotal: number;
   newTotal: number;
   diff: number;
+}
+
+export interface BulkStartCreditRow {
+  record: Manpower;
+  baseEligible: boolean;
+  validForDates: boolean;
+  creditStartDate: string;
+  creditEndDate: string;
+  reasonKey?: string;
+}
+
+export interface BulkStartCreditApplyItem {
+  id: string;
+  creditStartDate: string;
+  creditEndDate: string;
+}
+
+export interface BulkStartCreditApplyPayload {
+  items: BulkStartCreditApplyItem[];
 }
 
 const parseIntegerStrict = (raw: string): number | null => {
@@ -241,31 +267,235 @@ export const formatSignedBirrDiff = (diff: number): string => {
   return '0';
 };
 
+export const evaluateBulkStartCreditRows = (
+  records: Manpower[],
+  allManpower: Manpower[],
+  refunds: Refund[],
+  todayEthiopian: string,
+  commonStartDay: string,
+  commonEndDay: string,
+  rowStartDayOverrides: Record<string, string> = {},
+  isReadOnly: boolean = false
+): BulkStartCreditRow[] => {
+  const normToday = normalizeEthiopianDateString(todayEthiopian);
+  return records.map((record) => {
+    const amt = Number(record.amount);
+    const ym = getEthiopianYearMonth(record.endDate) || getEthiopianYearMonth(record.startDate);
+    const [yStr, mStr] = ym ? ym.split('-') : ['', ''];
+    const yNum = parseInt(yStr, 10);
+    const mNum = parseInt(mStr, 10);
+    const maxDays =
+      Number.isFinite(yNum) && Number.isFinite(mNum) && mNum >= 1 && mNum <= 13
+        ? getDaysInEthiopianMonth(yNum, mNum)
+        : 30;
+
+    // Determine base eligibility reason (regardless of chosen start day)
+    let baseReasonKey: string | undefined;
+    if (!Number.isFinite(amt) || amt <= 0) {
+      baseReasonKey = 'de_bulkCreditReasonNotPaid';
+    } else if (hasCreditPortion(record)) {
+      baseReasonKey = 'de_bulkCreditReasonHasCreditPortion';
+    } else {
+      const normEnd = normalizeEthiopianDateString(record.endDate);
+      if (!normEnd || !normToday || !(normEnd < normToday)) {
+        baseReasonKey = 'de_bulkCreditReasonNotEnded';
+      } else {
+        const hasOpenRefund = (refunds || []).some((r) => {
+          if (!isRefundForManpower(r, record)) return false;
+          const normReturn = normalizeEthiopianDateString(r.returnDate) || (r.returnDate ? r.returnDate.trim() : '');
+          return !normReturn;
+        });
+        if (hasOpenRefund) {
+          baseReasonKey = 'de_bulkCreditReasonOpenRefund';
+        }
+      }
+    }
+
+    const baseEligible = !baseReasonKey && canStartCredit(record, todayEthiopian, refunds, allManpower, isReadOnly);
+    if (!baseEligible) {
+      return {
+        record,
+        baseEligible: false,
+        validForDates: false,
+        creditStartDate: '',
+        creditEndDate: '',
+        reasonKey: baseReasonKey || 'de_bulkCreditReasonNotEnded'
+      };
+    }
+
+    const overrideRaw = rowStartDayOverrides[record.id];
+    const startDayStr = overrideRaw !== undefined && overrideRaw.trim() !== '' ? overrideRaw : commonStartDay;
+    const endDayStr = commonEndDay.trim() !== '' ? commonEndDay : String(maxDays);
+
+    const startDayNum = parseIntegerStrict(startDayStr);
+    const endDayNum = parseIntegerStrict(endDayStr);
+
+    if (startDayNum === null) {
+      return {
+        record,
+        baseEligible: true,
+        validForDates: false,
+        creditStartDate: '',
+        creditEndDate: '',
+        reasonKey: 'de_bulkCreditReasonStartRequired'
+      };
+    }
+
+    if (endDayNum === null || startDayNum < 1 || endDayNum < 1 || startDayNum > maxDays || endDayNum > maxDays) {
+      return {
+        record,
+        baseEligible: true,
+        validForDates: false,
+        creditStartDate: '',
+        creditEndDate: '',
+        reasonKey: 'de_bulkExceedsMonthEnd'
+      };
+    }
+
+    const creditStartDate = formatDateYMD(yNum, mNum, startDayNum);
+    const creditEndDate = formatDateYMD(yNum, mNum, endDayNum);
+
+    const rangeErr = validateManpowerDateRange(creditStartDate, creditEndDate);
+    if (rangeErr === 'end_before_start') {
+      return {
+        record,
+        baseEligible: true,
+        validForDates: false,
+        creditStartDate,
+        creditEndDate,
+        reasonKey: 'de_bulkEndBeforeStart'
+      };
+    }
+    if (rangeErr !== null) {
+      return {
+        record,
+        baseEligible: true,
+        validForDates: false,
+        creditStartDate,
+        creditEndDate,
+        reasonKey: 'de_bulkInvalidDate'
+      };
+    }
+
+    const normPaidEnd = normalizeEthiopianDateString(record.endDate) || '';
+    if (!(creditStartDate > normPaidEnd)) {
+      return {
+        record,
+        baseEligible: true,
+        validForDates: false,
+        creditStartDate,
+        creditEndDate,
+        reasonKey: 'de_bulkCreditReasonStartNotAfterEnd'
+      };
+    }
+
+    const overlap = findSamePersonOverlap(
+      allManpower || [],
+      record.id,
+      record.firstName,
+      record.lastName,
+      creditStartDate,
+      creditEndDate
+    );
+    if (overlap) {
+      return {
+        record,
+        baseEligible: true,
+        validForDates: false,
+        creditStartDate,
+        creditEndDate,
+        reasonKey: 'de_bulkCreditReasonOverlap'
+      };
+    }
+
+    return {
+      record,
+      baseEligible: true,
+      validForDates: true,
+      creditStartDate,
+      creditEndDate
+    };
+  });
+};
+
 interface ManpowerBulkEditSheetProps {
   isOpen: boolean;
   records: Manpower[];
+  allManpower?: Manpower[];
+  refunds?: Refund[];
+  todayEthiopian?: string;
+  isReadOnly?: boolean;
   onClose: () => void;
   onRequestApply: (payload: BulkApplyPayload) => void;
+  onRequestStartCreditApply?: (payload: BulkStartCreditApplyPayload) => void;
 }
 
 const ManpowerBulkEditSheet: React.FC<ManpowerBulkEditSheetProps> = ({
   isOpen,
   records,
+  allManpower = [],
+  refunds = [],
+  todayEthiopian = '',
+  isReadOnly = false,
   onClose,
-  onRequestApply
+  onRequestApply,
+  onRequestStartCreditApply
 }) => {
   const { t } = useLanguage();
+  const [activeTab, setActiveTab] = useState<'edit' | 'start_credit'>('edit');
   const [endDateRule, setEndDateRule] = useState<BulkEndDateRule>({ mode: 'none', value: '' });
   const [amountRule, setAmountRule] = useState<BulkAmountRule>({ mode: 'none', value: '' });
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
 
+  // Start credit segment state (NOBODY selected by default; start day empty/required)
+  const [commonStartDay, setCommonStartDay] = useState('');
+  const [commonEndDay, setCommonEndDay] = useState('');
+  const [rowStartOverrides, setRowStartOverrides] = useState<Record<string, string>>({});
+  const [selectedCreditIds, setSelectedCreditIds] = useState<Set<string>>(() => new Set());
+
+  const defaultMonthMaxDay = useMemo(() => {
+    for (let i = 0; i < records.length; i++) {
+      const ym = getEthiopianYearMonth(records[i].endDate) || getEthiopianYearMonth(records[i].startDate);
+      if (ym) {
+        const [y, m] = ym.split('-');
+        const yNum = parseInt(y, 10);
+        const mNum = parseInt(m, 10);
+        if (Number.isFinite(yNum) && Number.isFinite(mNum) && mNum >= 1 && mNum <= 13) {
+          return getDaysInEthiopianMonth(yNum, mNum);
+        }
+      }
+    }
+    return 30;
+  }, [records]);
+
+  const hasAnyStartCreditEligible = useMemo(
+    () =>
+      Boolean(
+        onRequestStartCreditApply &&
+          todayEthiopian &&
+          records.some((r) => canStartCredit(r, todayEthiopian, refunds, allManpower, isReadOnly))
+      ),
+    [records, allManpower, refunds, todayEthiopian, isReadOnly, onRequestStartCreditApply]
+  );
+
   useEffect(() => {
     if (isOpen) {
+      setActiveTab('edit');
       setEndDateRule({ mode: 'none', value: '' });
       setAmountRule({ mode: 'none', value: '' });
       setExcludedIds(new Set());
+      setCommonStartDay('');
+      setCommonEndDay(String(defaultMonthMaxDay));
+      setRowStartOverrides({});
+      setSelectedCreditIds(new Set());
     }
-  }, [isOpen]);
+  }, [isOpen, defaultMonthMaxDay]);
+
+  useEffect(() => {
+    if (activeTab === 'start_credit' && !hasAnyStartCreditEligible) {
+      setActiveTab('edit');
+    }
+  }, [activeTab, hasAnyStartCreditEligible]);
 
   const previewRows = useMemo(
     () => computeManpowerBulkPreview(records, endDateRule, amountRule),
@@ -279,8 +509,29 @@ const ManpowerBulkEditSheet: React.FC<ManpowerBulkEditSheetProps> = ({
 
   const totals = useMemo(() => getBulkSelectionTotals(selectedValidRows), [selectedValidRows]);
 
+  const creditRows = useMemo(
+    () =>
+      evaluateBulkStartCreditRows(
+        records,
+        allManpower,
+        refunds,
+        todayEthiopian,
+        commonStartDay,
+        commonEndDay,
+        rowStartOverrides,
+        isReadOnly
+      ),
+    [records, allManpower, refunds, todayEthiopian, commonStartDay, commonEndDay, rowStartOverrides, isReadOnly]
+  );
+
+  const selectedValidCreditRows = useMemo(
+    () => creditRows.filter((row) => row.validForDates && selectedCreditIds.has(row.record.id)),
+    [creditRows, selectedCreditIds]
+  );
+
   const rulesReady = isBulkRuleConfigured(endDateRule, amountRule);
   const canApply = rulesReady && selectedValidRows.length > 0;
+  const canApplyCredit = selectedValidCreditRows.length > 0;
 
   if (!isOpen) return null;
 
@@ -326,7 +577,7 @@ const ManpowerBulkEditSheet: React.FC<ManpowerBulkEditSheetProps> = ({
       }}
     >
       {/* Fixed Header */}
-      <header className="shrink-0 bg-military-800 border-b border-military-700 px-4 py-3 shadow-md">
+      <header className="shrink-0 bg-military-800 border-b border-military-700 px-4 py-3 shadow-md space-y-2.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h3 className="text-white font-bold text-base sm:text-lg leading-snug break-words">
@@ -345,10 +596,39 @@ const ManpowerBulkEditSheet: React.FC<ManpowerBulkEditSheetProps> = ({
             <X size={20} />
           </button>
         </div>
+
+        {hasAnyStartCreditEligible && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('edit')}
+              className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-bold border transition whitespace-nowrap ${
+                activeTab === 'edit'
+                  ? 'bg-gold-500 text-black border-gold-400'
+                  : 'bg-slate-900 text-gray-300 border-gray-700 hover:border-gray-500'
+              }`}
+            >
+              {t('de_bulkTabEdit')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('start_credit')}
+              className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-bold border transition whitespace-nowrap ${
+                activeTab === 'start_credit'
+                  ? 'bg-amber-400 text-black border-amber-300'
+                  : 'bg-slate-900 text-amber-300 border-amber-500/40 hover:border-amber-400'
+              }`}
+            >
+              {t('de_startCreditBtn')}
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Scrolling Body */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar">
+        {activeTab === 'edit' ? (
+        <>
         {/* Field Rules */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="bg-military-900 border border-military-700 rounded-xl p-3 space-y-2.5 min-w-0">
@@ -504,10 +784,168 @@ const ManpowerBulkEditSheet: React.FC<ManpowerBulkEditSheetProps> = ({
             );
           })}
         </div>
+        </>
+        ) : (
+        <>
+          {/* Start Credit Common Date Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="bg-military-900 border border-amber-500/35 rounded-xl p-3 space-y-2 min-w-0">
+              <label className="text-xs font-bold text-amber-300 uppercase tracking-wide block break-words">
+                {t('de_bulkCreditCommonStartLabel')}
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={defaultMonthMaxDay}
+                step={1}
+                value={commonStartDay}
+                onChange={(e) => setCommonStartDay(e.target.value)}
+                placeholder={t('de_startCreditDayPlaceholder')}
+                className="w-full min-h-[40px] bg-black/40 border border-gray-600 focus:border-amber-400 rounded-lg px-3 py-2 text-sm text-white font-mono outline-none"
+              />
+            </div>
+
+            <div className="bg-military-900 border border-amber-500/35 rounded-xl p-3 space-y-2 min-w-0">
+              <label className="text-xs font-bold text-amber-300 uppercase tracking-wide block break-words">
+                {t('de_bulkCreditCommonEndLabel')}
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={defaultMonthMaxDay}
+                step={1}
+                value={commonEndDay}
+                onChange={(e) => setCommonEndDay(e.target.value)}
+                placeholder={String(defaultMonthMaxDay)}
+                className="w-full min-h-[40px] bg-black/40 border border-gray-600 focus:border-amber-400 rounded-lg px-3 py-2 text-sm text-white font-mono outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Selection Controls */}
+          <div className="bg-military-900/90 border border-amber-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <span className="text-xs font-bold text-white leading-snug">
+              {selectedValidCreditRows.length} / {creditRows.length}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedCreditIds(
+                    new Set(creditRows.filter((r) => r.validForDates).map((r) => r.record.id))
+                  )
+                }
+                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-gray-600 text-xs font-semibold text-gray-200 transition whitespace-nowrap"
+              >
+                {t('de_bulkCreditSelectAllEligible')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedCreditIds(new Set())}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-gray-600 text-xs font-semibold text-gray-200 transition whitespace-nowrap"
+              >
+                {t('de_bulkCreditClearSelection')}
+              </button>
+            </div>
+          </div>
+
+          {/* Rows */}
+          <div className="space-y-2 min-w-0 pb-2">
+            {creditRows.map((row) => {
+              const { record } = row;
+              const fullName = `${record.firstName || ''} ${record.lastName || ''}`.trim() || '—';
+              const isChecked = row.validForDates && selectedCreditIds.has(record.id);
+              const overrideVal = rowStartOverrides[record.id] ?? '';
+
+              return (
+                <div
+                  key={record.id}
+                  className={`rounded-xl border p-2.5 flex items-start gap-2 min-w-0 transition ${
+                    !row.baseEligible
+                      ? 'bg-slate-900/50 border-gray-800 opacity-55'
+                      : !row.validForDates
+                        ? 'bg-amber-950/20 border-amber-500/35'
+                        : isChecked
+                          ? 'bg-military-900 border-amber-400/70'
+                          : 'bg-military-900/80 border-military-700'
+                  }`}
+                >
+                  <label className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      disabled={!row.validForDates}
+                      onChange={() => {
+                        if (!row.validForDates) return;
+                        setSelectedCreditIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(record.id)) next.delete(record.id);
+                          else next.add(record.id);
+                          return next;
+                        });
+                      }}
+                      className="w-5 h-5 accent-amber-400 cursor-pointer disabled:cursor-not-allowed"
+                    />
+                  </label>
+
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <span className="text-sm font-bold text-white leading-snug break-words">{fullName}</span>
+                      <span className="text-xs font-mono text-gray-300 whitespace-nowrap">
+                        {formatMoney(Number(record.amount) || 0)} {t('birr')}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono text-gray-300">
+                      <span>{record.startDate} - {record.endDate}</span>
+                      {row.validForDates && (
+                        <span className="text-amber-300 font-bold">
+                          → {row.creditStartDate} - {row.creditEndDate}
+                        </span>
+                      )}
+                    </div>
+
+                    {row.baseEligible && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="text-[11px] text-gray-400 font-semibold">
+                          {t('de_bulkCreditRowStartLabel')}:
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={defaultMonthMaxDay}
+                          step={1}
+                          value={overrideVal}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRowStartOverrides((prev) => ({ ...prev, [record.id]: val }));
+                          }}
+                          placeholder={commonStartDay || t('de_startCreditDayPlaceholder')}
+                          className="w-24 min-h-[40px] bg-black/40 border border-gray-600 focus:border-amber-400 rounded-lg px-2 py-1 text-xs text-white font-mono outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {row.reasonKey && (
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200/90 leading-snug break-words">
+                        <AlertTriangle size={14} className="shrink-0 text-amber-400" />
+                        <span>{t(row.reasonKey)}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+        )}
       </div>
 
       {/* Fixed Footer */}
-      <footer className="shrink-0 bg-military-800 border-t border-military-700 px-4 py-3 flex items-center justify-end gap-2 shadow-[0_-4px_20px_rgba(0,0,0,0.4)]">
+      <footer className="shrink-0 bg-military-800 border-t border-military-700 px-4 py-3 flex flex-wrap items-center justify-end gap-2 shadow-[0_-4px_20px_rgba(0,0,0,0.4)]">
         <button
           type="button"
           onClick={onClose}
@@ -515,25 +953,49 @@ const ManpowerBulkEditSheet: React.FC<ManpowerBulkEditSheetProps> = ({
         >
           {t('cancel')}
         </button>
-        <button
-          type="button"
-          disabled={!canApply}
-          onClick={() =>
-            onRequestApply({
-              rows: selectedValidRows,
-              oldTotal: totals.oldTotal,
-              newTotal: totals.newTotal,
-              diff: totals.diff
-            })
-          }
-          className={`min-h-[40px] px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
-            canApply
-              ? 'bg-gold-500 hover:bg-gold-600 text-black border border-gold-400 shadow-lg'
-              : 'bg-gray-700 text-gray-400 border border-gray-600 cursor-not-allowed'
-          }`}
-        >
-          {t('de_bulkApplyBtn').replace('{m}', String(selectedValidRows.length))}
-        </button>
+        {activeTab === 'edit' ? (
+          <button
+            type="button"
+            disabled={!canApply}
+            onClick={() =>
+              onRequestApply({
+                rows: selectedValidRows,
+                oldTotal: totals.oldTotal,
+                newTotal: totals.newTotal,
+                diff: totals.diff
+              })
+            }
+            className={`min-h-[40px] px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+              canApply
+                ? 'bg-gold-500 hover:bg-gold-600 text-black border border-gold-400 shadow-lg'
+                : 'bg-gray-700 text-gray-400 border border-gray-600 cursor-not-allowed'
+            }`}
+          >
+            {t('de_bulkApplyBtn').replace('{m}', String(selectedValidRows.length))}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!canApplyCredit}
+            onClick={() => {
+              if (!canApplyCredit || !onRequestStartCreditApply) return;
+              onRequestStartCreditApply({
+                items: selectedValidCreditRows.map((r) => ({
+                  id: r.record.id,
+                  creditStartDate: r.creditStartDate,
+                  creditEndDate: r.creditEndDate
+                }))
+              });
+            }}
+            className={`min-h-[40px] px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+              canApplyCredit
+                ? 'bg-amber-400 hover:bg-amber-300 text-black border border-amber-300 shadow-lg'
+                : 'bg-gray-700 text-gray-400 border border-gray-600 cursor-not-allowed'
+            }`}
+          >
+            {t('de_startCreditBtn')} ({selectedValidCreditRows.length})
+          </button>
+        )}
       </footer>
     </div>
   );

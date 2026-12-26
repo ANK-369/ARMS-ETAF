@@ -10,7 +10,14 @@ import {
   normalizeEthiopianDateString,
   validateManpowerDateRange
 } from '../services/db';
-import { getCreditAmount, getCreditDays, getDailyRate } from '../services/creditEaters';
+import {
+  getCreditAmount,
+  getCreditDays,
+  getCreditPeriod,
+  getDailyRate,
+  hasCreditPortion,
+  isCreditCancelled
+} from '../services/creditEaters';
 import {
   ETHIOPIAN_MONTHS,
   ETHIOPIAN_MONTHS_AMHARIC,
@@ -47,6 +54,7 @@ export interface StartCreditSectionProps {
   data: AppData;
   todayEthiopian?: string;
   onStartCredit: (payload: ContinueCreditPayload) => void;
+  onClearCreditDates?: (source: Manpower) => void;
 }
 
 const formatRate = (rate: number): string =>
@@ -122,6 +130,8 @@ export const computeContinueCreditPreview = (
     amount: 0,
     startDate,
     endDate,
+    creditStartDate: undefined,
+    creditEndDate: undefined,
     creditCancelledAt: undefined,
     creditCancelNote: undefined
   };
@@ -140,9 +150,15 @@ export const StartCreditSection: React.FC<StartCreditSectionProps> = ({
   source,
   data,
   todayEthiopian,
-  onStartCredit
+  onStartCredit,
+  onClearCreditDates
 }) => {
   const { t, language } = useLanguage();
+
+  const existingPortion = useMemo(
+    () => (hasCreditPortion(source) ? getCreditPeriod(source) : null),
+    [source]
+  );
 
   const sourceYM = useMemo(
     () => getEthiopianYearMonth(source.endDate) || getEthiopianYearMonth(source.startDate),
@@ -163,13 +179,15 @@ export const StartCreditSection: React.FC<StartCreditSectionProps> = ({
     return { yStr, mStr, yearNum, monthNum, lastDayNum, monthLastDate, monthName };
   }, [sourceYM, language]);
 
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState(() => monthMeta?.monthLastDate || '');
+  const [isEditingExisting, setIsEditingExisting] = useState(false);
+  const [startDate, setStartDate] = useState(() => existingPortion?.start || '');
+  const [endDate, setEndDate] = useState(() => existingPortion?.end || monthMeta?.monthLastDate || '');
 
   useEffect(() => {
-    setStartDate('');
-    setEndDate(monthMeta?.monthLastDate || '');
-  }, [source.id, monthMeta?.monthLastDate]);
+    setIsEditingExisting(false);
+    setStartDate(existingPortion?.start || '');
+    setEndDate(existingPortion?.end || monthMeta?.monthLastDate || '');
+  }, [source.id, existingPortion?.start, existingPortion?.end, monthMeta?.monthLastDate]);
 
   const dayOptions = useMemo(() => {
     if (!monthMeta) return [];
@@ -194,11 +212,70 @@ export const StartCreditSection: React.FC<StartCreditSectionProps> = ({
     [source, data, startDate, endDate, todayEthiopian]
   );
 
+  const existingSummary = useMemo(() => {
+    if (!existingPortion) return null;
+    const prev = computeContinueCreditPreview(
+      source,
+      data,
+      existingPortion.start,
+      existingPortion.end,
+      todayEthiopian
+    );
+    return {
+      ...prev,
+      cancelled: isCreditCancelled(source),
+      start: existingPortion.start,
+      end: existingPortion.end
+    };
+  }, [existingPortion, source, data, todayEthiopian]);
+
   const canSubmit = validationError === '';
   const hasStartDate = Boolean(startDate && startDate.trim());
   const paidStartLabel = source.startDate ? formatEthiopianDate(source.startDate, language) : '—';
   const paidEndLabel = source.endDate ? formatEthiopianDate(source.endDate, language) : '—';
   const paidAmountLabel = Number(source.amount || 0).toLocaleString();
+
+  if (existingSummary && !isEditingExisting) {
+    return (
+      <section
+        data-testid="existing-credit-section"
+        className="mt-4 pt-4 border-t border-amber-500/40 bg-amber-950/20 border rounded-xl p-3 sm:p-4 space-y-3 min-w-0"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-500/40 text-xs font-semibold leading-snug">
+              {existingSummary.cancelled ? t('ce_badgeCreditCancelled') : t('ce_badgeCredit')}
+            </span>
+            <h4 className="text-sm font-bold text-amber-200 leading-snug break-words">
+              {t('de_startCreditBtn')}
+            </h4>
+          </div>
+        </div>
+
+        <div className="text-xs text-amber-100 leading-relaxed break-words">
+          {!existingSummary.cancelled && existingSummary.rateKnown && existingSummary.rate !== null && existingSummary.amount !== null
+            ? t('de_creditPortionLine')
+                .replace('{start}', existingSummary.start)
+                .replace('{end}', existingSummary.end)
+                .replace('{days}', String(existingSummary.days))
+                .replace('{rate}', formatRate(existingSummary.rate))
+                .replace('{amount}', existingSummary.amount.toLocaleString())
+            : t('de_creditPortionLineUnknown')
+                .replace('{start}', existingSummary.start)
+                .replace('{end}', existingSummary.end)
+                .replace('{days}', String(existingSummary.days))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsEditingExisting(true)}
+          className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-500/50 text-xs font-bold text-amber-200 transition leading-snug"
+        >
+          {t('de_editCreditDatesLink')}
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -207,7 +284,7 @@ export const StartCreditSection: React.FC<StartCreditSectionProps> = ({
     >
       <div className="space-y-1 min-w-0">
         <h4 className="text-sm font-bold text-amber-300 leading-snug break-words">
-          {t('de_startCreditBtn')}
+          {existingSummary ? t('de_editCreditDatesLink') : t('de_startCreditBtn')}
         </h4>
         <p className="text-xs text-gray-300 leading-snug break-words">
           {t('de_startCreditPaidPeriodLine')
@@ -274,25 +351,55 @@ export const StartCreditSection: React.FC<StartCreditSectionProps> = ({
         </div>
       )}
 
-      <button
-        type="button"
-        disabled={!canSubmit}
-        onClick={() => {
-          if (!canSubmit) return;
-          onStartCredit({
-            source,
-            startDate: normalizeEthiopianDateString(startDate) || startDate,
-            endDate: normalizeEthiopianDateString(endDate) || endDate
-          });
-        }}
-        className={`w-full min-h-[40px] px-4 py-2 rounded-lg text-sm font-bold transition leading-snug ${
-          canSubmit
-            ? 'bg-gold-500 hover:bg-gold-600 text-black border border-gold-400 shadow-lg'
-            : 'bg-gray-700 text-gray-400 border border-gray-600 cursor-not-allowed'
-        }`}
-      >
-        {t('de_startCreditBtn')}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={!canSubmit}
+          onClick={() => {
+            if (!canSubmit) return;
+            onStartCredit({
+              source,
+              startDate: normalizeEthiopianDateString(startDate) || startDate,
+              endDate: normalizeEthiopianDateString(endDate) || endDate
+            });
+            setIsEditingExisting(false);
+          }}
+          className={`flex-1 min-h-[40px] px-4 py-2 rounded-lg text-sm font-bold transition leading-snug ${
+            canSubmit
+              ? 'bg-gold-500 hover:bg-gold-600 text-black border border-gold-400 shadow-lg'
+              : 'bg-gray-700 text-gray-400 border border-gray-600 cursor-not-allowed'
+          }`}
+        >
+          {existingSummary ? t('saveChanges') : t('de_startCreditBtn')}
+        </button>
+
+        {existingSummary && onClearCreditDates && (
+          <button
+            type="button"
+            onClick={() => {
+              onClearCreditDates(source);
+              setIsEditingExisting(false);
+            }}
+            className="min-h-[40px] px-3 py-2 rounded-lg bg-transparent hover:bg-red-950/60 text-red-300 border border-red-500/70 text-xs font-bold transition leading-snug"
+          >
+            {t('de_clearCreditDatesBtn')}
+          </button>
+        )}
+
+        {existingSummary && (
+          <button
+            type="button"
+            onClick={() => {
+              setStartDate(existingSummary.start);
+              setEndDate(existingSummary.end);
+              setIsEditingExisting(false);
+            }}
+            className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-gray-600 text-xs font-bold text-gray-200 transition leading-snug"
+          >
+            {t('cancel')}
+          </button>
+        )}
+      </div>
     </section>
   );
 };

@@ -22,6 +22,11 @@ export interface CreditSummary {
   earlierUnknownCount: number;
 }
 
+export interface CreditPeriod {
+  start: string;
+  end: string;
+}
+
 export const isCreditEater = (m: Manpower): boolean => {
   const amt = Number(m.amount);
   return !Number.isFinite(amt) || amt <= 0;
@@ -29,6 +34,46 @@ export const isCreditEater = (m: Manpower): boolean => {
 
 export const isCreditCancelled = (m: Manpower): boolean => {
   return Boolean(m.creditCancelledAt && m.creditCancelledAt.trim());
+};
+
+export const hasCreditPortion = (m: Manpower | null | undefined): boolean => {
+  if (!m || !m.creditStartDate) return false;
+  return Boolean(normalizeEthiopianDateString(m.creditStartDate));
+};
+
+export const getCreditPeriod = (m: Manpower | null | undefined): CreditPeriod | null => {
+  if (!m) return null;
+  const normCreditStart = normalizeEthiopianDateString(m.creditStartDate);
+  if (normCreditStart) {
+    const normCreditEnd = normalizeEthiopianDateString(m.creditEndDate);
+    if (normCreditEnd) {
+      return { start: normCreditStart, end: normCreditEnd };
+    }
+    const [yStr, mStr] = normCreditStart.split('-');
+    const yearNum = parseInt(yStr, 10);
+    const monthNum = parseInt(mStr, 10);
+    if (Number.isFinite(yearNum) && Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 13) {
+      const lastDay = getDaysInEthiopianMonth(yearNum, monthNum);
+      return {
+        start: normCreditStart,
+        end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`
+      };
+    }
+    return { start: normCreditStart, end: normCreditStart };
+  }
+
+  if (isCreditEater(m)) {
+    const normStart = normalizeEthiopianDateString(m.startDate);
+    const normEnd = normalizeEthiopianDateString(m.endDate);
+    if (!normStart || !normEnd) return null;
+    return { start: normStart, end: normEnd };
+  }
+
+  return null;
+};
+
+export const isOnCredit = (m: Manpower | null | undefined): boolean => {
+  return getCreditPeriod(m) !== null;
 };
 
 const getModeAmount = (amounts: number[]): number | null => {
@@ -140,8 +185,10 @@ export const getCreditDays = (
   m: Manpower,
   today: string = getCurrentEthiopianDate()
 ): number => {
-  const startNum = ethiopianDateToDayNumber(m.startDate);
-  const endNum = ethiopianDateToDayNumber(m.endDate);
+  const period = getCreditPeriod(m);
+  if (!period) return 0;
+  const startNum = ethiopianDateToDayNumber(period.start);
+  const endNum = ethiopianDateToDayNumber(period.end);
   const todayNum = ethiopianDateToDayNumber(today);
   if (startNum === null || endNum === null || todayNum === null) return 0;
   if (endNum < startNum) return 0;
@@ -157,6 +204,7 @@ export const getCreditAmount = (
   today: string = getCurrentEthiopianDate()
 ): number | null => {
   if (isCreditCancelled(m)) return 0;
+  if (!getCreditPeriod(m)) return 0;
   if (rate === null || !Number.isFinite(rate) || rate <= 0) return null;
   const days = getCreditDays(m, today);
   return Math.round(rate * days);
@@ -178,7 +226,7 @@ export const summarizeCredit = (
   const { rate, rateKnown } = getDailyRate(data, yStr, mStr);
 
   const people = allManpower.filter(
-    m => isManpowerInMonth(m, yStr, mStr) && isCreditEater(m) && !isCreditCancelled(m)
+    m => isManpowerInMonth(m, yStr, mStr) && isOnCredit(m) && !isCreditCancelled(m)
   );
   const peopleSet = new Set(people);
 
@@ -188,7 +236,7 @@ export const summarizeCredit = (
 
   const earlierPeople = allManpower.filter(m => {
     if (peopleSet.has(m)) return false;
-    if (!isCreditEater(m) || isCreditCancelled(m)) return false;
+    if (!isOnCredit(m) || isCreditCancelled(m)) return false;
     if (isManpowerInMonth(m, yStr, mStr)) return false;
     const ym = getEthiopianYearMonth(m.startDate) || getEthiopianYearMonth(m.endDate);
     return Boolean(ym && ym < targetYM);
@@ -248,6 +296,9 @@ export const canStartCredit = (
   const amt = Number(saved.amount);
   if (!Number.isFinite(amt) || amt <= 0) return false;
 
+  // Record must not already carry a credit portion
+  if (hasCreditPortion(saved)) return false;
+
   const normEnd = normalizeEthiopianDateString(saved.endDate);
   const normToday = normalizeEthiopianDateString(todayEthiopian);
   if (!normEnd || !normToday) return false;
@@ -260,24 +311,42 @@ export const canStartCredit = (
   });
   if (hasOpenRefund) return false;
 
-  const savedYM = getEthiopianYearMonth(saved.endDate) || getEthiopianYearMonth(saved.startDate);
-  const savedFirst = (saved.firstName || '').trim().toLowerCase();
-  const savedLast = (saved.lastName || '').trim().toLowerCase();
-  if (savedYM && (savedFirst || savedLast)) {
-    const hasFollowingCredit = (manpowerList || []).some((m) => {
-      if (String(m.id) === String(saved.id)) return false;
-      if (!isCreditEater(m)) return false;
-      const mFirst = (m.firstName || '').trim().toLowerCase();
-      const mLast = (m.lastName || '').trim().toLowerCase();
-      if (mFirst !== savedFirst || mLast !== savedLast) return false;
-      const mYM = getEthiopianYearMonth(m.startDate) || getEthiopianYearMonth(m.endDate);
-      if (!mYM || mYM !== savedYM) return false;
-      const mStart = normalizeEthiopianDateString(m.startDate);
-      return Boolean(mStart && mStart > normEnd);
-    });
-    if (hasFollowingCredit) return false;
-  }
-
   return true;
 };
+
+export const findMergeablePaidSiblings = (
+  creditRecord: Manpower | null | undefined,
+  manpowerList: Manpower[] = []
+): Manpower[] => {
+  if (!creditRecord) return [];
+  if (!isCreditEater(creditRecord)) return [];
+  if (hasCreditPortion(creditRecord)) return [];
+
+  const normCreditStart = normalizeEthiopianDateString(creditRecord.startDate);
+  if (!normCreditStart) return [];
+
+  const creditYM = getEthiopianYearMonth(creditRecord.startDate) || getEthiopianYearMonth(creditRecord.endDate);
+  const first = (creditRecord.firstName || '').trim().toLowerCase();
+  const last = (creditRecord.lastName || '').trim().toLowerCase();
+  if (!creditYM || (!first && !last)) return [];
+
+  return (manpowerList || []).filter((candidate) => {
+    if (!candidate || String(candidate.id) === String(creditRecord.id)) return false;
+    const candAmt = Number(candidate.amount);
+    if (!Number.isFinite(candAmt) || candAmt <= 0) return false;
+    if (hasCreditPortion(candidate)) return false;
+
+    const samePerson =
+      (candidate.firstName || '').trim().toLowerCase() === first &&
+      (candidate.lastName || '').trim().toLowerCase() === last;
+    if (!samePerson) return false;
+
+    const candYM = getEthiopianYearMonth(candidate.endDate) || getEthiopianYearMonth(candidate.startDate);
+    if (!candYM || candYM !== creditYM) return false;
+
+    const normCandEnd = normalizeEthiopianDateString(candidate.endDate);
+    return Boolean(normCandEnd && normCandEnd < normCreditStart);
+  });
+};
+
 

@@ -1365,6 +1365,16 @@ export const updateItem = <T>(collection: keyof AppData, id: string, updatedFiel
       }
     }
     if (collection === 'manpower') {
+      if (!updated.creditStartDate || String(updated.creditStartDate).trim() === '') {
+        delete updated.creditStartDate;
+      } else {
+        updated.creditStartDate = normalizeEthiopianDateString(updated.creditStartDate) || String(updated.creditStartDate).trim();
+      }
+      if (!updated.creditEndDate || String(updated.creditEndDate).trim() === '') {
+        delete updated.creditEndDate;
+      } else {
+        updated.creditEndDate = normalizeEthiopianDateString(updated.creditEndDate) || String(updated.creditEndDate).trim();
+      }
       if (!updated.creditCancelledAt || String(updated.creditCancelledAt).trim() === '') {
         delete updated.creditCancelledAt;
       }
@@ -1455,6 +1465,16 @@ export const updateItems = <T>(
       }
     }
     if (collection === 'manpower') {
+      if (!updated.creditStartDate || String(updated.creditStartDate).trim() === '') {
+        delete updated.creditStartDate;
+      } else {
+        updated.creditStartDate = normalizeEthiopianDateString(updated.creditStartDate) || String(updated.creditStartDate).trim();
+      }
+      if (!updated.creditEndDate || String(updated.creditEndDate).trim() === '') {
+        delete updated.creditEndDate;
+      } else {
+        updated.creditEndDate = normalizeEthiopianDateString(updated.creditEndDate) || String(updated.creditEndDate).trim();
+      }
       if (!updated.creditCancelledAt || String(updated.creditCancelledAt).trim() === '') {
         delete updated.creditCancelledAt;
       }
@@ -1559,6 +1579,115 @@ export const removeItemsByIds = (collection: keyof AppData, ids: string[]): stri
   saveDB(db);
   return removedIds;
 };
+
+export interface MergeSplitCreditResult {
+  creditSnapshot: Manpower;
+  siblingSnapshot: Manpower;
+  mergedRecord: Manpower;
+}
+
+// Atomically merges an old split credit record (amount 0/empty) into a paid sibling record in one save
+export const mergeSplitCreditIntoSibling = (
+  creditId: string,
+  siblingId: string
+): MergeSplitCreditResult | null => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') return null;
+  if (!creditId || !siblingId || String(creditId) === String(siblingId)) return null;
+
+  const db = getDB();
+  const list = db.manpower || [];
+  const creditIdx = list.findIndex((m) => String(m.id) === String(creditId));
+  const siblingIdx = list.findIndex((m) => String(m.id) === String(siblingId));
+  if (creditIdx === -1 || siblingIdx === -1) return null;
+
+  const creditRec = list[creditIdx];
+  const siblingRec = list[siblingIdx];
+
+  // Guard: only a pure credit eater (amount empty or <= 0) without its own merged portion can be merged
+  const creditAmt = Number(creditRec.amount);
+  if (Number.isFinite(creditAmt) && creditAmt > 0) return null;
+  if (creditRec.creditStartDate && String(creditRec.creditStartDate).trim() !== '') return null;
+
+  // Guard: sibling must be a paid record (> 0) with no existing credit portion (prevents double merge)
+  const siblingAmt = Number(siblingRec.amount);
+  if (!Number.isFinite(siblingAmt) || siblingAmt <= 0) return null;
+  if (siblingRec.creditStartDate && String(siblingRec.creditStartDate).trim() !== '') return null;
+
+  // Guard: same person, same month, sibling ends strictly before credit starts
+  const samePerson =
+    (creditRec.firstName || '').trim().toLowerCase() === (siblingRec.firstName || '').trim().toLowerCase() &&
+    (creditRec.lastName || '').trim().toLowerCase() === (siblingRec.lastName || '').trim().toLowerCase();
+  if (!samePerson) return null;
+
+  const normCreditStart = normalizeEthiopianDateString(creditRec.startDate);
+  const normCreditEnd = normalizeEthiopianDateString(creditRec.endDate);
+  const normSiblingEnd = normalizeEthiopianDateString(siblingRec.endDate);
+  if (!normCreditStart || !normSiblingEnd) return null;
+
+  const creditYM = getEthiopianYearMonth(creditRec.startDate) || getEthiopianYearMonth(creditRec.endDate);
+  const siblingYM = getEthiopianYearMonth(siblingRec.endDate) || getEthiopianYearMonth(siblingRec.startDate);
+  if (!creditYM || !siblingYM || creditYM !== siblingYM) return null;
+  if (!(normSiblingEnd < normCreditStart)) return null;
+
+  const creditSnapshot: Manpower = JSON.parse(JSON.stringify(creditRec));
+  const siblingSnapshot: Manpower = JSON.parse(JSON.stringify(siblingRec));
+
+  const mergedRecord: Manpower = {
+    ...siblingRec,
+    creditStartDate: normCreditStart
+  };
+  if (normCreditEnd) {
+    mergedRecord.creditEndDate = normCreditEnd;
+  } else {
+    delete mergedRecord.creditEndDate;
+  }
+  if (creditRec.creditCancelledAt && String(creditRec.creditCancelledAt).trim() !== '') {
+    mergedRecord.creditCancelledAt = creditRec.creditCancelledAt;
+  }
+  if (creditRec.creditCancelNote && String(creditRec.creditCancelNote).trim() !== '') {
+    mergedRecord.creditCancelNote = creditRec.creditCancelNote;
+  }
+
+  db.manpower[siblingIdx] = mergedRecord;
+  db.manpower = db.manpower.filter((m) => String(m.id) !== String(creditId));
+  saveDB(db);
+
+  return {
+    creditSnapshot,
+    siblingSnapshot,
+    mergedRecord: JSON.parse(JSON.stringify(mergedRecord))
+  };
+};
+
+// Restores both records exactly after a merge (in one save), only if unchanged
+export const restoreMergedCreditSplit = (
+  creditSnapshot: Manpower,
+  siblingSnapshot: Manpower,
+  expectedMerged: Manpower
+): boolean => {
+  if (localStorage.getItem('arms_readonly_mode') === 'true') return false;
+  const db = getDB();
+  const list = db.manpower || [];
+  if (list.some((m) => String(m.id) === String(creditSnapshot.id))) return false;
+  const siblingIdx = list.findIndex((m) => String(m.id) === String(siblingSnapshot.id));
+  if (siblingIdx === -1) return false;
+
+  const currentSibling = list[siblingIdx];
+  const matches =
+    String(currentSibling.creditStartDate || '') === String(expectedMerged.creditStartDate || '') &&
+    String(currentSibling.creditEndDate || '') === String(expectedMerged.creditEndDate || '') &&
+    String(currentSibling.creditCancelledAt || '') === String(expectedMerged.creditCancelledAt || '') &&
+    String(currentSibling.creditCancelNote || '') === String(expectedMerged.creditCancelNote || '') &&
+    Number(currentSibling.amount || 0) === Number(expectedMerged.amount || 0) &&
+    String(currentSibling.endDate || '') === String(expectedMerged.endDate || '');
+  if (!matches) return false;
+
+  db.manpower[siblingIdx] = JSON.parse(JSON.stringify(siblingSnapshot));
+  db.manpower.push(JSON.parse(JSON.stringify(creditSnapshot)));
+  saveDB(db);
+  return true;
+};
+
 
 /**
  * Helper to get unique values for Smart Suggestions
@@ -1683,6 +1812,18 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
   if (forceNew) {
       newItem.id = Math.random().toString(36).substr(2, 9); 
       newItem.savedAsNew = true;
+      if (collection === 'manpower') {
+          if (!newItem.creditStartDate || String(newItem.creditStartDate).trim() === '') {
+              delete newItem.creditStartDate;
+          } else {
+              newItem.creditStartDate = normalizeEthiopianDateString(newItem.creditStartDate) || String(newItem.creditStartDate).trim();
+          }
+          if (!newItem.creditEndDate || String(newItem.creditEndDate).trim() === '') {
+              delete newItem.creditEndDate;
+          } else {
+              newItem.creditEndDate = normalizeEthiopianDateString(newItem.creditEndDate) || String(newItem.creditEndDate).trim();
+          }
+      }
       list.push(newItem);
       // @ts-ignore
       db[collection] = list;
@@ -1781,6 +1922,12 @@ export const smartUpsertItem = (collection: keyof AppData, newItem: any, forceNe
         if (newItem.date) existing.date = newItem.date;
         if (newItem.description) existing.description = newItem.description;
         if (collection === 'manpower') {
+            if (newItem.creditStartDate && String(newItem.creditStartDate).trim() !== '') {
+                existing.creditStartDate = normalizeEthiopianDateString(newItem.creditStartDate) || String(newItem.creditStartDate).trim();
+            }
+            if (newItem.creditEndDate && String(newItem.creditEndDate).trim() !== '') {
+                existing.creditEndDate = normalizeEthiopianDateString(newItem.creditEndDate) || String(newItem.creditEndDate).trim();
+            }
             if (newItem.creditCancelledAt && String(newItem.creditCancelledAt).trim() !== '') {
                 existing.creditCancelledAt = newItem.creditCancelledAt;
             }

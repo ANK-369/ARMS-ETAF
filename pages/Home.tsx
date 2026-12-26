@@ -3,7 +3,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDB, prepareSharedDatabaseJson, analyzeManpowerIssues, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
-import { isCreditCancelled, isCreditEater, summarizeCredit } from '../services/creditEaters';
+import { hasCreditPortion, isCreditCancelled, isCreditEater, summarizeCredit } from '../services/creditEaters';
 import { getDayIngredients, getEffectiveIngredients } from '../services/recipeHelpers';
 import { analyzeMarketPriceChanges } from '../services/priceAnalysis';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
@@ -1240,12 +1240,17 @@ const Home: React.FC = () => {
                               <td className="p-2 text-right font-mono whitespace-nowrap">
                                   {isCreditCancelled(m) ? (
                                       <span className="inline-flex items-center gap-1.5">
-                                          <span className="text-gray-300">0</span>
+                                          <span className="text-gray-300">{isCreditEater(m) ? '0' : (Number(m.amount) || 0).toLocaleString()}</span>
                                           <span className="bg-gray-800 text-gray-300 border border-gray-600 px-1.5 py-0.5 rounded text-[10px] font-sans leading-tight">{t('ce_badgeCreditCancelled')}</span>
                                       </span>
                                   ) : isCreditEater(m) ? (
                                       <span className="inline-flex items-center gap-1.5">
                                           <span className="text-gray-300">0</span>
+                                          <span className="bg-amber-900/50 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded text-[10px] font-sans leading-tight">{t('ce_badgeCredit')}</span>
+                                      </span>
+                                  ) : hasCreditPortion(m) ? (
+                                      <span className="inline-flex items-center gap-1.5">
+                                          <span>{(Number(m.amount) || 0).toLocaleString()}</span>
                                           <span className="bg-amber-900/50 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded text-[10px] font-sans leading-tight">{t('ce_badgeCredit')}</span>
                                       </span>
                                   ) : (

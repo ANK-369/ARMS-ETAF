@@ -35,9 +35,12 @@ import {
 import {
   getCreditAmount,
   getCreditDays,
+  getCreditPeriod,
   getDailyRate,
+  hasCreditPortion,
   isCreditCancelled,
   isCreditEater,
+  isOnCredit,
 } from '../services/creditEaters';
 import { analyzeMarketPriceChanges } from '../services/priceAnalysis';
 import {
@@ -609,7 +612,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
   const hasActiveCreditInMonth = useMemo(
     () =>
       manpower.some(
-        (m) => isManpowerInMonth(m, selectedYear, selectedMonth) && isCreditEater(m) && !isCreditCancelled(m)
+        (m) => isManpowerInMonth(m, selectedYear, selectedMonth) && isOnCredit(m) && !isCreditCancelled(m)
       ),
     [manpower, selectedYear, selectedMonth]
   );
@@ -632,7 +635,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     return manpower.filter((m) => {
       if (!isManpowerInMonth(m, selectedYear, selectedMonth)) return false;
       if (selectedType === 'UNPAID') {
-        if (!isCreditEater(m) || isCreditCancelled(m)) return false;
+        if (!isOnCredit(m) || isCreditCancelled(m)) return false;
       } else if (selectedType !== 'ALL' && m.type !== selectedType) {
         return false;
       }
@@ -665,14 +668,13 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
       const amt = getRecordedManpowerAmount(m);
       totalAmount += amt;
 
-      if (isCreditEater(m)) {
-        if (!isCreditCancelled(m)) {
-          activeCreditCount += 1;
-          if (manpowerDailyRate.rateKnown) {
-            activeCreditAmount += getCreditAmount(m, manpowerDailyRate.rate, todayEth) ?? 0;
-          }
+      if (isOnCredit(m) && !isCreditCancelled(m)) {
+        activeCreditCount += 1;
+        if (manpowerDailyRate.rateKnown) {
+          activeCreditAmount += getCreditAmount(m, manpowerDailyRate.rate, todayEth) ?? 0;
         }
-      } else {
+      }
+      if (!isCreditEater(m)) {
         const existingGroup = groupMap.get(amt);
         if (existingGroup) {
           existingGroup.count += 1;
@@ -1515,7 +1517,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
           </div>
           <div className="min-w-0">
             <dt className="text-[11px] text-gray-400">{t('vf_amount')}</dt>
-            {isCreditCancelled(m) ? (
+            {isCreditCancelled(m) && isCreditEater(m) ? (
               <dd className="flex flex-wrap items-center gap-2 mt-0.5">
                 <span className="text-gray-200 font-bold font-mono text-sm">
                   0 <span className="font-sans text-xs font-semibold">{t('vf_birr')}</span>
@@ -1534,11 +1536,38 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                   : t('vf_creditCardUnknown')}
               </dd>
             ) : (
-              <dd className="text-emerald-400 font-bold font-mono text-base mt-0.5">
-                {formatNum(amt)}{' '}
-                <span className="font-sans text-xs font-semibold text-emerald-300">
-                  {t('vf_birr')}
-                </span>
+              <dd className="mt-0.5 space-y-1">
+                <div className="text-emerald-400 font-bold font-mono text-base">
+                  {formatNum(amt)}{' '}
+                  <span className="font-sans text-xs font-semibold text-emerald-300">
+                    {t('vf_birr')}
+                  </span>
+                </div>
+                {hasCreditPortion(m) && (() => {
+                  const cp = getCreditPeriod(m);
+                  if (!cp) return null;
+                  if (isCreditCancelled(m)) {
+                    return (
+                      <div className="inline-block px-2 py-0.5 rounded bg-gray-800 text-gray-200 border border-gray-600 text-[11px] font-semibold leading-snug">
+                        {t('ce_badgeCreditCancelled')}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="text-xs font-semibold text-amber-300 leading-snug break-words">
+                      {manpowerDailyRate.rateKnown && manpowerDailyRate.rate !== null
+                        ? t('vf_creditPortionCardLine')
+                            .replace('{start}', cp.start)
+                            .replace('{end}', cp.end)
+                            .replace('{days}', String(getCreditDays(m, todayEth)))
+                            .replace('{rate}', formatCreditRate(manpowerDailyRate.rate))
+                            .replace('{amount}', formatNum(getCreditAmount(m, manpowerDailyRate.rate, todayEth) ?? 0))
+                        : t('vf_creditPortionCardUnknown')
+                            .replace('{start}', cp.start)
+                            .replace('{end}', cp.end)}
+                    </div>
+                  );
+                })()}
               </dd>
             )}
           </div>
@@ -3694,7 +3723,7 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                           </div>
                         </div>
                         <div className="shrink-0 text-right space-y-1 max-w-[55%]">
-                          {isCreditCancelled(m) ? (
+                          {isCreditCancelled(m) && isCreditEater(m) ? (
                             <div className="space-y-1">
                               <div className="text-xs font-bold text-gray-200 font-mono whitespace-nowrap">
                                 0 <span className="font-sans font-semibold">{t('vf_birr')}</span>
@@ -3713,8 +3742,35 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                                 : t('vf_creditCardUnknown')}
                             </div>
                           ) : (
-                            <div className="text-sm font-bold text-emerald-400 font-mono whitespace-nowrap">
-                              {formatNum(amt)}
+                            <div className="space-y-1">
+                              <div className="text-sm font-bold text-emerald-400 font-mono whitespace-nowrap">
+                                {formatNum(amt)}
+                              </div>
+                              {hasCreditPortion(m) && (() => {
+                                const cp = getCreditPeriod(m);
+                                if (!cp) return null;
+                                if (isCreditCancelled(m)) {
+                                  return (
+                                    <div className="inline-block px-2 py-0.5 rounded bg-gray-800 text-gray-200 border border-gray-600 text-[10px] font-semibold leading-snug">
+                                      {t('ce_badgeCreditCancelled')}
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div className="text-[11px] font-semibold text-amber-300 leading-snug break-words">
+                                    {manpowerDailyRate.rateKnown && manpowerDailyRate.rate !== null
+                                      ? t('vf_creditPortionCardLine')
+                                          .replace('{start}', cp.start)
+                                          .replace('{end}', cp.end)
+                                          .replace('{days}', String(getCreditDays(m, todayEth)))
+                                          .replace('{rate}', formatCreditRate(manpowerDailyRate.rate))
+                                          .replace('{amount}', formatNum(getCreditAmount(m, manpowerDailyRate.rate, todayEth) ?? 0))
+                                      : t('vf_creditPortionCardUnknown')
+                                          .replace('{start}', cp.start)
+                                          .replace('{end}', cp.end)}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           )}
                           <ChevronRight size={16} className="ml-auto text-gray-500" />

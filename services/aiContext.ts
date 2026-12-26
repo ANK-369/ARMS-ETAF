@@ -7,6 +7,7 @@
 import { AppData, ManpowerType } from '../types';
 import { ETHIOPIAN_MONTHS, isSameMonth, getCurrentEthiopianDate } from './ethiopianDate';
 import { isManpowerInMonth } from './db';
+import { getCreditAmount, getCreditDays, getCreditPeriod, getDailyRate, isCreditCancelled } from './creditEaters';
 import { COMMON_RECIPE_KEY, getCommonIngredients } from './recipeHelpers';
 
 export interface AIContextMeta {
@@ -100,9 +101,30 @@ export function buildAIContext(db: AppData, meta?: AIContextMeta): AIContextPayl
   const monthIndex = parseInt(selMonth, 10) - 1;
   const monthName = ETHIOPIAN_MONTHS[monthIndex] || `Month ${selMonth}`;
 
-  // 1. MANPOWER (recorded amount only; empty or 0 means credit eater)
+  const currentEthDate = getCurrentEthiopianDate();
+  const rateCache = new Map<string, ReturnType<typeof getDailyRate>>();
+  const getCachedRate = (y: string, m: string) => {
+    const key = `${y}-${m}`;
+    const existing = rateCache.get(key);
+    if (existing) return existing;
+    const res = getDailyRate(db, y, m);
+    rateCache.set(key, res);
+    return res;
+  };
+
+  // 1. MANPOWER (recorded paid amount only in income; credit tracked in separate named fields)
   const computedManpower = (db.manpower || []).map(m => {
     const effectiveAmount = Number(m.amount) || 0;
+    const period = getCreditPeriod(m);
+    const cancelled = isCreditCancelled(m);
+    let creditDays = 0;
+    let creditAmount: number | null = 0;
+    if (period && !cancelled) {
+      const [py, pm] = period.start.split('-');
+      const rateInfo = getCachedRate(py, pm);
+      creditDays = getCreditDays(m, currentEthDate);
+      creditAmount = rateInfo.rateKnown ? getCreditAmount(m, rateInfo.rate, currentEthDate) : null;
+    }
     return {
       id: m.id,
       firstName: m.firstName,
@@ -115,7 +137,15 @@ export function buildAIContext(db: AppData, meta?: AIContextMeta): AIContextPayl
       description: m.description,
       rawAmount: m.amount,
       contributionAmount: effectiveAmount,
-      isIncomeContribution: true
+      isIncomeContribution: true,
+      creditStatus: !period ? 'none' : (cancelled ? 'cancelled' : 'active'),
+      ...(period ? {
+        creditStartDate: period.start,
+        creditEndDate: period.end,
+        creditDays,
+        creditAmount
+      } : {}),
+      ...(m.creditCancelledAt ? { creditCancelledAt: m.creditCancelledAt } : {})
     };
   });
 
