@@ -7,6 +7,7 @@
 import { AppData, ManpowerType } from '../types';
 import { ETHIOPIAN_MONTHS, isSameMonth, getCurrentEthiopianDate } from './ethiopianDate';
 import { isManpowerInMonth } from './db';
+import { COMMON_RECIPE_KEY, getCommonIngredients } from './recipeHelpers';
 
 export interface AIContextMeta {
   selectedMonth?: string;
@@ -74,6 +75,7 @@ export interface AIContextPayload {
     foodProgram: CollectionWrapper;
     foodProgramArchive: CollectionWrapper;
     mealIngredients: CollectionWrapper;
+    commonRecipeIngredients: CollectionWrapper;
     rationHistory: CollectionWrapper;
     programSettings: CollectionWrapper;
   };
@@ -232,8 +234,12 @@ export function buildAIContext(db: AppData, meta?: AIContextMeta): AIContextPayl
   // 11. FOOD PROGRAM ARCHIVE
   const cleanFoodProgramArchive = db.foodProgramArchive || [];
 
-  // 12. MEAL INGREDIENTS
-  const cleanMealIngredients = db.mealIngredients || {};
+  // 12. MEAL INGREDIENTS (exclude reserved __common__ key from weekday records)
+  const rawMealIngredients = db.mealIngredients || {};
+  const commonRecipeItems = getCommonIngredients(rawMealIngredients);
+  const cleanMealIngredients = Object.fromEntries(
+    Object.entries(rawMealIngredients).filter(([key]) => key !== COMMON_RECIPE_KEY)
+  );
 
   // 13. RATION HISTORY
   const cleanRationHistory = db.rationHistory || [];
@@ -380,6 +386,11 @@ export function buildAIContext(db: AppData, meta?: AIContextMeta): AIContextPayl
         page: 'Store & Inventory > Recipe Database (#/store?tab=program)',
         recordCount: Object.keys(cleanMealIngredients).length,
         records: cleanMealIngredients
+      },
+      commonRecipeIngredients: {
+        page: 'Store & Inventory > Common Recipe Items (#/store?tab=program)',
+        recordCount: commonRecipeItems.length,
+        records: commonRecipeItems
       },
       rationHistory: {
         page: 'Store & Inventory > Ration Execution Log (#/store?tab=program)',

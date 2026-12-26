@@ -11,6 +11,7 @@ import {
   MEASUREMENT_OPTIONS
 } from '../types';
 import { normalizeMealPlanner } from '../services/db';
+import { getEffectiveIngredients } from '../services/recipeHelpers';
 import { getCurrentEthiopianDate, getDaysInEthiopianMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC } from '../services/ethiopianDate';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import {
@@ -186,7 +187,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
     const rKeys = new Set<string>();
 
     weekdays.forEach(day => {
-      const list = Array.isArray(mealIngredients?.[day]) ? mealIngredients[day] : [];
+      const list = getEffectiveIngredients(mealIngredients, day);
       list.forEach(ing => {
         const cleanName = (ing.itemName || '').trim();
         const cleanUnit = (ing.unit || '').trim();
@@ -285,7 +286,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
 
       if (inRecipe) {
         weekdays.forEach(day => {
-          const dayList = Array.isArray(mealIngredients?.[day]) ? mealIngredients[day] : [];
+          const dayList = getEffectiveIngredients(mealIngredients, day);
           dayList.forEach(ing => {
             const key = normalizeKey(ing.itemName, ing.unit);
             if (key !== normSelKey) return;
@@ -384,7 +385,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
       const recipeMap = new Map<string, { itemName: string; unit: string; weeklyAmount: number }>();
       const factor = 1 - reductionPct / 100;
       weekdays.forEach(day => {
-        const dayList = Array.isArray(mealIngredients?.[day]) ? mealIngredients[day] : [];
+        const dayList = getEffectiveIngredients(mealIngredients, day);
         dayList.forEach(ing => {
           const cleanName = (ing.itemName || '').trim();
           const cleanUnit = (ing.unit || '').trim();
@@ -442,7 +443,7 @@ const MealPlannerModal: React.FC<MealPlannerModalProps> = ({
   // --- SUBSTITUTION HELPERS & EVALUATIONS ---
   const getOriginalIngredientsFor = useMemo(() => {
     return (day: string, meal: MealPlannerMealTag) => {
-      const dayList = Array.isArray(mealIngredients?.[day]) ? mealIngredients[day] : [];
+      const dayList = getEffectiveIngredients(mealIngredients, day);
       if (meal === 'all') return dayList;
       return dayList.filter(ing => (ing.meal || 'all') === meal);
     };

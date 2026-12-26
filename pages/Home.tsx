@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { getDB, prepareSharedDatabaseJson, analyzeManpowerIssues, isCommitteeMemberExpired, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, getCommitteeMemberRemainingDays, getCommitteeEffectiveEndDate, getCurrentCommitteeMemberByRole, saveCommitteeMembers, saveCommitteeRoleMode } from '../services/db';
 import { calculateMonthlyFinanceSummary } from '../services/financeSummary';
 import { isCreditCancelled, isCreditEater, summarizeCredit } from '../services/creditEaters';
+import { getDayIngredients, getEffectiveIngredients } from '../services/recipeHelpers';
 import { analyzeMarketPriceChanges } from '../services/priceAnalysis';
 import { findFilesBySecretKey, fetchFromGitHub, getFolderName, listUserBackups, getGitHubConfig, isGitHubConfigured, isSameMonthFolder } from '../services/githubService';
 import { getReadOnlyRefreshState, refreshReadOnlyData, READONLY_REFRESH_STATUS_EVENT } from '../services/readOnlyAutoRefresh';
@@ -812,9 +813,10 @@ const Home: React.FC = () => {
   const weekdaysForProgram = (Array.isArray(data.foodProgram) && data.foodProgram.length > 0)
     ? data.foodProgram.map(fp => fp.day)
     : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const programDaysSet = new Set(weekdaysForProgram);
   const mealIngredientsMap = data.mealIngredients || {};
   const hasAnyRecipe = weekdaysForProgram.some(
-    day => Array.isArray(mealIngredientsMap[day]) && mealIngredientsMap[day].length > 0
+    day => getEffectiveIngredients(mealIngredientsMap, day).length > 0
   );
 
   // Inventory lookup by (normalized name, normalized measurement), never converting units
@@ -856,7 +858,7 @@ const Home: React.FC = () => {
 
   if (hasAnyRecipe) {
     weekdaysForProgram.forEach(day => {
-      const ingredients = Array.isArray(mealIngredientsMap[day]) ? mealIngredientsMap[day] : [];
+      const ingredients = getEffectiveIngredients(mealIngredientsMap, day);
       let dayCost = 0;
       ingredients.forEach(ing => {
         const cleanName = (ing.itemName || '').trim().toLowerCase();
@@ -905,7 +907,9 @@ const Home: React.FC = () => {
 
     for (let offset = 0; offset < remainingDaysInMonth; offset++) {
       const weekdayName = jsDayNames[(todayJsDay + offset) % 7];
-      const dayIngredients = Array.isArray(mealIngredientsMap[weekdayName]) ? mealIngredientsMap[weekdayName] : [];
+      const dayIngredients = programDaysSet.has(weekdayName)
+        ? getEffectiveIngredients(mealIngredientsMap, weekdayName)
+        : getDayIngredients(mealIngredientsMap, weekdayName);
       const trialStock = new Map(simStockMap);
       let dayAllFromStock = true;
       let dayCashNeeded = 0;

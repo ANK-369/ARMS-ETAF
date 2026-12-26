@@ -1,5 +1,6 @@
 
 import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord, CostOfLivingLevel, MealPlannerData, MealPlannerLevelThresholds, AccessKeyHistoryEntry } from '../types';
+import { MealTag, normalizeRationMeals, deriveRationMealSummary } from './recipeHelpers';
 import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addMonthsToEthiopianDate, getRemainingEthiopianDays } from './ethiopianDate';
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
 
@@ -1743,7 +1744,12 @@ export const processStoreOrder = (orderId: string, actualReceivedAmount: number,
 };
 
 // --- RATION DEDUCTION LOGIC ---
-export const processRationDeduction = (day: string, manpower: number, items: {name: string, amount: number, unit: string}[]): {success: boolean, msg: string} => {
+export const processRationDeduction = (
+  day: string,
+  manpower: number,
+  items: {name: string, amount: number, unit: string}[],
+  meals?: MealTag[]
+): {success: boolean, msg: string} => {
   if (localStorage.getItem('arms_readonly_mode') === 'true') {
     return { success: false, msg: "View-only mode: changes not allowed" };
   }
@@ -1788,13 +1794,16 @@ export const processRationDeduction = (day: string, manpower: number, items: {na
   }
 
   // Create Log
+  const orderedMeals = normalizeRationMeals(meals);
+  const mealSummary = deriveRationMealSummary(orderedMeals);
   const newLog: RationLog = {
     id: Math.random().toString(36).substr(2, 9),
     day,
     dateExecuted: getCurrentEthiopianDate(),
     totalManpower: manpower,
     itemsDeducted: deductedItemsLog,
-    totalCost
+    totalCost,
+    ...(orderedMeals.length > 0 ? { meal: mealSummary, meals: orderedMeals } : {})
   };
 
   if (!db.rationHistory) db.rationHistory = [];

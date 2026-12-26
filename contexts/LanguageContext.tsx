@@ -2629,6 +2629,94 @@ export const dictionary: Translations = {
   de_bulkStaleExcludedNote: {
     en: "{k} records were skipped because they changed before applying.",
     am: "{k} መዝገቦች ከመተግበሩ በፊት ስለተቀየሩ ተዘለዋል።"
+  },
+  commonItemsBtn: { en: "Common Items", am: "የጋራ ዕቃዎች" },
+  commonRecipeTitle: { en: "Common Items (Every Day)", am: "የጋራ ዕቃዎች (ለሁሉም ቀን)" },
+  commonRecipeSubtitle: {
+    en: "Items entered here are automatically included every day; no need to write them on each day.",
+    am: "እዚህ የተመዘገቡ ዕቃዎች በየቀኑ በራሳቸው ይገባሉ፤ በየቀኑ መጻፍ አያስፈልግም።"
+  },
+  commonRecipeAutoIncluded: {
+    en: "Common Items (auto-included)",
+    am: "የጋራ ዕቃዎች (በራስ የገቡ)"
+  },
+  commonBadge: { en: "Common", am: "የጋራ" },
+  commonOverriddenBadge: { en: "Overridden", am: "ተተክቷል" },
+  commonDifferentMealWarning: {
+    en: "A similar item exists in Common Items; both will be counted.",
+    am: "ተመሳሳይ ዕቃ በጋራ ዕቃዎች ውስጥ አለ፤ ሁለቱም ይቆጠራሉ።"
+  },
+  rationOnlyCommonNotice: {
+    en: "This day has no recipe of its own; showing common items only.",
+    am: "ለዚህ ቀን የራሱ አዘገጃጀት የለም፤ የጋራ ዕቃዎች ብቻ ናቸው።"
+  },
+  copyFromAnotherDay: { en: "Copy from another day", am: "ከሌላ ቀን ቅዳ" },
+  copySheetTitle: { en: "Copy Recipe", am: "አዘገጃጀት ቅዳ" },
+  copySourceDay: { en: "Source Day", am: "ምንጭ ቀን" },
+  copySourceMeal: { en: "Source Meal", am: "ምንጭ ምግብ" },
+  copySourceMealAny: { en: "All", am: "ሁሉም" },
+  copyAllMealsBanner: {
+    en: "All meals will be copied from {day}",
+    am: "ሁሉም ምግቦች ከ{day} ይቀዳሉ"
+  },
+  copyModeReplace: { en: "Replace existing", am: "ያሉትን ተካ" },
+  copyModeAdd: { en: "Add to existing", am: "ወደ ያሉት ጨምር" },
+  copyScaledNotice: {
+    en: "Amounts scaled for {targetBase} people",
+    am: "መጠኑ ለ{targetBase} ሰው ተስተካክሏል"
+  },
+  copyNoOtherRecipes: {
+    en: "No other recipe is recorded",
+    am: "ሌላ የተመዘገበ ምግብ የለም"
+  },
+  copyNoItemsInMeal: {
+    en: "No items in the selected meal.",
+    am: "በተመረጠው ምግብ ውስጥ ምንም ዕቃ የለም።"
+  },
+  copySkippedNotice: {
+    en: "{k} duplicate item(s) will be skipped.",
+    am: "{k} ተመሳሳይ ዕቃ(ዎች) ስላሉ ይዘለላሉ።"
+  },
+  copySkippedBadge: { en: "Skipped", am: "ተዘሏል" },
+  copyConfirmBtn: { en: "Copy ({m})", am: "ቅዳ ({m})" },
+  copySuggestionChip: {
+    en: "Same dish on {day} — copy",
+    am: "ተመሳሳይ ምግብ በ{day} አለ — ቅዳ"
+  },
+  copyGroupEmpty: {
+    en: "No items in this meal yet.",
+    am: "በዚህ ምግብ ውስጥ ዕቃ የለም።"
+  },
+  copyAddedToast: {
+    en: "Copied to draft ({m} added, {k} skipped). Press Save to keep.",
+    am: "{m} ዕቃዎች ተቀድተዋል ({k} ተዘለዋል)። ለማስቀመጥ አስቀምጥን ይንኩ።"
+  },
+  rationAllDayGroupTitle: {
+    en: "All Day (Common & General)",
+    am: "ለሙሉ ቀን (የጋራ እና ሁሉንም የሚመለከቱ)"
+  },
+  rationIssueGroupLabel: {
+    en: "Issue this group",
+    am: "ይህን ቡድን አውጣ"
+  },
+  rationQuickAll: { en: "All", am: "ሁሉንም" },
+  rationQuickBreakfastOnly: { en: "Breakfast only", am: "ቁርስ ብቻ" },
+  rationQuickLunchOnly: { en: "Lunch only", am: "ምሳ ብቻ" },
+  rationQuickDinnerOnly: { en: "Dinner only", am: "እራት ብቻ" },
+  rationQuickCommonOnly: { en: "Common only", am: "የጋራ ብቻ" },
+  rationSelectedItemsLabel: { en: "Selected items", am: "የተመረጡ ዕቃዎች" },
+  rationEstimatedCostLabel: { en: "Estimated cost", am: "ግምታዊ ዋጋ" },
+  rationDoubleIssueTitle: { en: "Already Issued Today", am: "ዛሬ አስቀድሞ ወጥቷል" },
+  rationDoubleIssueWarning: {
+    en: "{groups} already issued today. Do you want to issue again?",
+    am: "{groups} ዛሬ አስቀድሞ ወጥቷል። እንደገና ማውጣት ይፈልጋሉ?"
+  },
+  rationHistoryGroupsCol: { en: "Meal / Group", am: "ምግብ / ቡድን" },
+  rationFullDayLabel: { en: "Full Day", am: "ሙሉ ቀን" },
+  rationMixedLabel: { en: "Mixed", am: "የተቀላቀለ" },
+  rationNoGroupSelected: {
+    en: "Select at least one group to issue.",
+    am: "ለማውጣት ቢያንስ አንድ ቡድን ይምረጡ።"
   }
 };
 

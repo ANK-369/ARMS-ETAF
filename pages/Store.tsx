@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { addItem, getDB, updateItem, saveDB, deleteItem, smartUpsertItem, processStoreOrder, processRationDeduction, findPotentialMatch, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, normalizeMealPlanner, saveMealPlanner } from '../services/db';
 import { getCurrentEthiopianDate, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, isActiveDate, formatEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
-import { Package, ShoppingBag, ArrowRightLeft, List, CheckCircle, Plus, Archive, Edit, Save, Trash2, ShoppingCart, Printer, History, ChevronDown, ChevronUp, ChevronRight, AlertCircle, CheckSquare, X, Download, Cpu, Zap, ShoppingBasket, BarChart3, RefreshCw, ChefHat, Info, Utensils, ClipboardCheck, ArrowRight, Eye, Sparkles, AlertTriangle, Calendar, Calculator } from 'lucide-react';
+import { Package, ShoppingBag, ArrowRightLeft, List, CheckCircle, Plus, Archive, Edit, Save, Trash2, ShoppingCart, Printer, History, ChevronDown, ChevronUp, ChevronRight, AlertCircle, CheckSquare, X, Download, Cpu, Zap, ShoppingBasket, BarChart3, RefreshCw, ChefHat, Info, Utensils, ClipboardCheck, ArrowRight, Eye, Sparkles, AlertTriangle, Calendar, Calculator, Copy } from 'lucide-react';
 import DataTools from '../components/DataTools';
 import { AppData, FoodProgramEntry, ProgramSettings, StoreItem, StoreOrder, LogisticsAnalysis, MealIngredient, MealIngredientsMap, MealPlannerData, RationLog, MEASUREMENT_OPTIONS } from '../types';
 import CustomSelect from '../components/CustomSelect';
@@ -12,7 +12,9 @@ import SmartInput from '../components/SmartInput';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DuplicateResolutionModal from '../components/DuplicateResolutionModal';
 import MealPlannerModal from '../components/MealPlannerModal';
+import CopyRecipeSheet from '../components/CopyRecipeSheet';
 import { performLogisticsAnalysis } from '../services/geminiService';
+import { COMMON_RECIPE_KEY, CopySourceMeal, MealTag, PreparedCopyResult, RATION_MEAL_ORDER, getCommonIngredients, getDayIngredients, getEffectiveIngredients, buildEffectiveMap, isCommonIngredientOverridden, hasCommonWithDifferentMeal, findSimilarDishMatches, findOverlappingRationMeals, formatRationMealsList, formatRationMealsLabel } from '../services/recipeHelpers';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
 import EthiopianDatePicker from '../components/EthiopianDatePicker';
@@ -156,6 +158,12 @@ const Store: React.FC = () => {
       ingredients: MealIngredient[];
   }>({ isOpen: false, day: '', baseManpower: 0, ingredients: [] });
   const [recipeBaseManpowerText, setRecipeBaseManpowerText] = useState<string>('');
+  const [copySheet, setCopySheet] = useState<{
+      isOpen: boolean;
+      targetMeal: MealTag;
+      initialSourceDay?: string;
+      initialSourceMeal?: CopySourceMeal;
+  }>({ isOpen: false, targetMeal: 'all' });
 
   const [newIngredient, setNewIngredient] = useState<{
       itemName: string;
@@ -172,8 +180,17 @@ const Store: React.FC = () => {
       isOpen: boolean;
       day: string;
       manpower: number;
-      calculatedItems: {name: string, amount: number, unit: string}[];
-  }>({ isOpen: false, day: '', manpower: 0, calculatedItems: [] });
+      onlyCommon?: boolean;
+      selectedMeals: Record<MealTag, boolean>;
+      calculatedItems: {name: string, amount: number, unit: string, isCommon?: boolean, meal: MealTag}[];
+  }>({
+      isOpen: false,
+      day: '',
+      manpower: 0,
+      onlyCommon: false,
+      selectedMeals: { breakfast: true, lunch: true, dinner: true, all: true },
+      calculatedItems: []
+  });
 
   const [showPrintModal, setShowPrintModal] = useState(false);
   
@@ -500,11 +517,37 @@ const Store: React.FC = () => {
   };
 
   const openRecipeEditor = (day: string) => {
-      const key = day;
-      const existing = mealIngredients[key] || [];
+      const existing = day === COMMON_RECIPE_KEY
+          ? getCommonIngredients(mealIngredients)
+          : getDayIngredients(mealIngredients, day);
       const baseM = existing.length > 0 ? existing[0].baseManpower : manpowerCount;
       setRecipeBaseManpowerText(baseM ? String(baseM) : '');
+      setCopySheet({ isOpen: false, targetMeal: 'all' });
       setRecipeModal({ isOpen: true, day: day, baseManpower: baseM, ingredients: JSON.parse(JSON.stringify(existing)) });
+  };
+
+  const closeRecipeModal = () => {
+      setCopySheet({ isOpen: false, targetMeal: 'all' });
+      setRecipeModal(prev => ({ ...prev, isOpen: false }));
+  };
+
+  const openCopySheet = (targetMeal: MealTag, initialSourceDay?: string, initialSourceMeal?: CopySourceMeal) => {
+      setCopySheet({
+          isOpen: true,
+          targetMeal,
+          initialSourceDay,
+          initialSourceMeal: initialSourceMeal || targetMeal
+      });
+  };
+
+  const handleApplyCopy = (result: PreparedCopyResult, _sourceMeal: CopySourceMeal, _mode: 'replace' | 'add') => {
+      setRecipeModal(prev => ({ ...prev, ingredients: result.nextDayIngredients }));
+      setMsg(
+          t('copyAddedToast')
+              .replace('{m}', String(result.toApply.length))
+              .replace('{k}', String(result.skippedCount))
+      );
+      setTimeout(() => setMsg(''), 3000);
   };
 
   const addIngredientToRecipe = () => {
@@ -534,6 +577,7 @@ const Store: React.FC = () => {
       db.mealIngredients = newMap;
       saveDB(db);
 
+      setCopySheet({ isOpen: false, targetMeal: 'all' });
       setRecipeModal({ isOpen: false, day: '', baseManpower: 0, ingredients: [] });
       setMsg(t('recipeSavedMsg'));
       setForceUpdate(p => p + 1);
@@ -549,7 +593,9 @@ const Store: React.FC = () => {
   };
 
   const openRationModal = (day: string) => {
-      const ingredients = mealIngredients[day] || [];
+      const inProgram = foodProgram.some(fp => fp.day === day);
+      const dayOnly = getDayIngredients(mealIngredients, day);
+      const ingredients = inProgram ? getEffectiveIngredients(mealIngredients, day) : dayOnly.map(item => ({ ...item, source: 'day' as const }));
       if (ingredients.length === 0) { 
           setMsg(`No recipe defined for ${day}. Please Add Recipe first.`); 
           setTimeout(() => setMsg(''), 3000);
@@ -557,23 +603,113 @@ const Store: React.FC = () => {
       }
       const items = ingredients.map(ing => {
           const required = (ing.totalAmount / (ing.baseManpower || 1)) * manpowerCount;
-          return { name: ing.itemName, amount: parseFloat(required.toFixed(2)), unit: ing.unit };
+          const mealTag: MealTag = ing.meal === 'breakfast' || ing.meal === 'lunch' || ing.meal === 'dinner' ? ing.meal : 'all';
+          return {
+              name: ing.itemName,
+              amount: parseFloat(required.toFixed(2)),
+              unit: ing.unit,
+              isCommon: ing.source === 'common',
+              meal: mealTag
+          };
       });
-      setRationModal({ isOpen: true, day, manpower: manpowerCount, calculatedItems: items });
+      setRationModal({
+          isOpen: true,
+          day,
+          manpower: manpowerCount,
+          onlyCommon: dayOnly.length === 0 && ingredients.some(i => i.source === 'common'),
+          selectedMeals: { breakfast: true, lunch: true, dinner: true, all: true },
+          calculatedItems: items
+      });
   };
 
   const updateRationAmount = (index: number, val: number) => {
-      const updated = [...rationModal.calculatedItems];
-      updated[index].amount = val;
-      setRationModal(prev => ({...prev, calculatedItems: updated}));
+      setRationModal(prev => {
+          const updated = prev.calculatedItems.map((item, i) => i === index ? { ...item, amount: val } : item);
+          return { ...prev, calculatedItems: updated };
+      });
   };
 
-  const confirmRationDeduction = () => {
-      const result = processRationDeduction(rationModal.day, rationModal.manpower, rationModal.calculatedItems);
-      setRationModal({ isOpen: false, day: '', manpower: 0, calculatedItems: [] });
+  const toggleRationMeal = (meal: MealTag) => {
+      setRationModal(prev => ({
+          ...prev,
+          selectedMeals: { ...prev.selectedMeals, [meal]: !prev.selectedMeals[meal] }
+      }));
+  };
+
+  const applyRationQuickSelect = (preset: 'everything' | MealTag) => {
+      if (preset === 'everything') {
+          setRationModal(prev => ({
+              ...prev,
+              selectedMeals: { breakfast: true, lunch: true, dinner: true, all: true }
+          }));
+          return;
+      }
+      setRationModal(prev => ({
+          ...prev,
+          selectedMeals: {
+              breakfast: preset === 'breakfast',
+              lunch: preset === 'lunch',
+              dinner: preset === 'dinner',
+              all: preset === 'all'
+          }
+      }));
+  };
+
+  const executeRationDeduction = (
+      day: string,
+      manpower: number,
+      selectedItems: {name: string, amount: number, unit: string}[],
+      selectedMealsList: MealTag[]
+  ) => {
+      const result = processRationDeduction(day, manpower, selectedItems, selectedMealsList);
+      setRationModal({
+          isOpen: false,
+          day: '',
+          manpower: 0,
+          onlyCommon: false,
+          selectedMeals: { breakfast: true, lunch: true, dinner: true, all: true },
+          calculatedItems: []
+      });
       setMsg(result.msg);
       setForceUpdate(p => p + 1);
       setTimeout(() => setMsg(''), 4000);
+  };
+
+  const confirmRationDeduction = () => {
+      if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') return;
+      const selectedItems = rationModal.calculatedItems.filter(item => rationModal.selectedMeals[item.meal]);
+      if (selectedItems.length === 0) return;
+
+      const selectedMealsList = RATION_MEAL_ORDER.filter(
+          meal => rationModal.selectedMeals[meal] && rationModal.calculatedItems.some(item => item.meal === meal)
+      );
+
+      const overlapping = findOverlappingRationMeals(
+          dbData.rationHistory || [],
+          rationModal.day,
+          getCurrentEthiopianDate(),
+          selectedMealsList,
+          normalizeEthiopianDateString
+      );
+
+      const payloadItems = selectedItems.map(({ name, amount, unit }) => ({ name, amount, unit }));
+
+      if (overlapping.length > 0) {
+          const overlapLabel = formatRationMealsList(overlapping, t);
+          setConfirmDialog({
+              isOpen: true,
+              title: t('rationDoubleIssueTitle'),
+              message: t('rationDoubleIssueWarning').replace('{groups}', overlapLabel),
+              isDanger: false,
+              onConfirm: () => {
+                  setConfirmDialog(prev => ({ ...prev, isOpen: false }));
+                  executeRationDeduction(rationModal.day, rationModal.manpower, payloadItems, selectedMealsList);
+              }
+          });
+          return;
+      }
+
+      executeRationDeduction(rationModal.day, rationModal.manpower, payloadItems, selectedMealsList);
   };
 
   const runLogisticsAnalysis = async (generateMenu: boolean) => {
@@ -585,8 +721,12 @@ const Store: React.FC = () => {
       setIsAnalyzing(true);
       setAiAnalysis(null);
       const inventory = dbData.storeItems.filter(i => i.category === 'inventory');
+      const effectiveRecipeMap = buildEffectiveMap(
+          mealIngredients,
+          foodProgram.map(fp => fp.day)
+      );
       try {
-          const result = await performLogisticsAnalysis(foodProgram, inventory, manpowerCount, mealIngredients, generateMenu, language);
+          const result = await performLogisticsAnalysis(foodProgram, inventory, manpowerCount, effectiveRecipeMap, generateMenu, language);
           if (result) { 
               setAiAnalysis(result); 
               if (result.optimizedMenu && generateMenu) { 
@@ -818,32 +958,294 @@ const Store: React.FC = () => {
            </div>
        )}
        {/* ... Recipe Modal ... */}
-       {recipeModal.isOpen && (
-           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
-               <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 arms-modal-panel">
-                    <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-blue-900/10 shrink-0"><div><h3 className="text-blue-400 font-bold text-lg flex items-center gap-2"><ChefHat size={20}/> {t('dailyRecipe')}: {t(recipeModal.day)}</h3></div><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
-                   <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
-                       <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('baseManpowerRecipe')}</label><input type="text" inputMode="numeric" placeholder="0" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={recipeBaseManpowerText} onChange={e => { const cleaned = e.target.value.replace(/[^\d]/g, ''); setRecipeBaseManpowerText(cleaned); setRecipeModal(prev => ({...prev, baseManpower: cleaned === '' ? 0 : Number(cleaned)})); }} onBlur={() => setRecipeBaseManpowerText(prev => stripLeadingZerosOnBlur(prev))} /></div>
-                        <div className="bg-black/20 p-4 rounded-lg border border-gray-700 space-y-3"><h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t('addItem')}</h4><div className="grid grid-cols-1 md:grid-cols-4 gap-3"><div className="md:col-span-1"><SmartInput collection="storeItems" field="name" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('itemName')} value={newIngredient.itemName} onChange={e => setNewIngredient({...newIngredient, itemName: e.target.value})} /></div><div><input type="text" inputMode="decimal" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('amount')} value={newIngredient.totalAmount} onChange={e => setNewIngredient({...newIngredient, totalAmount: sanitizeRecipeDecimalInput(e.target.value)})} onBlur={() => setNewIngredient(prev => ({...prev, totalAmount: stripLeadingZerosOnBlur(prev.totalAmount)}))} /></div><div><CustomSelect value={newIngredient.unit} onChange={val => setNewIngredient({...newIngredient, unit: val})} options={MEASUREMENT_OPTIONS.map(opt => ({ value: opt, label: opt === 'Others' ? t('otherMeasurement') : t(opt) }))} placeholder={t('unit')} className="w-full text-xs" /></div><div className="flex gap-2 min-w-0 items-center"><CustomSelect ariaLabel={t('mealTypeLabel')} compact usePortal className="flex-1 min-w-0" value={newIngredient.meal} onChange={(val) => setNewIngredient({...newIngredient, meal: val as 'all' | 'breakfast' | 'lunch' | 'dinner'})} options={[{ value: 'all', label: t('mealAllDay') }, { value: 'breakfast', label: t('breakfast') }, { value: 'lunch', label: t('lunch') }, { value: 'dinner', label: t('dinner') }]} /><button onClick={addIngredientToRecipe} className="bg-blue-600 text-white p-2 rounded hover:bg-blue-500 shrink-0"><Plus size={18}/></button></div></div></div>
-                       <div className="space-y-2">{recipeModal.ingredients.map((ing, idx) => (<div key={ing.id || idx} className="flex flex-wrap justify-between items-center gap-2 bg-military-800 p-3 rounded border border-gray-700"><div className="min-w-0 flex-1"><span className="font-bold text-white">{ing.itemName}</span><div className="text-xs text-gray-400">{ing.totalAmount} {t(ing.unit)} (for {recipeModal.baseManpower} {t('people')})</div></div><div className="flex items-center gap-2 shrink-0"><CustomSelect ariaLabel={t('mealTypeLabel')} compact usePortal className="w-[116px] sm:w-[128px] shrink-0" value={ing.meal || 'all'} onChange={(val) => { const nextVal = val as 'all' | 'breakfast' | 'lunch' | 'dinner'; setRecipeModal(prev => ({ ...prev, ingredients: prev.ingredients.map((item, iIdx) => iIdx === idx ? { ...item, meal: nextVal } : item) })); }} options={[{ value: 'all', label: t('mealAllDay') }, { value: 'breakfast', label: t('breakfast') }, { value: 'lunch', label: t('lunch') }, { value: 'dinner', label: t('dinner') }]} /><button onClick={() => removeIngredientFromRecipe(ing.id)} className="text-red-400 hover:text-white"><Trash2 size={16}/></button></div></div>))}</div>
-                   </div>
-                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20 shrink-0"><button onClick={() => setRecipeModal({...recipeModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={saveRecipe} className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded font-bold shadow-lg">{t('save')}</button></div>
-               </div>
-           </div>
-       )}
+       {recipeModal.isOpen && (() => {
+            const isEditingCommon = recipeModal.day === COMMON_RECIPE_KEY;
+            const commonItems = getCommonIngredients(mealIngredients);
+            const mealGroups: { key: MealTag; label: string }[] = [
+                { key: 'breakfast', label: t('breakfast') },
+                { key: 'lunch', label: t('lunch') },
+                { key: 'dinner', label: t('dinner') },
+                { key: 'all', label: t('mealAllDay') }
+            ];
+            const mealLabelFor = (m: MealTag) => {
+                if (m === 'breakfast') return t('breakfast');
+                if (m === 'lunch') return t('lunch');
+                if (m === 'dinner') return t('dinner');
+                return t('mealAllDay');
+            };
+            const renderIngredientRow = (ing: MealIngredient, idx: number) => {
+                const diffMealWarning = !isEditingCommon && hasCommonWithDifferentMeal(commonItems, ing);
+                return (
+                    <div key={ing.id || idx} className="bg-military-800 p-3 rounded border border-gray-700 space-y-2">
+                        <div className="flex flex-wrap justify-between items-center gap-2">
+                            <div className="min-w-0 flex-1"><span className="font-bold text-white break-words">{ing.itemName}</span><div className="text-xs text-gray-400">{ing.totalAmount} {t(ing.unit)} (for {recipeModal.baseManpower} {t('people')})</div></div>
+                            <div className="flex items-center gap-2 shrink-0"><CustomSelect ariaLabel={t('mealTypeLabel')} compact usePortal className="w-[116px] sm:w-[128px] shrink-0" value={ing.meal || 'all'} onChange={(val) => { const nextVal = val as MealTag; setRecipeModal(prev => ({ ...prev, ingredients: prev.ingredients.map((item, iIdx) => (ing.id ? item.id === ing.id : iIdx === idx) ? { ...item, meal: nextVal } : item) })); }} options={[{ value: 'all', label: t('mealAllDay') }, { value: 'breakfast', label: t('breakfast') }, { value: 'lunch', label: t('lunch') }, { value: 'dinner', label: t('dinner') }]} /><button onClick={() => removeIngredientFromRecipe(ing.id)} className="min-h-[40px] min-w-[40px] flex items-center justify-center text-red-400 hover:text-white rounded hover:bg-red-900/30 transition"><Trash2 size={16}/></button></div>
+                        </div>
+                        {diffMealWarning && (
+                            <div className="flex items-start gap-1.5 text-[11px] font-semibold text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2.5 py-1.5 leading-snug break-words">
+                                <AlertTriangle size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                                <span>{t('commonDifferentMealWarning')}</span>
+                            </div>
+                        )}
+                    </div>
+                );
+            };
+            return (
+            <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+                <div className="bg-slate-900 border border-blue-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 arms-modal-panel">
+                     <div className="p-4 border-b border-gray-700 flex justify-between items-start gap-3 bg-blue-900/10 shrink-0">
+                         <div className="min-w-0 flex-1">
+                             <h3 className="text-blue-400 font-bold text-lg flex items-center gap-2 leading-snug break-words">
+                                 <ChefHat size={20} className="shrink-0"/>
+                                 <span>{isEditingCommon ? t('commonRecipeTitle') : `${t('dailyRecipe')}: ${t(recipeModal.day)}`}</span>
+                             </h3>
+                             {isEditingCommon && (
+                                 <p className="mt-1 text-xs text-gray-300 leading-relaxed break-words whitespace-normal">
+                                     {t('commonRecipeSubtitle')}
+                                 </p>
+                             )}
+                         </div>
+                         <button onClick={closeRecipeModal} className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center text-gray-400 hover:text-white rounded-lg hover:bg-white/10 transition"><X size={24}/></button>
+                     </div>
+                    <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
+                        {!isEditingCommon && commonItems.length > 0 && (
+                            <div className="bg-emerald-950/25 border border-emerald-500/35 rounded-lg p-3 space-y-2">
+                                <div className="text-xs font-bold text-emerald-300 leading-snug break-words">
+                                    {t('commonRecipeAutoIncluded')}
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {commonItems.map((cIng, cIdx) => {
+                                        const overridden = isCommonIngredientOverridden(recipeModal.ingredients, cIng);
+                                        return (
+                                            <span
+                                                key={cIng.id || `common-${cIdx}`}
+                                                className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs leading-snug break-words max-w-full ${
+                                                    overridden
+                                                        ? 'bg-slate-800/70 border-gray-600 text-gray-400 line-through'
+                                                        : 'bg-emerald-900/35 border-emerald-500/40 text-emerald-100'
+                                                }`}
+                                            >
+                                                <span className="font-semibold">{cIng.itemName}</span>
+                                                <span className="font-mono text-[11px]">{cIng.totalAmount} {t(cIng.unit)}</span>
+                                                {overridden && (
+                                                    <span className="no-underline inline-block px-1.5 py-0.5 rounded bg-amber-900/60 border border-amber-500/50 text-[10px] font-bold text-amber-200" style={{ textDecoration: 'none' }}>
+                                                        {t('commonOverriddenBadge')}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+                        <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('baseManpowerRecipe')}</label><input type="text" inputMode="numeric" placeholder="0" className="w-full min-h-[40px] bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={recipeBaseManpowerText} onChange={e => { const cleaned = e.target.value.replace(/[^\d]/g, ''); setRecipeBaseManpowerText(cleaned); setRecipeModal(prev => ({...prev, baseManpower: cleaned === '' ? 0 : Number(cleaned)})); }} onBlur={() => setRecipeBaseManpowerText(prev => stripLeadingZerosOnBlur(prev))} /></div>
+                         <div className="bg-black/20 p-4 rounded-lg border border-gray-700 space-y-3"><h4 className="text-xs font-bold text-gray-400 uppercase tracking-widest">{t('addItem')}</h4><div className="grid grid-cols-1 md:grid-cols-4 gap-3"><div className="md:col-span-1"><SmartInput collection="storeItems" field="name" className="w-full min-h-[40px] bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('itemName')} value={newIngredient.itemName} onChange={e => setNewIngredient({...newIngredient, itemName: e.target.value})} /></div><div><input type="text" inputMode="decimal" className="w-full min-h-[40px] bg-slate-800 border border-gray-600 rounded p-2 text-white text-sm" placeholder={t('amount')} value={newIngredient.totalAmount} onChange={e => setNewIngredient({...newIngredient, totalAmount: sanitizeRecipeDecimalInput(e.target.value)})} onBlur={() => setNewIngredient(prev => ({...prev, totalAmount: stripLeadingZerosOnBlur(prev.totalAmount)}))} /></div><div><CustomSelect value={newIngredient.unit} onChange={val => setNewIngredient({...newIngredient, unit: val})} options={MEASUREMENT_OPTIONS.map(opt => ({ value: opt, label: opt === 'Others' ? t('otherMeasurement') : t(opt) }))} placeholder={t('unit')} className="w-full text-xs" /></div><div className="flex gap-2 min-w-0 items-center"><CustomSelect ariaLabel={t('mealTypeLabel')} compact usePortal className="flex-1 min-w-0" value={newIngredient.meal} onChange={(val) => setNewIngredient({...newIngredient, meal: val as MealTag})} options={[{ value: 'all', label: t('mealAllDay') }, { value: 'breakfast', label: t('breakfast') }, { value: 'lunch', label: t('lunch') }, { value: 'dinner', label: t('dinner') }]} /><button onClick={addIngredientToRecipe} className="min-h-[40px] min-w-[40px] flex items-center justify-center bg-blue-600 text-white p-2 rounded hover:bg-blue-500 shrink-0"><Plus size={18}/></button></div></div></div>
+                        {isEditingCommon ? (
+                            <div className="space-y-2">{recipeModal.ingredients.map((ing, idx) => renderIngredientRow(ing, idx))}</div>
+                        ) : (
+                            <div className="space-y-4">
+                                {mealGroups.map((group) => {
+                                    const groupItems = recipeModal.ingredients
+                                        .map((ing, idx) => ({ ing, idx }))
+                                        .filter(({ ing }) => (ing.meal || 'all') === group.key);
+                                    const suggestions = group.key === 'all'
+                                        ? []
+                                        : findSimilarDishMatches(foodProgram, mealIngredients, recipeModal.day, group.key, 3);
+                                    return (
+                                        <div key={group.key} className="bg-black/20 border border-gray-700/90 rounded-xl p-3 space-y-2.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                                <h4 className="text-sm font-bold text-gold-300 leading-snug break-words">
+                                                    {group.label} ({groupItems.length})
+                                                </h4>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openCopySheet(group.key)}
+                                                    className="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-blue-500/40 text-xs font-bold text-blue-200 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+                                                >
+                                                    <Copy size={14} className="shrink-0" />
+                                                    <span>{t('copyFromAnotherDay')}</span>
+                                                </button>
+                                            </div>
+                                            {suggestions.length > 0 && (
+                                                <div className="flex flex-wrap gap-2">
+                                                    {suggestions.map((match) => (
+                                                        <button
+                                                            key={`${match.day}-${match.meal}`}
+                                                            type="button"
+                                                            onClick={() => openCopySheet(group.key, match.day, match.meal)}
+                                                            className="min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-950/60 hover:bg-indigo-900/70 border border-indigo-400/45 text-xs font-semibold text-indigo-100 text-left leading-snug break-words transition max-w-full"
+                                                        >
+                                                            {t('copySuggestionChip').replace('{day}', t(match.day))}
+                                                            {match.meal !== group.key ? ` (${mealLabelFor(match.meal)})` : ''}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {groupItems.length === 0 ? (
+                                                <p className="text-xs text-gray-500 py-1 leading-relaxed">{t('copyGroupEmpty')}</p>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    {groupItems.map(({ ing, idx }) => renderIngredientRow(ing, idx))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                    <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20 shrink-0"><button onClick={closeRecipeModal} className="min-h-[40px] px-4 py-2 text-gray-400 hover:text-white rounded-lg">{t('cancel')}</button><button onClick={saveRecipe} className="min-h-[40px] bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded font-bold shadow-lg">{t('save')}</button></div>
+                </div>
+            </div>
+            );
+       })()}
+       <CopyRecipeSheet
+           isOpen={copySheet.isOpen && recipeModal.isOpen && recipeModal.day !== COMMON_RECIPE_KEY}
+           mealIngredients={mealIngredients}
+           programDays={foodProgram.map(fp => fp.day)}
+           targetDay={recipeModal.day}
+           targetMeal={copySheet.targetMeal}
+           targetBaseManpower={recipeModal.baseManpower}
+           currentDayIngredients={recipeModal.ingredients}
+           initialSourceDay={copySheet.initialSourceDay}
+           initialSourceMeal={copySheet.initialSourceMeal}
+           onClose={() => setCopySheet(prev => ({ ...prev, isOpen: false }))}
+           onApplyCopy={handleApplyCopy}
+       />
        {/* ... Ration Modal ... */}
-       {rationModal.isOpen && (
-           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
-               <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 arms-modal-panel">
-                    <div className="p-4 border-b border-gray-700 flex justify-between items-center bg-gold-900/10 shrink-0"><div><h3 className="text-gold-500 font-bold text-lg flex items-center gap-2"><Utensils size={20}/> {t('issueRation')}: {t(rationModal.day)}</h3></div><button onClick={() => setRationModal({...rationModal, isOpen: false})} className="text-gray-400 hover:text-white"><X size={24}/></button></div>
-                   <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar space-y-6">
-                       <div className="bg-military-800 p-4 rounded-lg border border-gray-700"><label className="text-xs text-gray-400 font-bold uppercase mb-1 block">{t('currentHeadcount')}</label><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white font-mono" value={rationModal.manpower || ''} readOnly /><p className="text-xs text-gray-500 mt-1 italic">{t('calcRecipeMsg')}</p></div>
-                       <div className="space-y-4"><h4 className="text-sm font-bold text-gray-400 uppercase tracking-widest border-b border-gray-700 pb-2">{t('deductList')}</h4>{rationModal.calculatedItems.map((item, idx) => (<div key={idx} className="flex justify-between items-center bg-black/20 p-3 rounded border border-gray-700"><div><span className="font-bold text-white block">{item.name}</span><span className="text-xs text-gray-500">{t(item.unit)}</span></div><div className="w-1/3"><input type="number" className="w-full bg-slate-800 border border-gray-600 rounded p-2 text-white text-right font-mono" value={item.amount} onChange={e => updateRationAmount(idx, Number(e.target.value))} /></div></div>))}</div>
+       {rationModal.isOpen && (() => {
+           const rationGroups: { key: MealTag; label: string }[] = [
+               { key: 'breakfast', label: t('breakfast') },
+               { key: 'lunch', label: t('lunch') },
+               { key: 'dinner', label: t('dinner') },
+               { key: 'all', label: t('rationAllDayGroupTitle') }
+           ];
+           const selectedItems = rationModal.calculatedItems.filter(item => rationModal.selectedMeals[item.meal]);
+           const estimatedCost = selectedItems.reduce((sum, item) => {
+               const invItem = dbData.storeItems.find(
+                   i => i.category === 'inventory' && i.name.toLowerCase().trim() === item.name.toLowerCase().trim()
+               );
+               const price = invItem?.singlePrice || 0;
+               return sum + (Number(item.amount) || 0) * price;
+           }, 0);
+           const displayedManpower = selectedItems.length > 0 ? rationModal.manpower : 0;
+           const allChecked = RATION_MEAL_ORDER.every(m => rationModal.selectedMeals[m]);
+           const onlyMealActive = (meal: MealTag) =>
+               RATION_MEAL_ORDER.every(m => rationModal.selectedMeals[m] === (m === meal));
+           const canConfirmRation = !isReadOnly && selectedItems.length > 0;
+           return (
+           <div className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm animate-in fade-in arms-modal-backdrop">
+               <div className="bg-slate-900 border border-gold-500 rounded-xl shadow-2xl w-full max-w-2xl h-[90dvh] max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 arms-modal-panel">
+                    <div className="p-4 border-b border-gray-700 flex justify-between items-center gap-2 bg-gold-900/10 shrink-0"><div className="min-w-0 flex-1"><h3 className="text-gold-500 font-bold text-base sm:text-lg flex items-center gap-2 leading-snug break-words"><Utensils size={20} className="shrink-0"/> <span>{t('issueRation')}: {t(rationModal.day)}</span></h3></div><button onClick={() => setRationModal(prev => ({...prev, isOpen: false}))} className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center text-gray-400 hover:text-white rounded-lg hover:bg-white/10 transition"><X size={24}/></button></div>
+                   <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 md:p-6 custom-scrollbar space-y-4">
+                       {rationModal.onlyCommon && (
+                           <p className="text-xs text-gray-300 bg-slate-800/80 border border-gray-600 rounded-lg px-3 py-2 leading-relaxed break-words">
+                               {t('rationOnlyCommonNotice')}
+                           </p>
+                       )}
+                       {/* Quick selector */}
+                       <div className="flex flex-wrap gap-2">
+                           {[
+                               { id: 'everything' as const, label: t('rationQuickAll'), active: allChecked },
+                               { id: 'breakfast' as const, label: t('rationQuickBreakfastOnly'), active: onlyMealActive('breakfast') },
+                               { id: 'lunch' as const, label: t('rationQuickLunchOnly'), active: onlyMealActive('lunch') },
+                               { id: 'dinner' as const, label: t('rationQuickDinnerOnly'), active: onlyMealActive('dinner') },
+                               { id: 'all' as const, label: t('rationQuickCommonOnly'), active: onlyMealActive('all') }
+                           ].map(btn => (
+                               <button
+                                   key={btn.id}
+                                   type="button"
+                                   onClick={() => applyRationQuickSelect(btn.id)}
+                                   className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold border transition whitespace-nowrap ${
+                                       btn.active
+                                           ? 'bg-gold-500 text-black border-gold-400'
+                                           : 'bg-military-800 text-gray-200 border-gray-700 hover:border-gray-500'
+                                   }`}
+                               >
+                                   {btn.label}
+                               </button>
+                           ))}
+                       </div>
+                       {/* Live summary for selected groups only */}
+                       <div className="grid grid-cols-3 gap-2 bg-military-800 p-3 rounded-lg border border-gray-700">
+                           <div className="min-w-0">
+                               <div className="text-[10px] sm:text-xs text-gray-400 font-bold uppercase leading-snug break-words">{t('currentHeadcount')}</div>
+                               <div className="text-base sm:text-lg font-mono font-bold text-white">{displayedManpower}</div>
+                           </div>
+                           <div className="min-w-0">
+                               <div className="text-[10px] sm:text-xs text-gray-400 font-bold uppercase leading-snug break-words">{t('rationSelectedItemsLabel')}</div>
+                               <div className="text-base sm:text-lg font-mono font-bold text-gold-400">{selectedItems.length}</div>
+                           </div>
+                           <div className="min-w-0 text-right">
+                               <div className="text-[10px] sm:text-xs text-gray-400 font-bold uppercase leading-snug break-words">{t('rationEstimatedCostLabel')}</div>
+                               <div className="text-base sm:text-lg font-mono font-bold text-green-400 break-words">{estimatedCost.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+                           </div>
+                       </div>
+                       {/* 4 grouped sections */}
+                       <div className="space-y-3">
+                           <h4 className="text-sm font-bold text-gray-400 uppercase tracking-widest border-b border-gray-700 pb-2">{t('deductList')}</h4>
+                           {rationGroups.map(group => {
+                               const groupRows = rationModal.calculatedItems
+                                   .map((item, idx) => ({ item, idx }))
+                                   .filter(({ item }) => item.meal === group.key);
+                               const checked = rationModal.selectedMeals[group.key];
+                               return (
+                                   <div key={group.key} className={`rounded-xl border transition ${checked ? 'border-gold-500/45 bg-black/25' : 'border-gray-700/80 bg-black/10 opacity-75'}`}>
+                                       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-gray-700/80">
+                                           <div className="min-w-0 flex-1">
+                                               <span className="text-sm font-bold text-gold-300 leading-snug break-words">{group.label}</span>
+                                               <span className="ml-2 text-xs font-mono text-gray-400">({groupRows.length})</span>
+                                           </div>
+                                           <label className="min-h-[40px] px-2 flex items-center gap-2 rounded-lg cursor-pointer select-none hover:bg-white/5 shrink-0">
+                                               <input
+                                                   type="checkbox"
+                                                   checked={checked}
+                                                   onChange={() => toggleRationMeal(group.key)}
+                                                   className="w-4 h-4 accent-gold-500 shrink-0"
+                                               />
+                                               <span className="text-xs font-semibold text-gray-200 whitespace-nowrap">{t('rationIssueGroupLabel')}</span>
+                                           </label>
+                                       </div>
+                                       {groupRows.length > 0 && (
+                                           <div className="p-2.5 space-y-2">
+                                               {groupRows.map(({ item, idx }) => (
+                                                   <div key={idx} className="flex justify-between items-center gap-3 bg-black/25 p-2.5 rounded border border-gray-700 min-w-0">
+                                                       <div className="min-w-0 flex-1">
+                                                           <div className="flex flex-wrap items-center gap-1.5">
+                                                               <span className="font-bold text-white text-sm break-words">{item.name}</span>
+                                                               {item.isCommon && (
+                                                                   <span className="px-2 py-0.5 rounded bg-emerald-900/50 border border-emerald-500/45 text-emerald-200 text-[10px] font-bold leading-snug shrink-0">{t('commonBadge')}</span>
+                                                               )}
+                                                           </div>
+                                                           <span className="text-xs text-gray-500">{t(item.unit)}</span>
+                                                       </div>
+                                                       <div className="w-[100px] sm:w-1/3 shrink-0">
+                                                           <input
+                                                               type="number"
+                                                               className="w-full min-h-[40px] bg-slate-800 border border-gray-600 rounded p-2 text-white text-right font-mono text-sm"
+                                                               value={item.amount}
+                                                               onChange={e => updateRationAmount(idx, Number(e.target.value))}
+                                                           />
+                                                       </div>
+                                                   </div>
+                                               ))}
+                                           </div>
+                                       )}
+                                   </div>
+                               );
+                           })}
+                       </div>
+                       {selectedItems.length === 0 && (
+                           <p className="text-xs text-amber-300 bg-amber-950/40 border border-amber-500/40 rounded-lg px-3 py-2 leading-snug">
+                               {t('rationNoGroupSelected')}
+                           </p>
+                       )}
                    </div>
-                   <div className="p-4 border-t border-gray-700 flex justify-end gap-3 bg-black/20 shrink-0"><button onClick={() => setRationModal({...rationModal, isOpen: false})} className="px-4 py-2 text-gray-400 hover:text-white">{t('cancel')}</button><button onClick={confirmRationDeduction} className="bg-gold-500 hover:bg-gold-600 text-black px-6 py-2 rounded font-bold shadow-lg flex items-center gap-2"><ClipboardCheck size={18}/> {t('confirmDeduct')}</button></div>
+                   <div className="p-4 border-t border-gray-700 flex flex-wrap justify-end gap-3 bg-black/20 shrink-0"><button onClick={() => setRationModal(prev => ({...prev, isOpen: false}))} className="min-h-[40px] px-4 py-2 text-gray-400 hover:text-white rounded-lg">{t('cancel')}</button><button onClick={confirmRationDeduction} disabled={!canConfirmRation} className="min-h-[40px] bg-gold-500 hover:bg-gold-600 disabled:bg-gray-700 disabled:text-gray-400 disabled:cursor-not-allowed text-black px-5 sm:px-6 py-2 rounded font-bold shadow-lg flex items-center gap-2"><ClipboardCheck size={18}/> <span>{t('confirmDeduct')}</span></button></div>
                </div>
            </div>
-       )}
+           );
+       })()}
 
        <ConfirmDialog isOpen={confirmDialog.isOpen} title={confirmDialog.title} message={confirmDialog.message} onConfirm={confirmDialog.onConfirm} onCancel={() => setConfirmDialog(prev => ({...prev, isOpen: false}))} isDanger={confirmDialog.isDanger} />
 
@@ -1126,7 +1528,8 @@ const Store: React.FC = () => {
                                <button onClick={() => setIsEditingProgram(true)} className="px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow flex items-center gap-2"><Edit size={14}/> {t('edit')}</button>
                            )}
                            <button onClick={() => setShowPrintModal(true)} className="px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-gold-500 hover:bg-gold-600 text-black font-bold rounded-lg shadow flex items-center gap-2"><Printer size={14}/> {t('print')}</button>
-                           <button onClick={() => setShowMealPlannerModal(true)} className="px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg shadow flex items-center gap-2"><Calculator size={14}/> {t('mealPlannerBtn')}</button>
+                           <button onClick={() => setShowMealPlannerModal(true)} className="min-h-[40px] px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg shadow flex items-center gap-2"><Calculator size={14}/> {t('mealPlannerBtn')}</button>
+                           <button onClick={() => openRecipeEditor(COMMON_RECIPE_KEY)} className="min-h-[40px] px-3 py-1.5 md:px-6 md:py-2 text-xs md:text-sm bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg shadow flex items-center gap-2"><ChefHat size={14}/> {t('commonItemsBtn')}</button>
                       </div>
                   </div>
                   {isEditingProgram && (
@@ -1144,28 +1547,30 @@ const Store: React.FC = () => {
                   </div>
                   
                   {/* NEW SECTION: RATION HISTORY LOG */}
-                  <div className="bg-military-900 border-t border-military-700 p-4">
+                  <div className="bg-military-900 border-t border-military-700 p-4 min-w-0">
                       <h4 className="text-gold-500 font-bold mb-3 flex items-center gap-2"><History size={16}/> {t('rationHistoryTitle')}</h4>
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto w-full max-w-full min-w-0">
                           <table className="w-full text-left text-xs text-gray-400">
                               <thead className="bg-black/30 font-bold uppercase text-gray-500">
                                   <tr>
-                                      <th className="p-2">{t('date')}</th>
-                                      <th className="p-2">{t('day')}</th>
-                                      <th className="p-2">{t('manpower')}</th>
-                                      <th className="p-2 text-right">{t('cost')}</th>
+                                      <th className="p-2 whitespace-nowrap">{t('date')}</th>
+                                      <th className="p-2 whitespace-nowrap">{t('day')}</th>
+                                      <th className="p-2 whitespace-nowrap">{t('rationHistoryGroupsCol')}</th>
+                                      <th className="p-2 whitespace-nowrap">{t('manpower')}</th>
+                                      <th className="p-2 text-right whitespace-nowrap">{t('cost')}</th>
                                   </tr>
                               </thead>
                               <tbody>
                                   {filteredRationHistory.map((log, i) => (
                                       <tr key={i} className="hover:bg-white/5 border-b border-gray-800">
-                                          <td className="p-2 font-mono text-white">{log.dateExecuted}</td>
-                                          <td className="p-2 text-gold-500">{t(log.day)}</td>
-                                          <td className="p-2">{log.totalManpower}</td>
-                                          <td className="p-2 text-right text-green-400 font-mono">{log.totalCost.toLocaleString()}</td>
+                                          <td className="p-2 font-mono text-white whitespace-nowrap">{log.dateExecuted}</td>
+                                          <td className="p-2 text-gold-500 whitespace-nowrap">{t(log.day)}</td>
+                                          <td className="p-2 text-gray-200 whitespace-nowrap">{formatRationMealsLabel(log, t)}</td>
+                                          <td className="p-2 whitespace-nowrap">{log.totalManpower}</td>
+                                          <td className="p-2 text-right text-green-400 font-mono whitespace-nowrap">{log.totalCost.toLocaleString()}</td>
                                       </tr>
                                   ))}
-                                  {filteredRationHistory.length === 0 && <tr><td colSpan={4} className="p-4 text-center italic">{t('noRationLogs')}</td></tr>}
+                                  {filteredRationHistory.length === 0 && <tr><td colSpan={5} className="p-4 text-center italic">{t('noRationLogs')}</td></tr>}
                               </tbody>
                           </table>
                       </div>

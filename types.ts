@@ -296,6 +296,8 @@ export interface RationLog {
     priceCalculated: number;
   }[];
   totalCost: number;
+  meal?: 'breakfast' | 'lunch' | 'dinner' | 'all' | 'mixed';
+  meals?: ('breakfast' | 'lunch' | 'dinner' | 'all')[];
 }
 
 // --- AI LOGISTICS TYPES ---
