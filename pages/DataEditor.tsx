@@ -1065,6 +1065,7 @@ const DataEditor: React.FC = () => {
   const getDisplayFields = (item: any) => {
       const validEntries = Object.entries(item).filter(([k, v]) => {
           if (k === 'id') return false;
+          if (activeCollection === 'manpower' && ['startDate', 'endDate', 'type', 'amount'].includes(k)) return false;
           const valStr = getFieldValue(k, v, item, activeCollection);
           return valStr !== '' && valStr !== null && valStr !== undefined;
       });
