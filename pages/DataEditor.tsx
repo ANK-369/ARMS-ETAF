@@ -542,14 +542,13 @@ const DataEditor: React.FC = () => {
       });
 
   const canShowBulkEdit = activeCollection === 'manpower' && !isReadOnly && filteredItems.length >= 2;
-  const bulkCreditEligibleCount = useMemo(() => {
-    if (!canShowBulkEdit) return 0;
-    return evaluateBulkContinueCandidates(
-      filteredItems as Manpower[],
-      data?.manpower || [],
-      'month_end'
-    ).filter((c) => c.eligible).length;
-  }, [canShowBulkEdit, filteredItems, data?.manpower]);
+  const bulkCreditEligibleCount = canShowBulkEdit
+    ? evaluateBulkContinueCandidates(
+        filteredItems as Manpower[],
+        data?.manpower || [],
+        'month_end'
+      ).filter((c) => c.eligible).length
+    : 0;
 
   const normalizeFieldForCompare = (key: string, val: any): any => {
     if (key === 'creditCancelledAt' || key === 'creditCancelNote') {
