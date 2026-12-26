@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { getDB, deleteItem, updateItem, updateItems, mergeSplitCreditIntoSibling, restoreMergedCreditSplit, MergeSplitCreditResult, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
-import { isCreditEater, isCreditCancelled, hasCreditPortion, getCreditPeriod, isOnCredit, findMergeablePaidSiblings, canStartCredit, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
+import { getDB, deleteItem, updateItem, updateItems, formatExpenseBuyer, isManpowerInMonth, validateManpowerDateRange, normalizeEthiopianDateString, analyzeManpowerIssues, getEthiopianYearMonth } from '../services/db';
+import { isCreditEater, isCreditCancelled, hasCreditPortion, getCreditPeriod, isOnCredit, canStartCredit, getDailyRate, getCreditDays, getCreditAmount, DailyRateResult } from '../services/creditEaters';
 import { buildRecordSearchText, matchesSearchTerms, normalizeSearchText, parseSearchInput } from '../services/searchText';
 import { AppData, Command, COMMITTEE_ROLES, Manpower, ManpowerType, MEASUREMENT_OPTIONS } from '../types';
 import { 
@@ -47,12 +47,6 @@ const DataEditor: React.FC = () => {
     entries: { id: string; creditStartDate: string; creditEndDate: string }[];
     count: number;
   } | null>(null);
-  const [mergeDialogState, setMergeDialogState] = useState<{
-    creditRecord: Manpower;
-    candidates: Manpower[];
-    selectedSiblingId: string;
-  } | null>(null);
-  const [mergeUndoState, setMergeUndoState] = useState<(MergeSplitCreditResult & { name: string }) | null>(null);
   const [msg, setMsg] = useState('');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   
@@ -132,7 +126,6 @@ const DataEditor: React.FC = () => {
     setIsBulkSheetOpen(false);
     setBulkUndoState(null);
     setBulkCreditStartUndoState(null);
-    setMergeDialogState(null);
     setBulkNotice('');
   }, [activeCollection]);
 
@@ -830,7 +823,6 @@ const DataEditor: React.FC = () => {
 
     setBulkUndoState(null);
     setBulkCreditStartUndoState(null);
-    setMergeUndoState(null);
     setBulkNotice('');
     const fullName = `${savedSource.firstName || ''} ${savedSource.lastName || ''}`.trim();
     setContinueCreditUndoState({
@@ -931,7 +923,6 @@ const DataEditor: React.FC = () => {
     setIsBulkSheetOpen(false);
     setBulkUndoState(null);
     setContinueCreditUndoState(null);
-    setMergeUndoState(null);
     setBulkNotice('');
     setBulkCreditStartUndoState({ entries: undoEntries, count: undoEntries.length });
     refreshData();
@@ -978,61 +969,6 @@ const DataEditor: React.FC = () => {
       setBulkNotice(t('de_bulkUndoneToast'));
     }
     setTimeout(() => setBulkNotice(''), 5000);
-  };
-
-  const openMergeCreditDialog = (creditRecord: Manpower) => {
-    if (isReadOnly) return;
-    const candidates = findMergeablePaidSiblings(creditRecord, data.manpower || []);
-    if (candidates.length === 0) return;
-    setMergeDialogState({
-      creditRecord,
-      candidates,
-      selectedSiblingId: candidates[0].id
-    });
-  };
-
-  const handleConfirmMergeCredit = () => {
-    if (!mergeDialogState) return;
-    const { creditRecord, selectedSiblingId } = mergeDialogState;
-    const result = mergeSplitCreditIntoSibling(creditRecord.id, selectedSiblingId);
-    setMergeDialogState(null);
-
-    if (!result) {
-      refreshData();
-      setBulkNotice(t('de_mergeCreditBlockedToast'));
-      setTimeout(() => setBulkNotice(''), 5000);
-      return;
-    }
-
-    const fullName = `${result.siblingSnapshot.firstName || ''} ${result.siblingSnapshot.lastName || ''}`.trim();
-    setBulkUndoState(null);
-    setBulkCreditStartUndoState(null);
-    setContinueCreditUndoState(null);
-    setBulkNotice('');
-    setMergeUndoState({ ...result, name: fullName });
-    refreshData();
-  };
-
-  const handleMergeCreditUndo = () => {
-    if (!mergeUndoState) return;
-    if (isReadOnly || localStorage.getItem('arms_readonly_mode') === 'true') {
-      setMergeUndoState(null);
-      return;
-    }
-    const ok = restoreMergedCreditSplit(
-      mergeUndoState.creditSnapshot,
-      mergeUndoState.siblingSnapshot,
-      mergeUndoState.mergedRecord
-    );
-    setMergeUndoState(null);
-    refreshData();
-    if (ok) {
-      setBulkNotice(t('de_bulkUndoneToast'));
-      setTimeout(() => setBulkNotice(''), 4000);
-    } else {
-      setBulkNotice(t('de_mergeCreditBlockedToast'));
-      setTimeout(() => setBulkNotice(''), 5000);
-    }
   };
 
   const manpowerIssues = activeCollection === 'manpower'
@@ -1657,108 +1593,6 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {mergeDialogState && (() => {
-        const { creditRecord, candidates, selectedSiblingId } = mergeDialogState;
-        const selectedSibling = candidates.find((c) => String(c.id) === String(selectedSiblingId)) || candidates[0];
-        const fullName = `${creditRecord.firstName || ''} ${creditRecord.lastName || ''}`.trim() || '—';
-        const creditStart = normalizeEthiopianDateString(creditRecord.startDate) || creditRecord.startDate || '—';
-        const creditEnd = normalizeEthiopianDateString(creditRecord.endDate) || creditRecord.endDate || '—';
-        const paidStart = selectedSibling ? (normalizeEthiopianDateString(selectedSibling.startDate) || selectedSibling.startDate || '—') : '—';
-        const paidEnd = selectedSibling ? (normalizeEthiopianDateString(selectedSibling.endDate) || selectedSibling.endDate || '—') : '—';
-        const paidAmt = selectedSibling ? Number(selectedSibling.amount || 0).toLocaleString() : '0';
-
-        return (
-          <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-200 arms-modal-backdrop">
-            <div className="bg-slate-900 border-2 border-amber-500 rounded-xl shadow-[0_0_50px_rgba(0,0,0,0.8)] max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 arms-modal-panel">
-              <div className="p-4 bg-military-800 border-b border-gray-700 flex items-center gap-3 shrink-0">
-                <div className="p-2 rounded-full bg-amber-500 text-black shadow-lg shrink-0">
-                  <ArrowRightLeft size={20} />
-                </div>
-                <h3 className="text-lg font-bold font-serif tracking-wide text-amber-100 break-words min-w-0">
-                  {t('de_mergeCreditConfirmTitle')}
-                </h3>
-              </div>
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 text-gray-200 leading-relaxed text-sm border-b border-gray-800 bg-black/20 space-y-4 custom-scrollbar">
-                <p className="text-sm text-gray-200 leading-relaxed break-words">
-                  {t('de_mergeCreditConfirmBody').replace('{name}', fullName)}
-                </p>
-
-                {candidates.length > 1 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold uppercase text-gray-400">
-                      {t('de_mergeCreditChooseSibling')}
-                    </div>
-                    <div className="space-y-2">
-                      {candidates.map((cand) => {
-                        const isSelected = String(cand.id) === String(selectedSibling?.id);
-                        return (
-                          <label
-                            key={cand.id}
-                            className={`min-h-[40px] flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition ${
-                              isSelected
-                                ? 'bg-amber-950/40 border-amber-400 text-white'
-                                : 'bg-slate-900/70 border-gray-700 text-gray-300 hover:border-gray-500'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="mergeSiblingChoice"
-                              checked={isSelected}
-                              onChange={() => setMergeDialogState((prev) => prev ? { ...prev, selectedSiblingId: cand.id } : null)}
-                              className="accent-amber-400 shrink-0"
-                            />
-                            <span className="text-xs font-mono break-words min-w-0">
-                              {`${cand.startDate || '—'} - ${cand.endDate || '—'} • ${Number(cand.amount || 0).toLocaleString()} ${t('birr')}`}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {selectedSibling && (
-                  <div className="rounded-lg bg-slate-900/90 border border-gold-500/40 p-3 space-y-2">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-gold-300">
-                      {t('de_mergeCreditPreviewTitle')}
-                    </div>
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                      <span className="text-gray-400">{t('de_paidLabel')}:</span>
-                      <span className="font-mono text-white font-semibold break-words">
-                        {`${paidStart} - ${paidEnd} • ${paidAmt} ${t('birr')}`}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                      <span className="text-amber-300">{t('ce_badgeCredit')}:</span>
-                      <span className="font-mono text-amber-200 font-semibold break-words">
-                        {`${creditStart} - ${creditEnd}`}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="p-4 bg-slate-900 flex flex-wrap justify-end gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setMergeDialogState(null)}
-                  className="min-h-[40px] px-4 py-2 rounded-lg font-bold text-gray-300 hover:text-white hover:bg-white/10 transition border border-gray-700 hover:border-gray-500 text-xs uppercase tracking-wider"
-                >
-                  {t('cancel')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmMergeCredit}
-                  className="min-h-[40px] px-5 py-2 rounded-lg font-bold bg-amber-500 hover:bg-amber-400 text-black border border-amber-300 shadow-lg transition flex items-center gap-2 text-xs uppercase tracking-wider"
-                >
-                  <Check size={16} />
-                  {t('de_mergeCreditLink')}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
       <ManpowerBulkEditSheet
         isOpen={isBulkSheetOpen}
         records={filteredItems as Manpower[]}
@@ -1805,34 +1639,7 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {!bulkUndoState && mergeUndoState && (
-        <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
-          <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
-              {t('de_mergeCreditSuccessToast').replace('{name}', mergeUndoState.name)}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleMergeCreditUndo}
-                className="min-h-[40px] px-4 py-2 rounded-lg bg-gold-500 hover:bg-gold-600 text-black text-xs font-bold transition whitespace-nowrap"
-              >
-                {t('de_bulkUndoBtn')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setMergeUndoState(null)}
-                aria-label={t('close')}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!bulkUndoState && !mergeUndoState && bulkCreditStartUndoState && (
+      {!bulkUndoState && bulkCreditStartUndoState && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
@@ -1859,7 +1666,7 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {!bulkUndoState && !mergeUndoState && !bulkCreditStartUndoState && continueCreditUndoState && (
+      {!bulkUndoState && !bulkCreditStartUndoState && continueCreditUndoState && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-amber-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1 text-sm font-bold text-amber-200 leading-snug break-words">
@@ -1886,7 +1693,7 @@ const DataEditor: React.FC = () => {
         </div>
       )}
 
-      {!bulkUndoState && !mergeUndoState && !bulkCreditStartUndoState && !continueCreditUndoState && bulkNotice && (
+      {!bulkUndoState && !bulkCreditStartUndoState && !continueCreditUndoState && bulkNotice && (
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-[190] w-[calc(100%-2rem)] max-w-lg">
           <div className="bg-slate-900/95 border border-emerald-500/60 text-white px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -2231,7 +2038,6 @@ const DataEditor: React.FC = () => {
                            const mpRateInfo = mpIsOnCredit && !mpIsCancelled ? getRateForMember(mp) : null;
                            const mpDays = mpIsOnCredit && !mpIsCancelled ? getCreditDays(mp, todayEth) : 0;
                            const mpAmount = mpRateInfo && mpRateInfo.rateKnown ? getCreditAmount(mp, mpRateInfo.rate, todayEth) : null;
-                           const mpMergeCandidates = mpIsPureCredit && !isReadOnly ? findMergeablePaidSiblings(mp, data.manpower || []) : [];
                            const mpYM = isManpower ? (getEthiopianYearMonth(mp.startDate) || getEthiopianYearMonth(mp.endDate)) : '';
 
                            return (
@@ -2352,19 +2158,6 @@ const DataEditor: React.FC = () => {
                                                {t('de_cancelCredit')}
                                            </button>
                                        </div>
-                                   </div>
-                               )}
-
-                               {mpMergeCandidates.length > 0 && (
-                                   <div className="mt-2 pt-2 border-t border-white/10">
-                                       <button
-                                           type="button"
-                                           onClick={() => openMergeCreditDialog(mp)}
-                                           className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-amber-950/40 hover:bg-amber-900/50 text-amber-200 border border-amber-500/45 text-xs font-bold transition flex items-center justify-center gap-2 leading-snug"
-                                       >
-                                           <ArrowRightLeft size={14} className="shrink-0" />
-                                           <span>{t('de_mergeCreditLink')}</span>
-                                       </button>
                                    </div>
                                )}
                            </div>

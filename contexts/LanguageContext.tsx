@@ -2893,34 +2893,6 @@ export const dictionary: Translations = {
     en: "Extend end date to {creditEnd}",
     am: "ማብቂያ ቀኑን ወደ {creditEnd} አራዝም"
   },
-  de_mergeCreditLink: {
-    en: "Merge into main record",
-    am: "ወደ ዋናው መዝገብ አዋህድ"
-  },
-  de_mergeCreditConfirmTitle: {
-    en: "Merge Split Credit Record",
-    am: "የዱቤ መዝገብ አዋህድ"
-  },
-  de_mergeCreditConfirmBody: {
-    en: "This credit record will be merged into {name}'s paid record; the credit dates will be saved on that record and this extra record will be deleted.",
-    am: "ይህ የዱቤ መዝገብ ወደ {name} የከፈለ መዝገብ ይዋሃዳል፤ የዱቤ ቀኖቹ በዚያው መዝገብ ላይ ይቀመጣሉ፣ ይህ ተጨማሪ መዝገብ ይሰረዛል።"
-  },
-  de_mergeCreditChooseSibling: {
-    en: "Choose the paid record to merge into:",
-    am: "የሚዋሃድበትን የከፈለ መዝገብ ይምረጡ:"
-  },
-  de_mergeCreditPreviewTitle: {
-    en: "Resulting single record preview",
-    am: "የውጤቱ አንድ መዝገብ ቅድመ እይታ"
-  },
-  de_mergeCreditSuccessToast: {
-    en: "Credit merged into {name}'s main record",
-    am: "የዱቤ መዝገቡ ወደ {name} ዋና መዝገብ ተዋህዷል"
-  },
-  de_mergeCreditBlockedToast: {
-    en: "Merge could not be completed because the records changed.",
-    am: "መዝገቦቹ ስለተቀየሩ ማዋሃድ አልተቻለም።"
-  },
   de_bulkTabEdit: {
     en: "Edit",
     am: "አስተካክል"
