@@ -151,13 +151,44 @@ const ViewerAudit: React.FC<ViewerAuditProps> = ({
       return { startDay, endDay };
     };
 
+    const getEffectiveCreditRange = (m: Manpower) => {
+      const normStart = normalizeEthiopianDateString(m.creditStartDate);
+      if (!normStart) {
+        return { startDay: daysInSelectedMonth + 1, endDay: 0 };
+      }
+      const normEnd = normalizeEthiopianDateString(m.creditEndDate);
+
+      let startDay = 1;
+      let endDay = daysInSelectedMonth;
+
+      const [sY, sM, sD] = normStart.split('-');
+      if (`${sY}-${sM}` === filterYM) {
+        startDay = parseInt(sD, 10) || 1;
+      } else if (normStart > monthStart) {
+        startDay = daysInSelectedMonth + 1;
+      }
+
+      if (normEnd) {
+        const [eY, eM, eD] = normEnd.split('-');
+        if (`${eY}-${eM}` === filterYM) {
+          endDay = parseInt(eD, 10) || daysInSelectedMonth;
+        } else if (normEnd < monthEnd) {
+          endDay = 0;
+        }
+      }
+
+      return { startDay, endDay };
+    };
+
     const targetDate = `${filterYM}-${currentDay.toString().padStart(2, '0')}`;
     const isManpowerActive = (m: Manpower) => {
       if (isFutureMonth) return true;
       if (isManpowerOnAbsence(m, targetDate, safeData.refunds || [])) return false;
       const { startDay, endDay } = getEffectiveRange(m);
-      if (endDay < startDay) return false;
-      return currentDay >= startDay && currentDay <= endDay;
+      const inPaidRange = endDay >= startDay && currentDay >= startDay && currentDay <= endDay;
+      if (inPaidRange) return true;
+      const { startDay: cStartDay, endDay: cEndDay } = getEffectiveCreditRange(m);
+      return cEndDay >= cStartDay && currentDay >= cStartDay && currentDay <= cEndDay;
     };
 
     // Financials (Audit.tsx lines 201-315, default useStandardRate = false)

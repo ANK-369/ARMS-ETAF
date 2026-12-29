@@ -730,15 +730,40 @@ const Home: React.FC = () => {
       if (!isCurrentMonthView) return true; 
       if (isManpowerOnAbsence(m, currentEthDate, data.refunds || [])) return false;
       
+      const mStart = `${filterYM}-01`;
+      const mEnd = `${filterYM}-${daysInSelMonth.toString().padStart(2, '0')}`;
+
       const normStart = normalizeEthiopianDateString(m.startDate);
       const normEnd = normalizeEthiopianDateString(m.endDate);
       const [sY, sM, sD] = normStart ? normStart.split('-') : ['', '', ''];
       const [eY, eM, eD] = normEnd ? normEnd.split('-') : ['', '', ''];
       
-      const startDay = (`${sY}-${sM}` === filterYM) ? (parseInt(sD, 10) || 1) : 1;
-      const endDay = (`${eY}-${eM}` === filterYM) ? (parseInt(eD, 10) || daysInSelMonth) : daysInSelMonth;
-      
-      return currentDayInt >= startDay && currentDayInt <= endDay;
+      let startDay = 1;
+      let endDay = daysInSelMonth;
+      if (normStart) {
+        if (`${sY}-${sM}` === filterYM) startDay = parseInt(sD, 10) || 1;
+        else if (normStart > mStart) startDay = daysInSelMonth + 1;
+      }
+      if (normEnd) {
+        if (`${eY}-${eM}` === filterYM) endDay = parseInt(eD, 10) || daysInSelMonth;
+        else if (normEnd < mEnd) endDay = 0;
+      }
+      if (endDay >= startDay && currentDayInt >= startDay && currentDayInt <= endDay) return true;
+
+      const normCreditStart = normalizeEthiopianDateString(m.creditStartDate);
+      if (!normCreditStart) return false;
+      const normCreditEnd = normalizeEthiopianDateString(m.creditEndDate);
+      let cStartDay = 1;
+      let cEndDay = daysInSelMonth;
+      const [csY, csM, csD] = normCreditStart.split('-');
+      if (`${csY}-${csM}` === filterYM) cStartDay = parseInt(csD, 10) || 1;
+      else if (normCreditStart > mStart) cStartDay = daysInSelMonth + 1;
+      if (normCreditEnd) {
+        const [ceY, ceM, ceD] = normCreditEnd.split('-');
+        if (`${ceY}-${ceM}` === filterYM) cEndDay = parseInt(ceD, 10) || daysInSelMonth;
+        else if (normCreditEnd < mEnd) cEndDay = 0;
+      }
+      return cEndDay >= cStartDay && currentDayInt >= cStartDay && currentDayInt <= cEndDay;
   });
 
   // Store Stats (Monthly Inventory Value)
@@ -807,7 +832,28 @@ const Home: React.FC = () => {
       }
     }
 
-    return storeCurrentDay >= startDay && storeCurrentDay <= endDay;
+    if (endDay >= startDay && storeCurrentDay >= startDay && storeCurrentDay <= endDay) return true;
+
+    const normCreditStart = normalizeEthiopianDateString(m.creditStartDate);
+    if (!normCreditStart) return false;
+    const normCreditEnd = normalizeEthiopianDateString(m.creditEndDate);
+    let cStartDay = 1;
+    let cEndDay = storeDaysInMonth;
+    const [csY, csM, csD] = normCreditStart.split('-');
+    if (`${csY}-${csM}` === storeFilterYM) {
+      cStartDay = parseInt(csD, 10) || 1;
+    } else if (normCreditStart > mStart) {
+      cStartDay = storeDaysInMonth + 1;
+    }
+    if (normCreditEnd) {
+      const [ceY, ceM, ceD] = normCreditEnd.split('-');
+      if (`${ceY}-${ceM}` === storeFilterYM) {
+        cEndDay = parseInt(ceD, 10) || storeDaysInMonth;
+      } else if (normCreditEnd < mEnd) {
+        cEndDay = 0;
+      }
+    }
+    return cEndDay >= cStartDay && storeCurrentDay >= cStartDay && storeCurrentDay <= cEndDay;
   }).length;
 
   const weekdaysForProgram = (Array.isArray(data.foodProgram) && data.foodProgram.length > 0)

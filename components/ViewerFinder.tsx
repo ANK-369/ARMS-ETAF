@@ -122,10 +122,42 @@ const getRecordedManpowerAmount = (m: Manpower): number => Number(m.amount) || 0
 const getPeriodStatus = (m: Manpower, todayEth: string): PeriodStatus => {
   const start = normalizeEthiopianDateString(m.startDate);
   const end = normalizeEthiopianDateString(m.endDate);
-  if (!start && !end) return 'unknown';
-  if (end && end < todayEth) return 'finished';
-  if (start && start > todayEth) return 'upcoming';
-  return 'current';
+  const creditStart = normalizeEthiopianDateString(m.creditStartDate);
+  const rawCreditEnd = normalizeEthiopianDateString(m.creditEndDate);
+
+  if (!start && !end && !creditStart) return 'unknown';
+
+  let creditEnd = rawCreditEnd;
+  if (creditStart && !creditEnd) {
+    const [cY, cM] = creditStart.split('-');
+    const yNum = parseInt(cY, 10);
+    const mNum = parseInt(cM, 10);
+    if (Number.isFinite(yNum) && Number.isFinite(mNum) && mNum >= 1 && mNum <= 13) {
+      const lastDay = getDaysInEthiopianMonth(yNum, mNum);
+      creditEnd = `${cY}-${cM}-${String(lastDay).padStart(2, '0')}`;
+    }
+  }
+
+  const inPaidRange =
+    Boolean(start || end) &&
+    (!start || todayEth >= start) &&
+    (!end || todayEth <= end);
+
+  const inCreditRange =
+    Boolean(creditStart) &&
+    todayEth >= creditStart &&
+    (!creditEnd || todayEth <= creditEnd);
+
+  if (inPaidRange || inCreditRange) return 'current';
+
+  const paidHasValue = Boolean(start || end);
+  const paidUpcoming = Boolean(start && start > todayEth);
+  const creditUpcoming = Boolean(creditStart && creditStart > todayEth);
+
+  if (paidHasValue && paidUpcoming && (!creditStart || creditUpcoming)) return 'upcoming';
+  if (!paidHasValue && creditUpcoming) return 'upcoming';
+
+  return 'finished';
 };
 
 const normalizeDateOrRaw = (dateStr: string): string =>

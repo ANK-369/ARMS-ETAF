@@ -322,7 +322,28 @@ const Store: React.FC = () => {
             }
         }
 
-        return currentDay >= startDay && currentDay <= endDay;
+        if (endDay >= startDay && currentDay >= startDay && currentDay <= endDay) return true;
+
+        const normCreditStart = normalizeEthiopianDateString(m.creditStartDate);
+        if (!normCreditStart) return false;
+        const normCreditEnd = normalizeEthiopianDateString(m.creditEndDate);
+        let cStartDay = 1;
+        let cEndDay = daysInMonth;
+        const [csY, csM, csD] = normCreditStart.split('-');
+        if (`${csY}-${csM}` === selYM) {
+            cStartDay = parseInt(csD, 10) || 1;
+        } else if (normCreditStart > mStart) {
+            cStartDay = daysInMonth + 1;
+        }
+        if (normCreditEnd) {
+            const [ceY, ceM, ceD] = normCreditEnd.split('-');
+            if (`${ceY}-${ceM}` === selYM) {
+                cEndDay = parseInt(ceD, 10) || daysInMonth;
+            } else if (normCreditEnd < mEnd) {
+                cEndDay = 0;
+            }
+        }
+        return cEndDay >= cStartDay && currentDay >= cStartDay && currentDay <= cEndDay;
     }).length; 
     
     setManpowerCount(activeManpower);

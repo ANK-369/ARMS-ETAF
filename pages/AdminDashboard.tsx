@@ -12,12 +12,12 @@ import {
   getDB, saveDB, prepareIncomingMasterDB, getStoredUsername, getStoredAdminUsername, verifyPassword, resetPasswordDirectly,
   mergeAccessKeyHistories,
   getStoredSecurityQuestion, updateStoredCredentials, updateSecurityQuestion, updateAdminCredentialsDirectly,
-  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence, isManpowerInMonth, createDefaultMealPlanner, normalizeMealPlanner
+  sha256, clearDatabaseDataForFreshStart, isManpowerOnAbsence, isManpowerInMonth, normalizeEthiopianDateString, createDefaultMealPlanner, normalizeMealPlanner
 } from '../services/db';
 import { getGitHubConfig, saveGitHubConfig, fetchFromGitHub, pushToGitHub, listUserBackups, getFolderName, getLegacyFolderName, autoDetectGitHubPath, listAllRepositoryBackups, RepoFileDetail } from '../services/githubService';
 import { analyzeData, chatWithAI, stripMarkdown } from '../services/geminiService';
 import { AppData, StoreItem, Manpower, Expense, IncomeItem, Subsidy, Transfer, Refund, RationLog, GitHubConfig } from '../types';
-import { formatEthiopianDate, getCurrentEthiopianDate } from '../services/ethiopianDate';
+import { formatEthiopianDate, getCurrentEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
 import etafLogo from '../assets/images/etaf_logo.png';
@@ -907,9 +907,24 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
 
   // Active headcounts
   const todayEthDate = getCurrentEthiopianDate();
-  const activeManpower = manpowerList.filter(
-    m => (!m.endDate || m.endDate >= todayEthDate) && !isManpowerOnAbsence(m, todayEthDate, refundsList)
-  );
+  const activeManpower = manpowerList.filter(m => {
+    if (isManpowerOnAbsence(m, todayEthDate, refundsList)) return false;
+    const inPaidRange = !m.endDate || m.endDate >= todayEthDate;
+    if (inPaidRange) return true;
+    const cStart = normalizeEthiopianDateString(m.creditStartDate);
+    if (!cStart) return false;
+    let cEnd = normalizeEthiopianDateString(m.creditEndDate);
+    if (!cEnd) {
+      const [cY, cM] = cStart.split('-');
+      const yNum = parseInt(cY, 10);
+      const mNum = parseInt(cM, 10);
+      if (Number.isFinite(yNum) && Number.isFinite(mNum) && mNum >= 1 && mNum <= 13) {
+        const lastDay = getDaysInEthiopianMonth(yNum, mNum);
+        cEnd = `${cY}-${cM}-${String(lastDay).padStart(2, '0')}`;
+      }
+    }
+    return todayEthDate >= cStart && (!cEnd || todayEthDate <= cEnd);
+  });
   const totalActivePersonnel = activeManpower.length;
 
   // Financial outputs

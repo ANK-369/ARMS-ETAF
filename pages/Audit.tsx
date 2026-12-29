@@ -187,14 +187,44 @@ const AutomatedAudit = ({ data }: { data: AppData }) => {
       return { startDay, endDay };
   };
 
+  const getEffectiveCreditRange = (m: Manpower) => {
+      const normStart = normalizeEthiopianDateString(m.creditStartDate);
+      if (!normStart) {
+          return { startDay: daysInFilterMonth + 1, endDay: 0 }; // Inactive
+      }
+      const normEnd = normalizeEthiopianDateString(m.creditEndDate);
+
+      let startDay = 1;
+      let endDay = daysInFilterMonth;
+
+      const [sY, sM, sD] = normStart.split('-');
+      if (`${sY}-${sM}` === filterYM) {
+          startDay = parseInt(sD, 10) || 1;
+      } else if (normStart > monthStart) {
+          startDay = daysInFilterMonth + 1; // Inactive
+      }
+
+      if (normEnd) {
+          const [eY, eM, eD] = normEnd.split('-');
+          if (`${eY}-${eM}` === filterYM) {
+              endDay = parseInt(eD, 10) || daysInFilterMonth;
+          } else if (normEnd < monthEnd) {
+              endDay = 0; // Inactive
+          }
+      }
+
+      return { startDay, endDay };
+  };
+
   const targetDate = `${filterYM}-${currentDay.toString().padStart(2, '0')}`;
   const isManpowerActive = (m: Manpower) => {
       if (isFutureMonth) return true; // Everyone is considered active in future months (until proven otherwise)
       if (isManpowerOnAbsence(m, targetDate, data.refunds || [])) return false;
       const { startDay, endDay } = getEffectiveRange(m);
-      if (endDay < startDay) return false;
-      // Active if current day is within the EFFECTIVE range for this month
-      return currentDay >= startDay && currentDay <= endDay;
+      const inPaidRange = endDay >= startDay && currentDay >= startDay && currentDay <= endDay;
+      if (inPaidRange) return true;
+      const { startDay: cStartDay, endDay: cEndDay } = getEffectiveCreditRange(m);
+      return cEndDay >= cStartDay && currentDay >= cStartDay && currentDay <= cEndDay;
   };
 
   // --- FINANCIALS ---
