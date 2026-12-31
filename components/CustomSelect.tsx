@@ -1,10 +1,9 @@
 
-import React, { useState, useRef, useEffect, useLayoutEffect, useId } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-
-const CUSTOM_SELECT_OPEN_EVENT = 'arms-custom-select-open';
+import { useDropdownPosition, CUSTOM_SELECT_OPEN_EVENT } from './useDropdownPosition';
 
 interface Option {
   value: string | number;
@@ -34,18 +33,11 @@ const CustomSelect: React.FC<CustomSelectProps> = ({
   placeholder = "Select",
   className = "",
   disabled = false,
-  usePortal = false,
+  usePortal = true,
   compact = false,
   ariaLabel
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [portalStyle, setPortalStyle] = useState<{
-    top?: number;
-    bottom?: number;
-    left: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const instanceId = useId();
@@ -60,41 +52,14 @@ const CustomSelect: React.FC<CustomSelectProps> = ({
 
   const selectedOption = normalizedOptions.find(o => String(o.value) === String(value));
 
-  const updatePortalPosition = () => {
-    const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const viewportW = window.innerWidth;
-    const viewportH = window.innerHeight;
-    const margin = 8;
-    const gap = 6;
-    const spaceBelow = viewportH - rect.bottom - margin - gap;
-    const spaceAbove = rect.top - margin - gap;
-    const estimatedHeight = Math.min(256, Math.max(56, normalizedOptions.length * 42 + 16));
-    const openUpward = spaceBelow < Math.min(estimatedHeight, 180) && spaceAbove > spaceBelow;
-    const availableHeight = openUpward ? spaceAbove : spaceBelow;
-    const maxHeight = Math.max(120, Math.min(256, availableHeight));
-    const width = Math.min(viewportW - margin * 2, Math.max(rect.width, compact ? 148 : rect.width));
-    let left = rect.left;
-    if (left + width > viewportW - margin) {
-      left = Math.max(margin, viewportW - width - margin);
-    }
-    if (left < margin) left = margin;
-
-    setPortalStyle(
-      openUpward
-        ? { bottom: viewportH - rect.top + gap, left, width, maxHeight }
-        : { top: rect.bottom + gap, left, width, maxHeight }
-    );
-  };
-
-  useLayoutEffect(() => {
-    if (usePortal && isOpen) {
-      updatePortalPosition();
-    } else if (!isOpen) {
-      setPortalStyle(null);
-    }
-  }, [usePortal, isOpen, normalizedOptions.length, compact]);
+  const { position: portalStyle } = useDropdownPosition({
+    isOpen,
+    triggerRef: containerRef,
+    menuRef,
+    minWidth: compact ? 148 : 0,
+    enabled: usePortal,
+    recalcKey: normalizedOptions.length,
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -125,32 +90,13 @@ const CustomSelect: React.FC<CustomSelectProps> = ({
     document.addEventListener("keydown", handleKeyDown);
     window.addEventListener(CUSTOM_SELECT_OPEN_EVENT, handleOtherOpen);
 
-    if (usePortal) {
-      const handleReposition = (event: Event) => {
-        if (event.type === 'scroll' && menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) {
-          return;
-        }
-        updatePortalPosition();
-      };
-      window.addEventListener("resize", handleReposition);
-      window.addEventListener("scroll", handleReposition, true);
-      return () => {
-        document.removeEventListener("mousedown", handleOutside);
-        document.removeEventListener("touchstart", handleOutside);
-        document.removeEventListener("keydown", handleKeyDown);
-        window.removeEventListener(CUSTOM_SELECT_OPEN_EVENT, handleOtherOpen);
-        window.removeEventListener("resize", handleReposition);
-        window.removeEventListener("scroll", handleReposition, true);
-      };
-    }
-
     return () => {
       document.removeEventListener("mousedown", handleOutside);
       document.removeEventListener("touchstart", handleOutside);
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener(CUSTOM_SELECT_OPEN_EVENT, handleOtherOpen);
     };
-  }, [isOpen, usePortal, instanceId, normalizedOptions.length, compact]);
+  }, [isOpen, instanceId]);
 
   const handleToggle = () => {
     if (disabled) return;

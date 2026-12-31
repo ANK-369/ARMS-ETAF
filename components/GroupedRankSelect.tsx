@@ -1,7 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, Check } from 'lucide-react';
 import { Command } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useDropdownPosition, CUSTOM_SELECT_OPEN_EVENT } from './useDropdownPosition';
 
 const AIR_FORCE_RANKS = [
   "ጁ/ኤክ", "ሲ/ኤክ", "ሊ/ኤክ", "ጁ/ቴክ", "ሲ/ቴክ", "ሊ/ቴክ", "ማ/ቴክ", "ጁ/ዋ/ኦ", "ሲ/ዋ/ኦ", "ቺ/ዋ/ኦ"
@@ -94,6 +96,10 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuScrollRef = useRef<HTMLDivElement>(null);
+  const groupHeaderRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const instanceId = useId();
   const { t } = useLanguage();
 
   const isOthers = command === Command.OTHERS || command === "Others";
@@ -103,15 +109,49 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
   const rankGroups = getRankGroupsForCommand(command);
   const isFlatList = command === Command.NV || command === "Navy" || command === Command.CIVIL || command === "Civil";
 
+  const { position: portalStyle } = useDropdownPosition({
+    isOpen: isOpen && !isDisabled && Boolean(rankGroups),
+    triggerRef: containerRef,
+    menuRef,
+    recalcKey: `${command || ''}-${expandedGroup || ''}`,
+  });
+
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+    if (!isOpen) return;
+
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setIsOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         setIsOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+
+    const handleOtherOpen = (event: Event) => {
+      const customEvent = event as CustomEvent<string>;
+      if (customEvent.detail !== instanceId) {
+        setIsOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside, { passive: true });
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener(CUSTOM_SELECT_OPEN_EVENT, handleOtherOpen);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener(CUSTOM_SELECT_OPEN_EVENT, handleOtherOpen);
+    };
+  }, [isOpen, instanceId]);
 
   // Reset expanded group when dropdown opens/closes or command changes
   useEffect(() => {
@@ -119,6 +159,19 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
       setExpandedGroup(null);
     }
   }, [isOpen]);
+
+  // Scroll the expanded group's header into view inside the menu scroll container
+  useEffect(() => {
+    if (!isOpen || !expandedGroup) return;
+    const scrollContainer = menuScrollRef.current;
+    const headerEl = groupHeaderRefs.current[expandedGroup];
+    if (!scrollContainer || !headerEl) return;
+
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const headerRect = headerEl.getBoundingClientRect();
+    const relativeTop = headerRect.top - containerRect.top + scrollContainer.scrollTop;
+    scrollContainer.scrollTop = Math.max(0, relativeTop - 4);
+  }, [isOpen, expandedGroup]);
 
   const displayPlaceholder = placeholder || t('selectRank');
 
@@ -132,7 +185,15 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
     <div className={`relative ${className}`} ref={containerRef}>
       <button
         type="button"
-        onClick={() => !isDisabled && setIsOpen(!isOpen)}
+        onClick={() => {
+          if (isDisabled) return;
+          if (!isOpen) {
+            window.dispatchEvent(new CustomEvent(CUSTOM_SELECT_OPEN_EVENT, { detail: instanceId }));
+            setIsOpen(true);
+          } else {
+            setIsOpen(false);
+          }
+        }}
         disabled={isDisabled}
         className={`
           w-full flex justify-between items-center text-left
@@ -154,13 +215,25 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
         />
       </button>
 
-      {/* Dropdown Menu */}
-      {isOpen && !isDisabled && rankGroups && (
-        <div className={`
-          absolute left-0 w-full mt-2 origin-top-right bg-slate-900 border border-gold-500/30 rounded-xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.8)] 
-          overflow-hidden z-[100] transition-all duration-200 ease-out backdrop-blur-md
-        `}>
-          <div className="max-h-64 overflow-y-auto scrollbar-thin scrollbar-thumb-gold-500/30 scrollbar-track-transparent p-1.5 space-y-1">
+      {/* Dropdown Menu (Portal) */}
+      {isOpen && !isDisabled && rankGroups && portalStyle && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={menuRef}
+          style={{
+            position: 'fixed',
+            top: portalStyle.top !== undefined ? `${portalStyle.top}px` : undefined,
+            bottom: portalStyle.bottom !== undefined ? `${portalStyle.bottom}px` : undefined,
+            left: `${portalStyle.left}px`,
+            width: `${portalStyle.width}px`,
+            zIndex: 9999
+          }}
+          className="bg-slate-900 border border-gold-500/30 rounded-xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.85)] overflow-hidden backdrop-blur-md"
+        >
+          <div
+            ref={menuScrollRef}
+            style={{ maxHeight: `${portalStyle.maxHeight}px` }}
+            className="overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-gold-500/30 scrollbar-track-transparent p-1.5 space-y-1"
+          >
             {isFlatList ? (
               // Flat list for Navy & Civil
               rankGroups[0]?.ranks.map((rank) => {
@@ -194,6 +267,7 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
                   <div key={group.title} className="rounded-lg overflow-hidden border border-military-800/60 bg-slate-900/60">
                     <button
                       type="button"
+                      ref={(el) => { groupHeaderRefs.current[group.title] = el; }}
                       onClick={() => setExpandedGroup(isExpanded ? null : group.title)}
                       className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-gold-400 bg-military-900/80 hover:bg-military-800 transition-colors cursor-pointer text-left"
                     >
@@ -240,7 +314,8 @@ const GroupedRankSelect: React.FC<GroupedRankSelectProps> = ({
               <div className="p-4 text-gray-500 text-center text-xs italic">{t('noOptions')}</div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

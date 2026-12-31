@@ -1,5 +1,6 @@
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { getDB, addItem, smartUpsertItem, findPotentialMatch, isCommitteeMemberExpired, isRefundForManpower, isManpowerInMonth } from '../services/db';
 import { Command, CommitteeMember, Manpower, MarketBuyerRecord, Refund, RANK_OPTIONS, MEASUREMENT_OPTIONS } from '../types';
@@ -9,6 +10,7 @@ import DataTools from '../components/DataTools';
 import { ShoppingCart, Briefcase, Layers, RotateCcw, CheckCircle, Plus, X, Search, ChevronDown, Lock, AlertCircle } from 'lucide-react';
 import CustomSelect from '../components/CustomSelect';
 import { formatRankDisplay } from '../components/GroupedRankSelect';
+import { useDropdownPosition } from '../components/useDropdownPosition';
 import SmartInput from '../components/SmartInput';
 import DuplicateResolutionModal from '../components/DuplicateResolutionModal';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -42,6 +44,13 @@ const Expenditure: React.FC = () => {
   const [isBuyerDropdownOpen, setIsBuyerDropdownOpen] = useState(false);
   const [buyerSearchQuery, setBuyerSearchQuery] = useState('');
   const buyerDropdownRef = React.useRef<HTMLDivElement>(null);
+  const buyerMenuRef = React.useRef<HTMLDivElement>(null);
+  const { position: buyerPortalPos } = useDropdownPosition({
+    isOpen: isBuyerDropdownOpen,
+    triggerRef: buyerDropdownRef,
+    menuRef: buyerMenuRef,
+    recalcKey: buyerSearchQuery,
+  });
   const [selectedBuyerIds, setSelectedBuyerIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(SELECTED_BUYERS_STORAGE_KEY);
@@ -105,14 +114,20 @@ const Expenditure: React.FC = () => {
   };
 
   React.useEffect(() => {
-    const handleBuyerOutsideClick = (event: MouseEvent) => {
-      if (buyerDropdownRef.current && !buyerDropdownRef.current.contains(event.target as Node)) {
-        setIsBuyerDropdownOpen(false);
-        setBuyerSearchQuery('');
-      }
+    const handleBuyerOutsideClick = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (buyerDropdownRef.current?.contains(target)) return;
+      if (buyerMenuRef.current?.contains(target)) return;
+      setIsBuyerDropdownOpen(false);
+      setBuyerSearchQuery('');
     };
     document.addEventListener('mousedown', handleBuyerOutsideClick);
-    return () => document.removeEventListener('mousedown', handleBuyerOutsideClick);
+    document.addEventListener('touchstart', handleBuyerOutsideClick, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handleBuyerOutsideClick);
+      document.removeEventListener('touchstart', handleBuyerOutsideClick);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -193,15 +208,28 @@ const Expenditure: React.FC = () => {
   const [isPersonDropdownOpen, setIsPersonDropdownOpen] = useState(false);
   const [refundError, setRefundError] = useState('');
   const personDropdownRef = React.useRef<HTMLDivElement>(null);
+  const personMenuRef = React.useRef<HTMLDivElement>(null);
+  const { position: personPortalPos } = useDropdownPosition({
+    isOpen: isPersonDropdownOpen,
+    triggerRef: personDropdownRef,
+    menuRef: personMenuRef,
+    recalcKey: refundSearchQuery,
+  });
 
   React.useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (personDropdownRef.current && !personDropdownRef.current.contains(event.target as Node)) {
-        setIsPersonDropdownOpen(false);
-      }
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (personDropdownRef.current?.contains(target)) return;
+      if (personMenuRef.current?.contains(target)) return;
+      setIsPersonDropdownOpen(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
   }, []);
 
   const getDefaultRefundStopDate = () => {
@@ -622,15 +650,27 @@ const Expenditure: React.FC = () => {
                    />
                  </button>
 
-                 {isBuyerDropdownOpen && (() => {
+                 {isBuyerDropdownOpen && buyerPortalPos && typeof document !== 'undefined' && (() => {
                    const query = buyerSearchQuery.trim().toLowerCase();
                    const filteredMembers = query
                      ? visibleMembers.filter(m => (m.fullName || '').toLowerCase().includes(query))
                      : visibleMembers;
 
-                   return (
-                     <div className="absolute left-0 w-full mt-2 bg-slate-900 border border-gold-500/30 rounded-xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.8)] z-[90] backdrop-blur-md overflow-hidden animate-in fade-in duration-150">
-                       <div className="p-2 border-b border-gray-800 bg-slate-900/95">
+                   return createPortal(
+                     <div
+                       ref={buyerMenuRef}
+                       style={{
+                         position: 'fixed',
+                         top: buyerPortalPos.top !== undefined ? `${buyerPortalPos.top}px` : undefined,
+                         bottom: buyerPortalPos.bottom !== undefined ? `${buyerPortalPos.bottom}px` : undefined,
+                         left: `${buyerPortalPos.left}px`,
+                         width: `${buyerPortalPos.width}px`,
+                         maxHeight: `${buyerPortalPos.maxHeight}px`,
+                         zIndex: 9999
+                       }}
+                       className="bg-slate-900 border border-gold-500/30 rounded-xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.85)] backdrop-blur-md overflow-hidden flex flex-col"
+                     >
+                       <div className="p-2 border-b border-gray-800 bg-slate-900/95 shrink-0">
                          <div className="relative">
                            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                            <input
@@ -644,7 +684,7 @@ const Expenditure: React.FC = () => {
                          </div>
                        </div>
 
-                       <div className="max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-gold-500/30 scrollbar-track-transparent p-1.5 space-y-1">
+                       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-gold-500/30 scrollbar-track-transparent p-1.5 space-y-1">
                          {filteredMembers.length > 0 ? (
                            filteredMembers.map((member) => {
                              const isChecked = selectedBuyerIds.includes(member.id);
@@ -681,7 +721,7 @@ const Expenditure: React.FC = () => {
                          )}
                        </div>
 
-                       <div className="p-2 border-t border-gray-800 bg-black/30 flex gap-2">
+                       <div className="p-2 border-t border-gray-800 bg-black/30 flex gap-2 shrink-0">
                          <input
                            type="text"
                            className="flex-1 min-w-0 bg-slate-800 border border-military-700 rounded-lg px-3 py-2 text-xs sm:text-sm text-white focus:border-gold-500 focus:outline-none focus:ring-1 focus:ring-gold-500 transition placeholder-gray-500"
@@ -703,7 +743,8 @@ const Expenditure: React.FC = () => {
                            <Plus size={14} /> {t('add')}
                          </button>
                        </div>
-                     </div>
+                     </div>,
+                     document.body
                    );
                  })()}
                </div>
@@ -830,8 +871,20 @@ const Expenditure: React.FC = () => {
                  </div>
                </div>
 
-               {isPersonDropdownOpen && (
-                 <div className="absolute z-40 left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-slate-900 border border-military-600 rounded-lg shadow-2xl custom-scrollbar">
+               {isPersonDropdownOpen && personPortalPos && typeof document !== 'undefined' && createPortal(
+                 <div
+                   ref={personMenuRef}
+                   style={{
+                     position: 'fixed',
+                     top: personPortalPos.top !== undefined ? `${personPortalPos.top}px` : undefined,
+                     bottom: personPortalPos.bottom !== undefined ? `${personPortalPos.bottom}px` : undefined,
+                     left: `${personPortalPos.left}px`,
+                     width: `${personPortalPos.width}px`,
+                     maxHeight: `${personPortalPos.maxHeight}px`,
+                     zIndex: 9999
+                   }}
+                   className="overflow-y-auto overscroll-contain bg-slate-900 border border-military-600 rounded-lg shadow-2xl custom-scrollbar"
+                 >
                    {filteredRefundCandidates.length === 0 ? (
                      <div className="p-4 text-sm text-gray-400 text-center">{t('noManpowerFound')}</div>
                    ) : (
@@ -866,7 +919,8 @@ const Expenditure: React.FC = () => {
                        );
                      })
                    )}
-                 </div>
+                 </div>,
+                 document.body
                )}
              </div>
 
