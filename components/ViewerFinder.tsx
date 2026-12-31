@@ -3393,13 +3393,14 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
     id: Exclude<CategoryId, 'home'>;
     icon: React.ComponentType<{ size?: number; className?: string }>;
     labelKey: string;
+    descKey: string;
   }> = [
-    { id: 'manpower', icon: Users, labelKey: 'vf_catManpower' },
-    { id: 'income', icon: DollarSign, labelKey: 'vf_catIncome' },
-    { id: 'expenses', icon: ShoppingCart, labelKey: 'vf_catExpenses' },
-    { id: 'store', icon: Package, labelKey: 'vf_catStore' },
-    { id: 'prices', icon: TrendingUp, labelKey: 'vf_catPrices' },
-    { id: 'audits', icon: ClipboardCheck, labelKey: 'vf_catAudits' },
+    { id: 'manpower', icon: Users, labelKey: 'vf_catManpower', descKey: 'vf_catManpowerDesc' },
+    { id: 'income', icon: DollarSign, labelKey: 'vf_catIncome', descKey: 'vf_catIncomeDesc' },
+    { id: 'expenses', icon: ShoppingCart, labelKey: 'vf_catExpenses', descKey: 'vf_catExpensesDesc' },
+    { id: 'store', icon: Package, labelKey: 'vf_catStore', descKey: 'vf_catStoreDesc' },
+    { id: 'prices', icon: TrendingUp, labelKey: 'vf_catPrices', descKey: 'vf_catPricesDesc' },
+    { id: 'audits', icon: ClipboardCheck, labelKey: 'vf_catAudits', descKey: 'vf_catAuditsDesc' },
   ];
 
   const disabledCategories: Array<{
@@ -3463,13 +3464,18 @@ const ViewerFinder: React.FC<ViewerFinderProps> = ({
                       onClick={() => goToCategory(cat.id)}
                       className="min-h-[64px] w-full flex items-center justify-between gap-3 p-3.5 rounded-xl bg-military-900 hover:bg-military-800 border border-gold-500/50 text-left transition cursor-pointer"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div className="w-10 h-10 rounded-lg bg-gold-500/15 border border-gold-500/40 flex items-center justify-center text-gold-400 shrink-0">
                           <Icon size={20} />
                         </div>
-                        <span className="text-sm sm:text-base font-bold text-white leading-snug break-words">
-                          {t(cat.labelKey)}
-                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm sm:text-base font-bold text-white leading-snug break-words">
+                            {t(cat.labelKey)}
+                          </div>
+                          <p className="text-xs text-gray-400 leading-snug break-words whitespace-normal mt-0.5">
+                            {t(cat.descKey)}
+                          </p>
+                        </div>
                       </div>
                       <ChevronRight size={18} className="text-gold-400 shrink-0" />
                     </button>

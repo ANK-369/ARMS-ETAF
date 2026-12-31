@@ -1,7 +1,7 @@
 
 import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, StoreItem, RationLog, CommitteeMember, MarketBuyerRecord, CostOfLivingLevel, MealPlannerData, MealPlannerLevelThresholds, AccessKeyHistoryEntry } from '../types';
 import { MealTag, normalizeRationMeals, deriveRationMealSummary } from './recipeHelpers';
-import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addDaysToEthiopianDate, addMonthsToEthiopianDate, getRemainingEthiopianDays } from './ethiopianDate';
+import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addDaysToEthiopianDate, ethiopianDateToDayNumber, getCommitteeTermEndDate, getRemainingEthiopianDays } from './ethiopianDate';
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
 
 const DB_KEY = 'arms_database';
@@ -398,13 +398,20 @@ const readMasterDBFromStorage = (): AppData | null => {
   }
 };
 
+const usesInclusiveMonthsTerm = (member?: CommitteeMember): boolean => {
+  if (!member || member.termType !== 'months') return false;
+  if (!member.termMonths || member.termMonths <= 0) return false;
+  if (!member.startDate || ethiopianDateToDayNumber(member.startDate) === null) return false;
+  return true;
+};
+
 export const getCommitteeEffectiveEndDate = (member: CommitteeMember): string | undefined => {
   if (!member || member.termType === 'permanent') return undefined;
+  if (usesInclusiveMonthsTerm(member)) {
+    return getCommitteeTermEndDate(member.startDate!, member.termMonths!);
+  }
   if (member.endDate && member.endDate.trim() !== '') {
     return member.endDate.trim();
-  }
-  if (member.termType === 'months' && member.termMonths && member.termMonths > 0 && member.startDate) {
-    return addMonthsToEthiopianDate(member.startDate, member.termMonths);
   }
   return undefined;
 };
@@ -425,6 +432,12 @@ export const isCommitteeMemberExpired = (member: CommitteeMember, referenceDate:
   if (member.termType === 'permanent') return false;
   const effectiveEnd = getCommitteeEffectiveEndDate(member);
   if (effectiveEnd) {
+    if (usesInclusiveMonthsTerm(member)) {
+      const refNum = ethiopianDateToDayNumber(referenceDate);
+      const endNum = ethiopianDateToDayNumber(effectiveEnd);
+      if (refNum !== null && endNum !== null) return refNum > endNum;
+      return referenceDate > effectiveEnd;
+    }
     const remaining = getRemainingEthiopianDays(effectiveEnd, referenceDate);
     if (remaining !== null) return remaining <= 0;
     return referenceDate >= effectiveEnd;

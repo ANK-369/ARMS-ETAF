@@ -34,7 +34,7 @@ import {
   getDaysUntilExpiry
 } from '../services/systemStatusService';
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
-import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, addMonthsToEthiopianDate } from '../services/ethiopianDate';
+import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, getCommitteeTermEndDate } from '../services/ethiopianDate';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer
 } from 'recharts';
@@ -155,6 +155,13 @@ const Home: React.FC = () => {
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [isStatusChecking, setIsStatusChecking] = useState(false);
   const [isFinderOpen, setIsFinderOpen] = useState(false);
+  const [hasOpenedFinder, setHasOpenedFinder] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('arms_finder_seen') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const triggerHealthCheck = async (respectCooldown: boolean) => {
     if (localStorage.getItem('arms_readonly_mode') === 'true') return;
@@ -1218,7 +1225,7 @@ const Home: React.FC = () => {
       const existingList = Array.isArray(db.committeeMembers) ? [...db.committeeMembers] : [];
       const startDate = memberForm.startDate || getCurrentEthiopianDate();
       const computedEndDate = memberForm.termType === 'months'
-          ? addMonthsToEthiopianDate(startDate, monthsCount)
+          ? getCommitteeTermEndDate(startDate, monthsCount)
           : undefined;
 
       const nextRecord: CommitteeMember = {
@@ -1397,7 +1404,7 @@ const Home: React.FC = () => {
       if (!memberModalOpen) return null;
       const parsedMonths = parseInt(memberForm.termMonths, 10);
       const previewEndDate = memberForm.termType === 'months' && !isNaN(parsedMonths) && parsedMonths >= 1
-          ? addMonthsToEthiopianDate(memberForm.startDate || getCurrentEthiopianDate(), parsedMonths)
+          ? getCommitteeTermEndDate(memberForm.startDate || getCurrentEthiopianDate(), parsedMonths)
           : '';
 
       return (
@@ -1636,8 +1643,16 @@ const Home: React.FC = () => {
           <>
               <button
                   type="button"
-                  onClick={() => setIsFinderOpen(true)}
-                  className="w-full min-h-[64px] bg-military-900 hover:bg-military-800 border border-gold-500/60 rounded-xl p-3.5 sm:p-4 flex items-center justify-between gap-3 text-left shadow-lg transition cursor-pointer"
+                  onClick={() => {
+                      setIsFinderOpen(true);
+                      if (!hasOpenedFinder) {
+                          setHasOpenedFinder(true);
+                          try {
+                              sessionStorage.setItem('arms_finder_seen', '1');
+                          } catch {}
+                      }
+                  }}
+                  className={`w-full min-h-[64px] bg-military-900 hover:bg-military-800 border border-gold-500/60 rounded-xl p-3.5 sm:p-4 flex items-center justify-between gap-3 text-left shadow-lg transition cursor-pointer${!hasOpenedFinder ? ' finder-entry-pulse' : ''}`}
               >
                   <div className="flex items-center gap-3 min-w-0">
                       <div className="w-11 h-11 rounded-lg bg-gold-500/15 border border-gold-500/40 flex items-center justify-center text-gold-400 shrink-0">
@@ -2651,7 +2666,7 @@ const Home: React.FC = () => {
                                                       <span className="text-gray-500 block">{t('termEndDatePreview')}</span>
                                                       {remainingDays !== null ? (
                                                           <span className={`font-mono font-bold ${
-                                                              expired || remainingDays <= 0
+                                                              expired
                                                                   ? 'text-red-400'
                                                                   : remainingDays <= 15
                                                                       ? 'text-amber-400'

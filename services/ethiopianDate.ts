@@ -178,3 +178,33 @@ export const getRemainingEthiopianDays = (
   return Math.max(0, endNum - refNum);
 };
 
+export const subtractOneDay = (dateString: string): string => {
+  if (!dateString) return dateString;
+  const parts = dateString.trim().split('-');
+  if (parts.length !== 3) return dateString;
+  let year = parseInt(parts[0], 10);
+  let month = parseInt(parts[1], 10);
+  let day = parseInt(parts[2], 10);
+  if (isNaN(year) || isNaN(month) || isNaN(day) || month < 1 || month > 13 || day < 1) {
+    return dateString;
+  }
+  const maxDays = getDaysInEthiopianMonth(year, month);
+  if (day > maxDays) return dateString;
+  if (day > 1) {
+    day -= 1;
+  } else if (month > 1) {
+    month -= 1;
+    day = getDaysInEthiopianMonth(year, month);
+  } else {
+    year -= 1;
+    month = 13;
+    day = getDaysInEthiopianMonth(year, 13);
+  }
+  return `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+};
+
+export const getCommitteeTermEndDate = (startDate: string, months: number): string => {
+  if (!startDate || !months || months <= 0) return startDate;
+  const afterMonths = addMonthsToEthiopianDate(startDate, months);
+  return subtractOneDay(afterMonths);
+};

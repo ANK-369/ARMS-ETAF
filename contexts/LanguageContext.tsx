@@ -2095,6 +2095,30 @@ export const dictionary: Translations = {
   vf_catStore: { en: "Store", am: "ዕቃ ቤት" },
   vf_catPrices: { en: "Price Changes", am: "የዋጋ ለውጥ" },
   vf_catAudits: { en: "Audits", am: "ኦዲት" },
+  vf_catManpowerDesc: {
+    en: "See diners by name, payment type and command",
+    am: "ተመጋቢዎችን በስም፣ በክፍያ ዓይነት እና በኮማንድ ለማየት"
+  },
+  vf_catIncomeDesc: {
+    en: "See sales, subsidy and transfer income",
+    am: "የሽያጭ፣ የድጎማ እና የዝውውር ገቢዎችን ለማየት"
+  },
+  vf_catExpensesDesc: {
+    en: "See purchased items, buyers and their prices",
+    am: "የተገዙ ዕቃዎችን፣ ገዥዎችን እና ዋጋቸውን ለማየት"
+  },
+  vf_catStoreDesc: {
+    en: "See store stock and orders",
+    am: "በዕቃ ቤት ያለ ክምችት እና ትዕዛዞችን ለማየት"
+  },
+  vf_catPricesDesc: {
+    en: "See which market items rose or fell in price",
+    am: "የገበያ ዕቃዎች ዋጋ መጨመርና መቀነስን ለማየት"
+  },
+  vf_catAuditsDesc: {
+    en: "See the month's audit and the market list",
+    am: "የወሩን ኦዲት እና የገበያ ዝርዝር ለማየት"
+  },
   vf_back: { en: "Back", am: "ተመለስ" },
   vf_close: { en: "Close", am: "ዝጋ" },
   vf_all: { en: "All", am: "ሁሉም" },
