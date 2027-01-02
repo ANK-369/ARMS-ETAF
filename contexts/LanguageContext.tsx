@@ -2017,6 +2017,78 @@ export const dictionary: Translations = {
     en: "Last sync attempt failed",
     am: "የመጨረሻው የማመሳሰል ሙከራ አልተሳካም"
   },
+  unsyncedBannerText: {
+    en: "Changes have not been uploaded to GitHub yet",
+    am: "ለውጦች ገና ወደ GitHub አልተጫኑም"
+  },
+  uploadNowBtn: {
+    en: "Upload now",
+    am: "አሁን ጫን"
+  },
+  syncingNowLabel: {
+    en: "Uploading...",
+    am: "በመጫን ላይ..."
+  },
+  monthMismatchWarning: {
+    en: "Selected month does not match the file's month; changes will not be uploaded",
+    am: "የተመረጠው ወር ከፋይሉ ወር ጋር አይመሳሰልም፤ ለውጦች አይጫኑም"
+  },
+  syncErrOffline: {
+    en: "No internet connection during upload",
+    am: "በመጫን ጊዜ የኢንተርኔት ግንኙነት አልነበረም"
+  },
+  syncErrTimeout: {
+    en: "Upload timed out after 20 seconds",
+    am: "መጫኑ ከ20 ሰከንድ በኋላ ጊዜው አልፏል"
+  },
+  syncErrRateLimit: {
+    en: "GitHub rate or secondary limit reached; will retry later",
+    am: "የGitHub የጥያቄ ገደብ ተደርሷል፤ ቆይቶ እንደገና ይሞክራል"
+  },
+  syncErrServer: {
+    en: "GitHub server error; will retry automatically",
+    am: "የGitHub ሰርቨር ስህተት፤ በራስ-ሰር እንደገና ይሞክራል"
+  },
+  syncErrAuth: {
+    en: "Invalid GitHub token (401). Please update it in Database Administration.",
+    am: "የGitHub ቶክን ልክ አይደለም (401)። እባክዎ በዳታቤዝ አስተዳደር ያድሱት።"
+  },
+  syncErrForbidden: {
+    en: "Invalid GitHub token or no write permission (403).",
+    am: "የGitHub ቶክን ልክ አይደለም ወይም የመጻፍ ፈቃድ የለም (403)።"
+  },
+  syncErrNotFound: {
+    en: "Repository or file path not found (404).",
+    am: "ሪፖዚቶሪው ወይም የፋይሉ መንገድ አልተገኘም (404)።"
+  },
+  syncErrConflict: {
+    en: "Conflict with remote file (409/422).",
+    am: "ከGitHub ፋይል ጋር ግጭት ተፈጥሯል (409/422)።"
+  },
+  syncErrNotConfigured: {
+    en: "GitHub sync is not configured.",
+    am: "የGitHub ማመሳሰል አልተዋቀረም።"
+  },
+  buildVersionLabel: {
+    en: "Build",
+    am: "ስሪት"
+  },
+  unsyncedReplaceTitle: {
+    en: "You have unsynced changes; upload them first?",
+    am: "ያልተጫኑ ለውጦች አሉ፤ መጀመሪያ ይጫኑ?"
+  },
+  unsyncedUploadFirst: {
+    en: "Upload first then continue",
+    am: "መጀመሪያ ጫን ከዚያ ቀጥል"
+  },
+  unsyncedContinueLose: {
+    en: "Continue without uploading (changes will be lost)",
+    am: "ያለ መጫን ቀጥል (ለውጦቹ ይጠፋሉ)"
+  },
+  unsyncedGoBack: {
+    en: "Go back",
+    am: "ተመለስ"
+  },
   statusLastRefreshLabel: {
     en: "Last data refresh",
     am: "የመጨረሻ የዳታ እድሳት"

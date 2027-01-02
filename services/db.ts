@@ -3,6 +3,7 @@ import { AppData, Manpower, IncomeItem, Subsidy, Transfer, Expense, Refund, Stor
 import { MealTag, normalizeRationMeals, deriveRationMealSummary } from './recipeHelpers';
 import { getCurrentEthiopianDate, getDaysInEthiopianMonth, addDaysToEthiopianDate, ethiopianDateToDayNumber, getCommitteeTermEndDate, getRemainingEthiopianDays } from './ethiopianDate';
 import { pushToGitHub, getFolderName, isSameMonthFolder } from './githubService';
+import { enqueueMasterSync, setMonthMismatchWarning } from './systemStatusService';
 
 const DB_KEY = 'arms_database';
 const LEGACY_COMMITTEE_KEY = 'arms_committee_members';
@@ -1136,6 +1137,9 @@ export const saveDB = (
       if (isReadOnly || (!forceMaster && !matches)) {
         // In read-only mode or mismatched date, only update session shared DB in memory, do NOT persist monthly data to master or sync
         localStorage.setItem('arms_shared_database', JSON.stringify(sanitizeSharedData(data)));
+        if (!isReadOnly && !forceMaster && !matches) {
+          setMonthMismatchWarning(true);
+        }
 
         // Committee members & role mode are not monthly data: persist changes to master DB & GitHub even on month mismatch
         if (!isReadOnly) {
@@ -1189,11 +1193,15 @@ export const saveDB = (
             syncCredentialsWithDb(masterDb);
             localStorage.setItem(DB_KEY, JSON.stringify(masterDb));
             if (!skipSync) {
-              pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
+              void enqueueMasterSync();
             }
           }
         }
         return;
+      }
+
+      if (!isReadOnly && matches) {
+        setMonthMismatchWarning(false);
       }
 
       const existingMaster = readMasterDBFromStorage();
@@ -1230,9 +1238,9 @@ export const saveDB = (
       // 1. Save to Local Storage (Instant)
       localStorage.setItem(DB_KEY, JSON.stringify(data));
       
-      // 2. Backup to GitHub (Async)
+      // 2. Backup to GitHub (Async, queued single-flight)
       if (!skipSync) {
-        pushToGitHub(data).catch(err => console.error("Auto-Sync Failed:", err));
+        void enqueueMasterSync();
       }
   } catch (e) {
       console.error("Failed to save to localStorage (Quota exceeded?)", e);
@@ -1256,7 +1264,7 @@ export const saveCommitteeMembers = (members: CommitteeMember[], skipSync: boole
       } catch {}
     }
     if (!skipSync) {
-      pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
+      void enqueueMasterSync();
     }
   } catch (e) {
     console.error("Failed to save committee members", e);
@@ -1281,7 +1289,7 @@ export const saveCommitteeRoleMode = (mode: 'mixed' | 'strict', skipSync: boolea
       } catch {}
     }
     if (!skipSync) {
-      pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
+      void enqueueMasterSync();
     }
   } catch (e) {
     console.error("Failed to save committee role mode", e);
@@ -1306,7 +1314,7 @@ export const saveMealPlanner = (mealPlanner: MealPlannerData, skipSync: boolean 
       } catch {}
     }
     if (!skipSync) {
-      pushToGitHub(masterDb).catch(err => console.error("Auto-Sync Failed:", err));
+      void enqueueMasterSync();
     }
   } catch (e) {
     console.error("Failed to save meal planner", e);

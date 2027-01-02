@@ -20,9 +20,11 @@ import { AppData, StoreItem, Manpower, Expense, IncomeItem, Subsidy, Transfer, R
 import { formatEthiopianDate, getCurrentEthiopianDate, getDaysInEthiopianMonth } from '../services/ethiopianDate';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDate } from '../contexts/DateContext';
+import UnsyncedReplaceConfirm, { useUnsyncedReplaceGuard } from '../components/UnsyncedReplaceConfirm';
 import etafLogo from '../assets/images/etaf_logo.png';
 
 export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout }) => {
+  const { requestReplace, dialogProps: unsyncedDialogProps } = useUnsyncedReplaceGuard();
   const { language, toggleLanguage, t } = useLanguage();
   const { month, year } = useDate();
   const location = useLocation();
@@ -545,18 +547,19 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
       
       if (isValidAdmin || isValidUser || isDefaultAdmin || isDefaultUser) {
         const updated = { ...ghConfig, path: provingPath, enabled: true };
-        saveGitHubConfig(updated);
-        setGhConfig(updated);
-        
         const isDifferentPath = provingPath !== ghConfig.path;
-        saveDB(prepareIncomingMasterDB(remoteDbData, isDifferentPath), true, true);
-        
-        setGithubMessage(language === 'en' 
-          ? "Credentials successfully verified! Loaded remote database." 
-          : "መግቢያው በትክክል ተረጋግጧል! የክላውድ መረጃው ተጭኗል።"
-        );
-        setShowProvingModal(false);
-        setTimeout(() => window.location.reload(), 1500);
+        const dbToSave = prepareIncomingMasterDB(remoteDbData, isDifferentPath);
+        requestReplace(() => {
+          saveGitHubConfig(updated);
+          setGhConfig(updated);
+          saveDB(dbToSave, true, true);
+          setGithubMessage(language === 'en'
+            ? "Credentials successfully verified! Loaded remote database."
+            : "መግቢያው በትክክል ተረጋግጧል! የክላውድ መረጃው ተጭኗል።"
+          );
+          setShowProvingModal(false);
+          setTimeout(() => window.location.reload(), 1500);
+        });
       } else {
         setProvingError(language === 'en' 
           ? "Incorrect passcode. Access to this database file is denied." 
@@ -601,9 +604,11 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
       const { data, error } = await fetchFromGitHub();
       if (data) {
         const dbToSave = prepareIncomingMasterDB(data, false);
-        saveDB(dbToSave, true, true);
-        setLiveDb(dbToSave);
-        setGithubMessage(language === 'en' ? "Ledger downloaded and synchronized successfully!" : "የክላውድ መዝገብ በተሳካ ሁኔታ ወርዷል!");
+        requestReplace(() => {
+          saveDB(dbToSave, true, true);
+          setLiveDb(dbToSave);
+          setGithubMessage(language === 'en' ? "Ledger downloaded and synchronized successfully!" : "የክላውድ መዝገብ በተሳካ ሁኔታ ወርዷል!");
+        });
       } else if (error) {
         setGithubMessage(`${language === 'en' ? 'Sync Failed' : 'ማመሳሰል አልተሳካም'}: ${error}`);
       } else {
@@ -3393,6 +3398,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
         </div>,
         document.body
       )}
+      <UnsyncedReplaceConfirm {...unsyncedDialogProps} />
     </div>
   );
 };

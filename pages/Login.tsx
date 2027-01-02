@@ -18,6 +18,8 @@ import {
   READONLY_LINKED_KID_HASH_KEY,
   setViewClosedPersisted,
 } from '../services/armsControl';
+import { readUnsyncedSince } from '../services/systemStatusService';
+import UnsyncedReplaceConfirm, { useUnsyncedReplaceGuard } from '../components/UnsyncedReplaceConfirm';
 import etafLogo from '../assets/images/etaf_logo.png';
 
 interface LoginProps {
@@ -25,6 +27,7 @@ interface LoginProps {
 }
 
 export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
+  const { requestReplace, dialogProps: unsyncedDialogProps } = useUnsyncedReplaceGuard();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -67,12 +70,16 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         if (config.path) setGhPath(config.path || "arms_db.json");
       }
 
-      // 2. Fresh Start Sync Logic from original Login
+      // 2. Fresh Start Sync Logic from original Login (skip if local master has unsynced changes)
       if (config && config.enabled && config.token) {
+        if (readUnsyncedSince()) {
+          console.log("Fresh Start: Skipped cloud pull because unsynced local changes exist.");
+          return;
+        }
         setIsSyncing(true);
         try {
           const { data } = await fetchFromGitHub();
-          if (data) {
+          if (data && !readUnsyncedSince()) {
             // Save fetched data to local DB, skip triggering another push to avoid redundancy
             saveDB(prepareIncomingMasterDB(data, false), true, true); 
             console.log("Fresh Start: Synced from GitHub");
@@ -221,6 +228,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         path: cleanPath,
         enabled: true
       };
+      const prevConfig = getGitHubConfig();
       saveGitHubConfig(tempConfig);
 
       // Fetch DB from cloud
@@ -234,18 +242,23 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
         // Revert config to disabled
         saveGitHubConfig({ ...tempConfig, enabled: false });
       } else if (data) {
-        // Successfully pulled database! Override local state
-        saveDB(prepareIncomingMasterDB(data, false), true, true);
-        
-        // Save GitHub configuration as enabled
-        saveGitHubConfig(tempConfig);
-
-        setSyncMessage({ 
-          text: language === 'en' 
-            ? "Sync triggered. Cloud ledger successfully integrated into browser cache." 
-            : "ማመሳሰል ተጠናቋል። ክላውድ ዳታቤዝ ወደ ኮምፒውተርዎ ገብቷል።", 
-          type: "success" 
-        });
+        requestReplace(
+          () => {
+            // Successfully pulled database! Override local state
+            saveDB(prepareIncomingMasterDB(data, false), true, true);
+            // Save GitHub configuration as enabled
+            saveGitHubConfig(tempConfig);
+            setSyncMessage({ 
+              text: language === 'en' 
+                ? "Sync triggered. Cloud ledger successfully integrated into browser cache." 
+                : "ማመሳሰል ተጠናቋል። ክላውድ ዳታቤዝ ወደ ኮምፒውተርዎ ገብቷል።", 
+              type: "success" 
+            });
+          },
+          () => {
+            saveGitHubConfig(prevConfig);
+          }
+        );
       } else {
         setSyncMessage({ 
           text: language === 'en' 
@@ -915,6 +928,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
             </div>
          </div>
       </div>
+      <UnsyncedReplaceConfirm {...unsyncedDialogProps} />
     </div>
   );
 };

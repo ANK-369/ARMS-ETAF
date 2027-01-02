@@ -1,4 +1,26 @@
-import { getGitHubConfig, getActiveFolderAndFile } from './githubService';
+import {
+  getGitHubConfig,
+  getActiveFolderAndFile,
+  pushToGitHub,
+  LAST_SYNC_SUCCESS_KEY,
+  LAST_SYNC_FAILED_KEY,
+  LAST_SYNC_ERROR_KEY,
+  UNSYNCED_SINCE_KEY,
+  SYNC_STATUS_CHANGED_EVENT,
+  emitSyncStatusChanged,
+  LastSyncErrorRecord,
+  SyncErrorKind
+} from './githubService';
+import type { AppData } from '../types';
+
+export {
+  LAST_SYNC_SUCCESS_KEY,
+  LAST_SYNC_FAILED_KEY,
+  LAST_SYNC_ERROR_KEY,
+  UNSYNCED_SINCE_KEY,
+  SYNC_STATUS_CHANGED_EVENT
+};
+export type { LastSyncErrorRecord, SyncErrorKind };
 
 export const STATUS_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 export const STATUS_CHECK_COOLDOWN_MS = 30 * 1000;
@@ -9,8 +31,8 @@ export const STORAGE_LIMIT_BYTES = 5 * 1024 * 1024;
 export const STORAGE_WARNING_RATIO = 0.8;
 
 export const TOKEN_EXPIRY_STORAGE_KEY = 'arms_token_expiry_date';
-export const LAST_SYNC_SUCCESS_KEY = 'arms_last_sync_success_at';
-export const LAST_SYNC_FAILED_KEY = 'arms_last_sync_failed';
+export const MONTH_MISMATCH_WARNING_KEY = 'arms_month_mismatch_warning';
+export const SYNC_RETRY_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 
 export type HealthSeverity = 'ok' | 'warning' | 'problem' | 'neutral';
 
@@ -81,6 +103,254 @@ export const readLastSyncStatus = (): LastSyncStatus => {
   } catch {
     return { lastSuccessAt: null, lastFailed: false };
   }
+};
+
+export const readLastSyncError = (): LastSyncErrorRecord | null => {
+  try {
+    const raw = localStorage.getItem(LAST_SYNC_ERROR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed as LastSyncErrorRecord;
+  } catch {
+    return null;
+  }
+};
+
+export const readUnsyncedSince = (): string | null => {
+  try {
+    const val = (localStorage.getItem(UNSYNCED_SINCE_KEY) || '').trim();
+    return val || null;
+  } catch {
+    return null;
+  }
+};
+
+export const clearUnsyncedAndSyncError = () => {
+  try {
+    localStorage.removeItem(UNSYNCED_SINCE_KEY);
+    localStorage.removeItem(LAST_SYNC_ERROR_KEY);
+    localStorage.setItem(LAST_SYNC_FAILED_KEY, 'false');
+  } catch {}
+  retryAttempt = 0;
+  clearRetryTimer();
+  emitSyncStatusChanged();
+};
+
+export const readMonthMismatchWarning = (): boolean => {
+  try {
+    return localStorage.getItem(MONTH_MISMATCH_WARNING_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+export const setMonthMismatchWarning = (active: boolean) => {
+  try {
+    const prev = localStorage.getItem(MONTH_MISMATCH_WARNING_KEY) === 'true';
+    if (active) {
+      localStorage.setItem(MONTH_MISMATCH_WARNING_KEY, 'true');
+    } else {
+      localStorage.removeItem(MONTH_MISMATCH_WARNING_KEY);
+    }
+    if (prev !== active) {
+      emitSyncStatusChanged();
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+// --- Single-flight push queue, cross-tab lock, and retry scheduler ---
+const MASTER_DB_KEY = 'arms_database';
+let pushQueueInFlight = false;
+let pushQueuePending = false;
+let pushQueuePromise: Promise<{ success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null }> | null = null;
+let retryAttempt = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryLoopActive = false;
+
+export const isSyncPushInFlight = (): boolean => pushQueueInFlight;
+
+const clearRetryTimer = () => {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+};
+
+const readMasterDbFromLocalStorage = (): AppData | null => {
+  try {
+    const raw = localStorage.getItem(MASTER_DB_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as AppData;
+  } catch {
+    return null;
+  }
+};
+
+export const getNextRetryDelayMs = (attemptIndex: number, retryAfterMs?: number | null): number => {
+  const idx = Math.max(0, Math.min(attemptIndex, SYNC_RETRY_BACKOFF_MS.length - 1));
+  const backoff = SYNC_RETRY_BACKOFF_MS[idx];
+  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.max(backoff, Math.min(retryAfterMs, 15 * 60 * 1000));
+  }
+  return backoff;
+};
+
+const scheduleNextRetry = (errorInfo?: LastSyncErrorRecord | null) => {
+  clearRetryTimer();
+  if (!retryLoopActive) return;
+  if (typeof localStorage !== 'undefined' && localStorage.getItem('arms_readonly_mode') === 'true') return;
+  if (!readUnsyncedSince()) return;
+  if (errorInfo && !errorInfo.retryable) return;
+
+  const delay = getNextRetryDelayMs(retryAttempt, errorInfo?.retryAfterMs);
+  retryAttempt++;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('arms_readonly_mode') === 'true') return;
+    if (!readUnsyncedSince()) return;
+    void enqueueMasterSync();
+  }, delay);
+};
+
+const runWithCrossTabLock = async <T,>(fn: () => Promise<T>): Promise<T> => {
+  const locks = typeof navigator !== 'undefined' ? (navigator as any).locks : undefined;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request('arms-sync', async () => fn());
+  }
+  return fn();
+};
+
+const executeQueuedPush = async (
+  customPushFn?: () => Promise<{ success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null }>
+): Promise<{ success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null }> => {
+  let lastResult: { success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null } = {
+    success: false,
+    error: 'No master database available.',
+    errorInfo: null
+  };
+
+  do {
+    pushQueuePending = false;
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('arms_readonly_mode') === 'true') {
+      return { success: false, error: 'Read-only mode active.', errorInfo: null };
+    }
+    if (customPushFn) {
+      lastResult = await customPushFn();
+    } else {
+      const masterDb = readMasterDbFromLocalStorage();
+      if (!masterDb) {
+        return lastResult;
+      }
+      lastResult = await pushToGitHub(masterDb);
+    }
+
+    if (lastResult.success) {
+      retryAttempt = 0;
+      clearRetryTimer();
+    } else {
+      // Stop draining further queued duplicates on failure; let retry scheduler handle it
+      pushQueuePending = false;
+      scheduleNextRetry(lastResult.errorInfo);
+    }
+  } while (pushQueuePending);
+
+  return lastResult;
+};
+
+export const enqueueMasterSync = (
+  customPushFn?: () => Promise<{ success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null }>
+): Promise<{ success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null }> => {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem('arms_readonly_mode') === 'true') {
+    return Promise.resolve({ success: false, error: 'Read-only mode active.', errorInfo: null });
+  }
+  if (pushQueueInFlight && pushQueuePromise) {
+    pushQueuePending = true;
+    return pushQueuePromise;
+  }
+
+  pushQueueInFlight = true;
+  emitSyncStatusChanged();
+  const promise = runWithCrossTabLock(() => executeQueuedPush(customPushFn)).finally(() => {
+    pushQueueInFlight = false;
+    pushQueuePromise = null;
+    emitSyncStatusChanged();
+  });
+  pushQueuePromise = promise;
+  return promise;
+};
+
+export const retryPendingSyncNow = (): Promise<{
+  success: boolean;
+  error: string | null;
+  errorInfo?: LastSyncErrorRecord | null;
+}> => {
+  clearRetryTimer();
+  return enqueueMasterSync();
+};
+
+export const resetSyncRetryStateForTests = () => {
+  clearRetryTimer();
+  pushQueueInFlight = false;
+  pushQueuePending = false;
+  pushQueuePromise = null;
+  retryAttempt = 0;
+  retryLoopActive = false;
+};
+
+export const startSyncRetryLoop = (): (() => void) => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+  if (localStorage.getItem('arms_readonly_mode') === 'true') {
+    return () => {};
+  }
+
+  retryLoopActive = true;
+
+  const attemptImmediateIfRetryable = () => {
+    if (localStorage.getItem('arms_readonly_mode') === 'true') {
+      clearRetryTimer();
+      return;
+    }
+    if (!readUnsyncedSince()) {
+      clearRetryTimer();
+      return;
+    }
+    const err = readLastSyncError();
+    if (err && !err.retryable) return;
+    clearRetryTimer();
+    void enqueueMasterSync();
+  };
+
+  const handleOnline = () => {
+    attemptImmediateIfRetryable();
+  };
+
+  const handleVisibility = () => {
+    if (document.hidden) return;
+    attemptImmediateIfRetryable();
+  };
+
+  window.addEventListener('online', handleOnline);
+  document.addEventListener('visibilitychange', handleVisibility);
+
+  // Schedule backoff retry if unsynced state persisted across reload
+  if (readUnsyncedSince()) {
+    const err = readLastSyncError();
+    if (!err || err.retryable) {
+      scheduleNextRetry(err);
+    }
+  }
+
+  return () => {
+    retryLoopActive = false;
+    clearRetryTimer();
+    window.removeEventListener('online', handleOnline);
+    document.removeEventListener('visibilitychange', handleVisibility);
+  };
 };
 
 export const estimateAppLocalStorageUsage = (): LocalStorageUsage => {

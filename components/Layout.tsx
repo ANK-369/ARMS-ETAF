@@ -18,6 +18,8 @@ import {
   startReadOnlyAutoRefresh,
   READONLY_REFRESH_STATUS_EVENT
 } from '../services/readOnlyAutoRefresh';
+import { startSyncRetryLoop } from '../services/systemStatusService';
+import UnsyncedReplaceConfirm, { useUnsyncedReplaceGuard } from './UnsyncedReplaceConfirm';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -28,6 +30,7 @@ interface LayoutProps {
 
 const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLogout }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const { requestReplace, dialogProps: unsyncedDialogProps } = useUnsyncedReplaceGuard();
   const { isSidebarOpen, setIsSidebarOpen } = useSidebar(); // Global Sidebar State
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -74,7 +77,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
   useEffect(() => {
     if (!isReadOnly) {
       setRefreshAuthError(false);
-      return;
+      return startSyncRetryLoop();
     }
     return startReadOnlyAutoRefresh();
   }, [isReadOnly]);
@@ -280,9 +283,11 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
                      return;
                 }
 
-                saveDB(prepareIncomingMasterDB(json as AppData, false), false, true);
-                // Force reload to apply new DB, auth state will persist via localStorage
-                window.location.reload();
+                requestReplace(() => {
+                    saveDB(prepareIncomingMasterDB(json as AppData, false), false, true);
+                    // Force reload to apply new DB, auth state will persist via localStorage
+                    window.location.reload();
+                });
             } else {
                 showAlert(t('invalidFileTitle'), t('invalidFileMsg'));
             }
@@ -592,6 +597,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activePage, onNavigate, onLog
              </footer>
         </div>
       </main>
+      <UnsyncedReplaceConfirm {...unsyncedDialogProps} />
     </div>
   );
 };

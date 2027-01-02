@@ -30,6 +30,13 @@ import {
   getLastRemoteHealthSnapshot,
   runGitHubHealthCheck,
   readLastSyncStatus,
+  readLastSyncError,
+  readUnsyncedSince,
+  readMonthMismatchWarning,
+  setMonthMismatchWarning,
+  isSyncPushInFlight,
+  retryPendingSyncNow,
+  SYNC_STATUS_CHANGED_EVENT,
   estimateAppLocalStorageUsage,
   getDaysUntilExpiry
 } from '../services/systemStatusService';
@@ -162,6 +169,26 @@ const Home: React.FC = () => {
       return false;
     }
   });
+  const [unsyncedSince, setUnsyncedSince] = useState<string | null>(() => readUnsyncedSince());
+  const [lastSyncError, setLastSyncError] = useState(() => readLastSyncError());
+  const [monthMismatchWarning, setMonthMismatchWarningState] = useState<boolean>(() => readMonthMismatchWarning());
+  const [isPushingSync, setIsPushingSync] = useState<boolean>(() => isSyncPushInFlight());
+
+  useEffect(() => {
+    const syncStateFromStorage = () => {
+      setUnsyncedSince(readUnsyncedSince());
+      setLastSyncError(readLastSyncError());
+      setMonthMismatchWarningState(readMonthMismatchWarning());
+      setIsPushingSync(isSyncPushInFlight());
+    };
+    syncStateFromStorage();
+    window.addEventListener(SYNC_STATUS_CHANGED_EVENT, syncStateFromStorage);
+    window.addEventListener('storage', syncStateFromStorage);
+    return () => {
+      window.removeEventListener(SYNC_STATUS_CHANGED_EVENT, syncStateFromStorage);
+      window.removeEventListener('storage', syncStateFromStorage);
+    };
+  }, []);
 
   const triggerHealthCheck = async (respectCooldown: boolean) => {
     if (localStorage.getItem('arms_readonly_mode') === 'true') return;
@@ -1679,6 +1706,58 @@ const Home: React.FC = () => {
           </>
       )}
 
+      {/* UNSYNCED & MONTH-MISMATCH BANNERS */}
+      {!isReadOnlyMode && unsyncedSince && (
+        <div
+          role="alert"
+          className="bg-amber-950/60 border border-amber-500/50 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle size={18} className="text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-amber-200 break-words">{t('unsyncedBannerText')}</div>
+              {lastSyncError?.message && (
+                <div className="text-[11px] text-amber-100/75 font-mono break-all mt-0.5">
+                  {lastSyncError.status ? `HTTP ${lastSyncError.status} • ` : ''}
+                  {lastSyncError.message}
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void retryPendingSyncNow()}
+            disabled={isPushingSync}
+            className="min-h-[40px] px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-black text-xs font-bold rounded-lg transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <RefreshCw size={14} className={isPushingSync ? 'animate-spin' : ''} />
+            <span>{isPushingSync ? t('syncingNowLabel') : t('uploadNowBtn')}</span>
+          </button>
+        </div>
+      )}
+
+      {!isReadOnlyMode && monthMismatchWarning && (
+        <div
+          role="alert"
+          className="bg-orange-950/50 border border-orange-500/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-lg"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle size={18} className="text-orange-400 shrink-0 mt-0.5" />
+            <span className="text-xs sm:text-sm font-semibold text-orange-200 break-words">
+              {t('monthMismatchWarning')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMonthMismatchWarning(false)}
+            aria-label={t('close')}
+            className="p-1.5 rounded-lg text-orange-300/80 hover:text-white hover:bg-orange-900/40 transition shrink-0 cursor-pointer"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
       {/* FILTER BAR */}
       <div className="bg-military-900 p-4 rounded-xl border border-military-700 flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between shadow-lg min-w-0">
           <div className="flex flex-wrap items-center justify-between lg:justify-start gap-2 w-full lg:w-auto shrink-0">
@@ -1776,6 +1855,7 @@ const Home: React.FC = () => {
               id: string;
               label: string;
               message: string;
+              detail?: string;
               severity: HealthSeverity;
             };
 
@@ -1990,13 +2070,41 @@ const Home: React.FC = () => {
               const formattedSyncTime = lastSync.lastSuccessAt
                 ? new Date(lastSync.lastSuccessAt).toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' })
                 : null;
+              const syncErrorPlain = (() => {
+                if (!lastSyncError) return t('statusLastSyncFailed');
+                switch (lastSyncError.kind) {
+                  case 'offline': return t('syncErrOffline');
+                  case 'timeout': return t('syncErrTimeout');
+                  case 'rate_limit': return t('syncErrRateLimit');
+                  case 'server': return t('syncErrServer');
+                  case 'auth': return t('syncErrAuth');
+                  case 'forbidden': return t('syncErrForbidden');
+                  case 'not_found': return t('syncErrNotFound');
+                  case 'conflict': return t('syncErrConflict');
+                  case 'not_configured': return t('syncErrNotConfigured');
+                  default: return t('statusLastSyncFailed');
+                }
+              })();
+              const syncErrorDetail = lastSync.lastFailed && lastSyncError
+                ? [
+                    lastSyncError.status !== null && lastSyncError.status !== undefined ? `HTTP ${lastSyncError.status}` : null,
+                    lastSyncError.message || null,
+                    lastSyncError.path || null,
+                    lastSyncError.at
+                      ? new Date(lastSyncError.at).toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' })
+                      : null
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')
+                : undefined;
               checks.push({
                 id: 'lastSync',
                 label: t('statusLastSyncLabel'),
                 message: lastSync.lastFailed
-                  ? (formattedSyncTime ? `${t('statusLastSyncFailed')} (${formattedSyncTime})` : t('statusLastSyncFailed'))
+                  ? (formattedSyncTime ? `${syncErrorPlain} (${formattedSyncTime})` : syncErrorPlain)
                   : (formattedSyncTime || t('statusLastSyncNever')),
-                severity: lastSync.lastFailed ? 'warning' : 'ok'
+                detail: syncErrorDetail,
+                severity: lastSync.lastFailed ? (lastSyncError && !lastSyncError.retryable ? 'problem' : 'warning') : 'ok'
               });
             }
 
@@ -2152,6 +2260,9 @@ const Home: React.FC = () => {
                               <div className="min-w-0">
                                 <div className="text-gray-200 font-semibold">{check.label}</div>
                                 <div className="text-[11px] text-gray-400 break-words">{check.message}</div>
+                                {check.detail && (
+                                  <div className="text-[10px] text-gray-500 font-mono break-all mt-0.5">{check.detail}</div>
+                                )}
                               </div>
                               <span className={`text-[10px] font-bold uppercase shrink-0 pt-0.5 ${markClass}`}>
                                 {markLabel}
@@ -2201,6 +2312,9 @@ const Home: React.FC = () => {
                             {t('close')}
                           </button>
                         </div>
+                      </div>
+                      <div className="mt-3 pt-2 border-t border-white/5 text-[10px] text-gray-500 font-mono text-right break-all">
+                        {t('buildVersionLabel')}: {typeof __ARMS_BUILD_TIME__ !== 'undefined' ? new Date(__ARMS_BUILD_TIME__).toLocaleString() : '-'}
                       </div>
                     </div>
                   </div>

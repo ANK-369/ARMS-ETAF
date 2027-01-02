@@ -14,3 +14,5 @@ declare module '*.svg' {
   const value: string;
   export default value;
 }
+
+declare const __ARMS_BUILD_TIME__: string;

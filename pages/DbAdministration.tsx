@@ -16,6 +16,7 @@ import { AppData, GitHubConfig, AccessKeyHistoryEntry } from '../types';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
 import AccessKeyQRModal from '../components/AccessKeyQRModal';
+import UnsyncedReplaceConfirm, { useUnsyncedReplaceGuard } from '../components/UnsyncedReplaceConfirm';
 import { useLanguage } from '../contexts/LanguageContext';
 import { 
   Trash2, Settings, X, Download, Upload, Database, 
@@ -121,6 +122,7 @@ const formatShortDate = (iso?: string): string => {
 };
 
 const DbAdministration: React.FC = () => {
+    const { requestReplace, dialogProps: unsyncedDialogProps } = useUnsyncedReplaceGuard();
     // ... Database manage code identical to before ...
     const { t, language } = useLanguage();
     
@@ -223,42 +225,43 @@ const DbAdministration: React.FC = () => {
 
     const executeCreateCustomPath = async (tPath: string) => {
         setPathVerificationState(prev => ({ ...prev, isOpen: false }));
-        setGhLoading(true);
-        setMsg(language === 'en' ? "Creating new custom path on GitHub..." : "አዲስ የፋይል መንገድ GitHub ላይ በመፍጠር ላይ...");
-        
-        try {
-            const existingDb = getDB();
-            const freshDb = createEmptyDatabase();
-            freshDb.committeeMembers = Array.isArray(existingDb.committeeMembers) ? existingDb.committeeMembers : [];
-            freshDb.committeeRoleMode = existingDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
+        requestReplace(async () => {
+            setGhLoading(true);
+            setMsg(language === 'en' ? "Creating new custom path on GitHub..." : "አዲስ የፋይል መንገድ GitHub ላይ በመፍጠር ላይ...");
+            try {
+                const existingDb = getDB();
+                const freshDb = createEmptyDatabase();
+                freshDb.committeeMembers = Array.isArray(existingDb.committeeMembers) ? existingDb.committeeMembers : [];
+                freshDb.committeeRoleMode = existingDb.committeeRoleMode === 'strict' ? 'strict' : 'mixed';
 
-            // Force save config locally to this new path
-            const updated = { ...ghConfig, path: tPath, enabled: true };
-            saveGitHubConfig(updated);
-            setGhConfig(updated);
-            setInitialConfig(updated);
-            
-            // Save empty database state locally
-            saveDB(freshDb, true, true);
+                // Force save config locally to this new path
+                const updated = { ...ghConfig, path: tPath, enabled: true };
+                saveGitHubConfig(updated);
+                setGhConfig(updated);
+                setInitialConfig(updated);
+                
+                // Save empty database state locally
+                saveDB(freshDb, true, true);
 
-            // Push empty database to this path
-            const res = await pushToGitHub(freshDb, tPath, true);
-            if (res.success) {
-                setMsg(language === 'en' ? "Custom file path saved successfully!" : "የመረጡት የፋይል መንገድ በተሳካ ሁኔታ ተቀምጧል!");
-                setError(false);
-                setTimeout(() => window.location.reload(), 1500);
-            } else {
-                setMsg(res.error || "Failed to push initial backup.");
+                // Push empty database to this path
+                const res = await pushToGitHub(freshDb, tPath, true);
+                if (res.success) {
+                    setMsg(language === 'en' ? "Custom file path saved successfully!" : "የመረጡት የፋይል መንገድ በተሳካ ሁኔታ ተቀምጧል!");
+                    setError(false);
+                    setTimeout(() => window.location.reload(), 1500);
+                } else {
+                    setMsg(res.error || "Failed to push initial backup.");
+                    setError(true);
+                    setTimeout(() => setMsg(''), 4000);
+                }
+            } catch (err: any) {
+                setMsg(err.message || "Failed to create path.");
                 setError(true);
                 setTimeout(() => setMsg(''), 4000);
+            } finally {
+                setGhLoading(false);
             }
-        } catch (err: any) {
-            setMsg(err.message || "Failed to create path.");
-            setError(true);
-            setTimeout(() => setMsg(''), 4000);
-        } finally {
-            setGhLoading(false);
-        }
+        });
     };
 
     const handleCancelCreateCustomPath = () => {
@@ -268,19 +271,20 @@ const DbAdministration: React.FC = () => {
 
     const executeImportUnsecuredData = (remoteData: AppData, tPath: string) => {
         setPathVerificationState(prev => ({ ...prev, isOpen: false }));
-        
-        const updated = { ...ghConfig, path: tPath, enabled: true };
-        saveGitHubConfig(updated);
-        setGhConfig(updated);
-        setInitialConfig(updated);
-        
-        const isDifferentPath = tPath !== ghConfig.path;
-        const dbToSave = prepareIncomingMasterDB(remoteData, isDifferentPath);
-        saveDB(dbToSave, true, true);
-        
-        setMsg(language === 'en' ? "Data retrieved and loaded successfully!" : "ክላውድ ዳታው በትክክል ተጭኗል!");
-        setError(false);
-        setTimeout(() => window.location.reload(), 1500);
+        requestReplace(() => {
+            const updated = { ...ghConfig, path: tPath, enabled: true };
+            saveGitHubConfig(updated);
+            setGhConfig(updated);
+            setInitialConfig(updated);
+            
+            const isDifferentPath = tPath !== ghConfig.path;
+            const dbToSave = prepareIncomingMasterDB(remoteData, isDifferentPath);
+            saveDB(dbToSave, true, true);
+            
+            setMsg(language === 'en' ? "Data retrieved and loaded successfully!" : "ክላውድ ዳታው በትክክል ተጭኗል!");
+            setError(false);
+            setTimeout(() => window.location.reload(), 1500);
+        });
     };
 
     const handleCancelImport = () => {
@@ -1484,22 +1488,24 @@ const DbAdministration: React.FC = () => {
             const isDefaultUser = !userHash && (!targetCreds?.userCustomized || targetCreds?.userCustomized === 'false') && provingPassword === 'admin';
             
             if (isValidAdmin || isValidUser || isDefaultAdmin || isDefaultUser) {
-                const updated = { ...ghConfig, path: provingPath, enabled: true };
-                saveGitHubConfig(updated);
-                setGhConfig(updated);
-                
-                // Load and pull data
-                const isDifferentPath = provingPath !== ghConfig.path;
-                const dbToSave = prepareIncomingMasterDB(remoteDbData, isDifferentPath);
-                saveDB(dbToSave, true, true);
-                
-                setMsg(language === 'en' 
-                    ? "Credentials successfully verified! Loaded remote database." 
-                    : "መግቢያው በትክክል ተረጋግጧል! የክላውድ መረጃው ተጭኗል።"
-                );
-                setError(false);
                 setShowProvingModal(false);
-                setTimeout(() => window.location.reload(), 1500);
+                requestReplace(() => {
+                    const updated = { ...ghConfig, path: provingPath, enabled: true };
+                    saveGitHubConfig(updated);
+                    setGhConfig(updated);
+                    
+                    // Load and pull data
+                    const isDifferentPath = provingPath !== ghConfig.path;
+                    const dbToSave = prepareIncomingMasterDB(remoteDbData, isDifferentPath);
+                    saveDB(dbToSave, true, true);
+                    
+                    setMsg(language === 'en' 
+                        ? "Credentials successfully verified! Loaded remote database." 
+                        : "መግቢያው በትክክል ተረጋግጧል! የክላውድ መረጃው ተጭኗል።"
+                    );
+                    setError(false);
+                    setTimeout(() => window.location.reload(), 1500);
+                });
             } else {
                 setProvingError(language === 'en' 
                     ? "Incorrect passcode. Access to this database file is denied." 
@@ -1541,21 +1547,23 @@ const DbAdministration: React.FC = () => {
         }
         const { data, error } = await fetchFromGitHub(targetPath, true);
         if (data) {
-            try {
-                const copy: PreRestoreCopy = {
-                    savedAt: new Date().toISOString(),
-                    data: getDB(),
-                };
-                localStorage.setItem(PRE_RESTORE_COPY_KEY, JSON.stringify(copy));
-                setPreRestoreCopy(copy);
-            } catch {
-                // Ignore localStorage quota failures so restore can still complete
-            }
-            const dbToSave = prepareIncomingMasterDB(data, false);
-            saveDB(dbToSave, true, true); 
-            setMsg(t('restoreSuccess'));
-            setError(false);
-            setTimeout(() => window.location.reload(), 1500);
+            requestReplace(() => {
+                try {
+                    const copy: PreRestoreCopy = {
+                        savedAt: new Date().toISOString(),
+                        data: getDB(),
+                    };
+                    localStorage.setItem(PRE_RESTORE_COPY_KEY, JSON.stringify(copy));
+                    setPreRestoreCopy(copy);
+                } catch {
+                    // Ignore localStorage quota failures so restore can still complete
+                }
+                const dbToSave = prepareIncomingMasterDB(data, false);
+                saveDB(dbToSave, true, true); 
+                setMsg(t('restoreSuccess'));
+                setError(false);
+                setTimeout(() => window.location.reload(), 1500);
+            });
         } else {
             setMsg(error || t('githubError'));
             setError(true);
@@ -1595,11 +1603,13 @@ const DbAdministration: React.FC = () => {
             setTimeout(() => setMsg(''), 4000);
             return;
         }
-        const dbToSave = prepareIncomingMasterDB(copy.data, false);
-        saveDB(dbToSave, true, true);
-        setMsg(t('undoRestoreSuccess'));
-        setError(false);
-        setTimeout(() => window.location.reload(), 1500);
+        requestReplace(() => {
+            const dbToSave = prepareIncomingMasterDB(copy.data, false);
+            saveDB(dbToSave, true, true);
+            setMsg(t('undoRestoreSuccess'));
+            setError(false);
+            setTimeout(() => window.location.reload(), 1500);
+        });
     };
 
     const executeFreshStart = async () => {
@@ -1647,8 +1657,10 @@ const DbAdministration: React.FC = () => {
         if (!file) return;
         parseImportFile(file, (json) => {
             if (json && typeof json === 'object') {
-                saveDB(prepareIncomingMasterDB(json as AppData, false), true, true);
-                window.location.reload();
+                requestReplace(() => {
+                    saveDB(prepareIncomingMasterDB(json as AppData, false), true, true);
+                    window.location.reload();
+                });
             } else {
                 setMsg(t('invalidBackup'));
                 setError(true);
@@ -3071,6 +3083,7 @@ const DbAdministration: React.FC = () => {
                 writeToken={ghConfig.token}
                 language={language}
             />
+            <UnsyncedReplaceConfirm {...unsyncedDialogProps} />
         </div>
     );
 };

@@ -787,13 +787,194 @@ export const fetchFromGitHub = async (
   }
 };
 
-export const pushToGitHub = async (data: AppData, customPath?: string, force: boolean = false): Promise<{ success: boolean, error: string | null }> => {
+export const LAST_SYNC_SUCCESS_KEY = 'arms_last_sync_success_at';
+export const LAST_SYNC_FAILED_KEY = 'arms_last_sync_failed';
+export const LAST_SYNC_ERROR_KEY = 'arms_last_sync_error';
+export const UNSYNCED_SINCE_KEY = 'arms_unsynced_since';
+export const SYNC_STATUS_CHANGED_EVENT = 'arms_sync_status_changed';
+export const GITHUB_PUSH_TIMEOUT_MS = 20000;
+
+export type SyncErrorKind =
+  | 'offline'
+  | 'timeout'
+  | 'rate_limit'
+  | 'server'
+  | 'auth'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'not_configured'
+  | 'unknown';
+
+export interface LastSyncErrorRecord {
+  message: string;
+  status: number | null;
+  at: string;
+  path: string;
+  kind: SyncErrorKind;
+  retryable: boolean;
+  retryAfterMs?: number | null;
+}
+
+export const emitSyncStatusChanged = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SYNC_STATUS_CHANGED_EVENT));
+  }
+};
+
+export const parseRetryAfterMs = (headerValue: string | null | undefined): number | null => {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    return Math.max(0, dateMs - Date.now());
+  }
+  return null;
+};
+
+export const classifyPushHttpError = (
+  status: number,
+  message: string,
+  headers?: Pick<Headers, 'get'> | null
+): { kind: SyncErrorKind; retryable: boolean; retryAfterMs: number | null; plainMessage: string } => {
+  const remaining = headers?.get('x-ratelimit-remaining') ?? null;
+  const retryAfterHeader = headers?.get('retry-after') ?? null;
+  const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+  const lowerMsg = (message || '').toLowerCase();
+
+  if (status === 401) {
+    return {
+      kind: 'auth',
+      retryable: false,
+      retryAfterMs: null,
+      plainMessage: message || 'Invalid GitHub token or unauthorized (401).'
+    };
+  }
+
+  if (status === 403) {
+    const isRateOrSecondary =
+      remaining === '0' ||
+      Boolean(retryAfterHeader && retryAfterHeader.trim() !== '') ||
+      lowerMsg.includes('rate limit') ||
+      lowerMsg.includes('secondary');
+    if (isRateOrSecondary) {
+      return {
+        kind: 'rate_limit',
+        retryable: true,
+        retryAfterMs,
+        plainMessage: message || 'GitHub rate or secondary limit reached (403).'
+      };
+    }
+    return {
+      kind: 'forbidden',
+      retryable: false,
+      retryAfterMs: null,
+      plainMessage: message || 'Invalid GitHub token or insufficient permissions (403).'
+    };
+  }
+
+  if (status === 429) {
+    return {
+      kind: 'rate_limit',
+      retryable: true,
+      retryAfterMs,
+      plainMessage: message || 'GitHub rate limit reached (429).'
+    };
+  }
+
+  if (status === 404) {
+    return {
+      kind: 'not_found',
+      retryable: false,
+      retryAfterMs: null,
+      plainMessage: message || 'Repository or file path not found (404).'
+    };
+  }
+
+  if (status === 409 || status === 422) {
+    return {
+      kind: 'conflict',
+      retryable: true,
+      retryAfterMs: null,
+      plainMessage: message || `GitHub conflict (${status}).`
+    };
+  }
+
+  if (status >= 500) {
+    return {
+      kind: 'server',
+      retryable: true,
+      retryAfterMs,
+      plainMessage: message || `GitHub server error (${status}).`
+    };
+  }
+
+  return {
+    kind: 'unknown',
+    retryable: true,
+    retryAfterMs,
+    plainMessage: message || `GitHub error (${status}).`
+  };
+};
+
+const recordPushFailure = (
+  record: LastSyncErrorRecord,
+  options?: { markUnsynced?: boolean }
+) => {
+  try {
+    localStorage.setItem(LAST_SYNC_FAILED_KEY, 'true');
+    localStorage.setItem(LAST_SYNC_ERROR_KEY, JSON.stringify(record));
+    if (options?.markUnsynced !== false && !localStorage.getItem(UNSYNCED_SINCE_KEY)) {
+      localStorage.setItem(UNSYNCED_SINCE_KEY, record.at);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  emitSyncStatusChanged();
+};
+
+const recordPushSuccess = () => {
+  try {
+    localStorage.setItem(LAST_SYNC_SUCCESS_KEY, new Date().toISOString());
+    localStorage.setItem(LAST_SYNC_FAILED_KEY, 'false');
+    localStorage.removeItem(LAST_SYNC_ERROR_KEY);
+    localStorage.removeItem(UNSYNCED_SINCE_KEY);
+  } catch {
+    // Ignore storage quota errors
+  }
+  emitSyncStatusChanged();
+};
+
+export const pushToGitHub = async (
+  data: AppData,
+  customPath?: string,
+  force: boolean = false
+): Promise<{ success: boolean; error: string | null; errorInfo?: LastSyncErrorRecord | null }> => {
   const config = getGitHubConfig();
   if ((!config.enabled && !force) || !config.token || !config.owner || !config.repo) {
-    try {
-      localStorage.setItem('arms_last_sync_failed', 'true');
-    } catch {}
-    return { success: false, error: 'GitHub Sync not configured' };
+    const errorInfo: LastSyncErrorRecord = {
+      message: 'GitHub Sync not configured',
+      status: null,
+      at: new Date().toISOString(),
+      path: customPath || config.path || '',
+      kind: 'not_configured',
+      retryable: false,
+      retryAfterMs: null
+    };
+    if (config.enabled) {
+      recordPushFailure(errorInfo, { markUnsynced: false });
+    } else {
+      try {
+        localStorage.setItem(LAST_SYNC_FAILED_KEY, 'true');
+      } catch {}
+      emitSyncStatusChanged();
+    }
+    return { success: false, error: errorInfo.message, errorInfo };
   }
 
   // Determine target path dynamically if not specified
@@ -806,15 +987,17 @@ export const pushToGitHub = async (data: AppData, customPath?: string, force: bo
   const url = `https://api.github.com/repos/${config.owner}/${config.repo}/contents/${targetPath}`;
   const content = toBase64(JSON.stringify(data, null, 2));
 
-  // Helper to perform the PUT request
+  // Helper to perform the PUT request with 20s timeout
   const performPut = async (sha?: string) => {
-      const body: any = {
-        message: `ARMS Auto-Sync [${targetPath}]: ${new Date().toISOString()}`,
-        content: content,
-      };
-      if (sha) body.sha = sha;
+    const body: Record<string, unknown> = {
+      message: `ARMS Auto-Sync [${targetPath}]: ${new Date().toISOString()}`,
+      content
+    };
+    if (sha) body.sha = sha;
 
-      return fetch(url, {
+    return fetchWithTimeout(
+      url,
+      {
         method: 'PUT',
         headers: {
           'Authorization': `token ${config.token}`,
@@ -822,46 +1005,56 @@ export const pushToGitHub = async (data: AppData, customPath?: string, force: bo
           'Accept': 'application/vnd.github.v3+json'
         },
         body: JSON.stringify(body)
-      });
+      },
+      GITHUB_PUSH_TIMEOUT_MS
+    );
   };
 
   try {
-    // 1. Verify repository access first
-    const repoUrl = `https://api.github.com/repos/${config.owner}/${config.repo}`;
-    const repoResponse = await fetch(repoUrl, {
-      headers: {
-        'Authorization': `token ${config.token}`,
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
-
-    if (!repoResponse.ok) {
-      if (repoResponse.status === 401 || repoResponse.status === 403) {
-        throw new Error('Invalid GitHub token or insufficient permissions.');
-      } else if (repoResponse.status === 404) {
-        throw new Error('Repository not found. Double check repository details.');
-      } else {
-        throw new Error(`GitHub API Error: ${repoResponse.statusText}`);
-      }
-    }
-
-    // For dynamic files, we first attempt to fetch the file to get its remote SHA (prevent conflicts)
+    // Single GET to fetch current remote SHA (no separate repo-check GET; PUT reports 401/403/404 directly)
     let currentSha: string | undefined = undefined;
-    const checkRes = await fetch(url, {
-      headers: { 
-        'Authorization': `token ${config.token}`,
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
+    const checkRes = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'Authorization': `token ${config.token}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      },
+      GITHUB_PUSH_TIMEOUT_MS
+    );
     if (checkRes.ok) {
       const checkJson = await checkRes.json();
       currentSha = checkJson.sha;
+    } else if (checkRes.status !== 404) {
+      // Fail fast on auth/forbidden/rate-limit/server errors returned by the SHA GET
+      const errText = await checkRes.text();
+      let errDetail = '';
+      try {
+        const parsed = JSON.parse(errText);
+        errDetail = parsed.message || errText;
+      } catch {
+        errDetail = errText || checkRes.statusText;
+      }
+      const classified = classifyPushHttpError(checkRes.status, errDetail, checkRes.headers);
+      const errorInfo: LastSyncErrorRecord = {
+        message: `GitHub Error ${checkRes.status}: ${classified.plainMessage}`,
+        status: checkRes.status,
+        at: new Date().toISOString(),
+        path: targetPath,
+        kind: classified.kind,
+        retryable: classified.retryable,
+        retryAfterMs: classified.retryAfterMs
+      };
+      recordPushFailure(errorInfo);
+      return { success: false, error: errorInfo.message, errorInfo };
     }
 
-    // Try with detected SHA
+    // Try PUT with detected SHA (if file exists)
     let response = await performPut(currentSha);
 
-    // Exponential backoff retry loop for Conflict (409) or Unprocessable Entity / SHA mismatch (422)
+    // Existing exponential backoff retry loop for Conflict (409) or SHA mismatch (422).
+    // Note: retries re-send the local snapshot (can overwrite a remote edit made on another device).
     const MAX_RETRIES = 3;
     let attempt = 0;
 
@@ -870,49 +1063,72 @@ export const pushToGitHub = async (data: AppData, customPath?: string, force: bo
       const backoffDelay = Math.pow(2, attempt) * 250 + Math.floor(Math.random() * 100);
       await new Promise(resolve => setTimeout(resolve, backoffDelay));
 
-      const getRes = await fetch(url, {
-        headers: { 
-          'Authorization': `token ${config.token}`,
-          'Accept': 'application/vnd.github.v3+json'
-        }
-      });
-      
+      const getRes = await fetchWithTimeout(
+        url,
+        {
+          headers: {
+            'Authorization': `token ${config.token}`,
+            'Accept': 'application/vnd.github.v3+json'
+          }
+        },
+        GITHUB_PUSH_TIMEOUT_MS
+      );
+
       let freshSha: string | undefined = undefined;
       if (getRes.ok) {
         const getJson = await getRes.json();
         freshSha = getJson.sha;
       }
-      
+
       response = await performPut(freshSha);
     }
 
     if (!response.ok) {
-         const errText = await response.text();
-         let errMsg = `GitHub Error ${response.status}: `;
-         try {
-           const parsed = JSON.parse(errText);
-           errMsg += parsed.message || errText;
-         } catch {
-           errMsg += errText || response.statusText;
-         }
-         throw new Error(errMsg);
+      const errText = await response.text();
+      let errDetail = '';
+      try {
+        const parsed = JSON.parse(errText);
+        errDetail = parsed.message || errText;
+      } catch {
+        errDetail = errText || response.statusText;
+      }
+      const classified = classifyPushHttpError(response.status, errDetail, response.headers);
+      const errorInfo: LastSyncErrorRecord = {
+        message: `GitHub Error ${response.status}: ${classified.plainMessage}`,
+        status: response.status,
+        at: new Date().toISOString(),
+        path: targetPath,
+        kind: classified.kind,
+        retryable: classified.retryable,
+        retryAfterMs: classified.retryAfterMs
+      };
+      recordPushFailure(errorInfo);
+      return { success: false, error: errorInfo.message, errorInfo };
     }
 
     const json = await response.json();
-    if (targetPath === config.path) {
+    if (targetPath === config.path && json?.content?.sha) {
       saveGitHubConfig({ ...config, sha: json.content.sha });
     }
 
-    try {
-      localStorage.setItem('arms_last_sync_success_at', new Date().toISOString());
-      localStorage.setItem('arms_last_sync_failed', 'false');
-    } catch {}
-    return { success: true, error: null };
+    recordPushSuccess();
+    return { success: true, error: null, errorInfo: null };
   } catch (error) {
-    try {
-      localStorage.setItem('arms_last_sync_failed', 'true');
-    } catch {}
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    const code = classifyFetchError(error);
+    const kind: SyncErrorKind =
+      code === 'TIMEOUT' ? 'timeout' : code === 'NETWORK' ? 'offline' : 'unknown';
+    const rawMsg = error instanceof Error ? error.message : String(error);
+    const errorInfo: LastSyncErrorRecord = {
+      message: rawMsg || (kind === 'timeout' ? 'Request timed out (20s).' : 'Network error.'),
+      status: null,
+      at: new Date().toISOString(),
+      path: targetPath,
+      kind,
+      retryable: true,
+      retryAfterMs: null
+    };
+    recordPushFailure(errorInfo);
+    return { success: false, error: errorInfo.message, errorInfo };
   }
 };
 
