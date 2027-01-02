@@ -38,7 +38,8 @@ import {
   retryPendingSyncNow,
   SYNC_STATUS_CHANGED_EVENT,
   estimateAppLocalStorageUsage,
-  getDaysUntilExpiry
+  getDaysUntilExpiry,
+  resolveTokenExpiryFromLocal
 } from '../services/systemStatusService';
 import { AppData, Command, CommitteeMember, COMMITTEE_ROLES, Manpower, ManpowerType } from '../types';
 import { formatEthiopianDate, getCurrentEthiopianDate, isSameMonth, ETHIOPIAN_MONTHS, ETHIOPIAN_MONTHS_AMHARIC, getDaysInEthiopianMonth, getCommitteeTermEndDate } from '../services/ethiopianDate';
@@ -1855,7 +1856,9 @@ const Home: React.FC = () => {
               id: string;
               label: string;
               message: string;
+              inlineMeta?: string;
               detail?: string;
+              muted?: boolean;
               severity: HealthSeverity;
             };
 
@@ -2023,9 +2026,19 @@ const Home: React.FC = () => {
                 });
               }
 
-              // 5. Token expiry (only when header or manual date exists)
-              if (remoteHealth?.tokenExpiryDate) {
-                const daysLeft = getDaysUntilExpiry(remoteHealth.tokenExpiryDate);
+              // 5. Token expiry (always shown when GitHub sync is configured)
+              const fallbackExpiry = resolveTokenExpiryFromLocal();
+              const effectiveExpiryDate =
+                remoteHealth?.tokenExpirySource === 'header'
+                  ? remoteHealth.tokenExpiryDate
+                  : (remoteHealth?.tokenExpiryDate ?? fallbackExpiry.tokenExpiryDate);
+              const effectiveExpirySource =
+                remoteHealth?.tokenExpirySource === 'header'
+                  ? 'header'
+                  : (remoteHealth?.tokenExpirySource ?? fallbackExpiry.tokenExpirySource);
+
+              if (effectiveExpiryDate && (effectiveExpirySource === 'header' || effectiveExpirySource === 'manual')) {
+                const daysLeft = getDaysUntilExpiry(effectiveExpiryDate);
                 if (daysLeft !== null) {
                   if (daysLeft < 0) {
                     checks.push({
@@ -2049,18 +2062,49 @@ const Home: React.FC = () => {
                       severity: 'ok'
                     });
                   }
+                } else {
+                  checks.push({
+                    id: 'tokenExpiry',
+                    label: t('statusTokenExpiryLabel'),
+                    message: t('tokenExpirySourceUnknown'),
+                    muted: true,
+                    severity: 'ok'
+                  });
                 }
+              } else if (effectiveExpirySource === 'none') {
+                checks.push({
+                  id: 'tokenExpiry',
+                  label: t('statusTokenExpiryLabel'),
+                  message: t('tokenExpirySourceNone'),
+                  muted: true,
+                  severity: 'ok'
+                });
+              } else {
+                checks.push({
+                  id: 'tokenExpiry',
+                  label: t('statusTokenExpiryLabel'),
+                  message: t('tokenExpirySourceUnknown'),
+                  muted: true,
+                  severity: 'ok'
+                });
               }
 
               // 6. Rate limit
               if (remoteHealth?.rateLimitRemaining !== null && remoteHealth?.rateLimitRemaining !== undefined) {
                 const isLow = remoteHealth.rateLimitRemaining < RATE_LIMIT_WARNING_THRESHOLD;
+                const readAtTime = remoteHealth.checkedAt
+                  ? new Date(remoteHealth.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+                  : null;
+                const suffix = t('rateLimitReadAtSuffix');
                 checks.push({
                   id: 'rateLimit',
                   label: t('statusRateLimitLabel'),
                   message: isLow
                     ? `${t('statusRateLimitLow')} ${remoteHealth.rateLimitRemaining}`
                     : `${t('statusRateLimitRemaining')} ${remoteHealth.rateLimitRemaining}`,
+                  inlineMeta: readAtTime
+                    ? `${t('rateLimitReadAtPrefix')} ${readAtTime}${suffix ? ` ${suffix}` : ''}`
+                    : undefined,
                   severity: isLow ? 'warning' : 'ok'
                 });
               }
@@ -2259,12 +2303,19 @@ const Home: React.FC = () => {
                             <div key={check.id} className="px-3 py-2.5 flex items-start justify-between gap-3 text-xs">
                               <div className="min-w-0">
                                 <div className="text-gray-200 font-semibold">{check.label}</div>
-                                <div className="text-[11px] text-gray-400 break-words">{check.message}</div>
+                                <div className={`text-[11px] break-words ${check.muted ? 'text-gray-500' : 'text-gray-400'}`}>
+                                  <span>{check.message}</span>
+                                  {check.inlineMeta && (
+                                    <span className="ml-1.5 text-[10px] text-gray-500 font-mono">
+                                      ({check.inlineMeta})
+                                    </span>
+                                  )}
+                                </div>
                                 {check.detail && (
                                   <div className="text-[10px] text-gray-500 font-mono break-all mt-0.5">{check.detail}</div>
                                 )}
                               </div>
-                              <span className={`text-[10px] font-bold uppercase shrink-0 pt-0.5 ${markClass}`}>
+                              <span className={`text-[10px] font-bold uppercase shrink-0 pt-0.5 ${check.muted ? 'text-gray-500' : markClass}`}>
                                 {markLabel}
                               </span>
                             </div>

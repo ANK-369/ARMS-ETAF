@@ -16,7 +16,26 @@ import { AppData, GitHubConfig, AccessKeyHistoryEntry } from '../types';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CustomSelect from '../components/CustomSelect';
 import AccessKeyQRModal from '../components/AccessKeyQRModal';
+import EthiopianDatePicker from '../components/EthiopianDatePicker';
 import UnsyncedReplaceConfirm, { useUnsyncedReplaceGuard } from '../components/UnsyncedReplaceConfirm';
+import {
+  TOKEN_EXPIRY_STORAGE_KEY,
+  TokenExpiryMode,
+  AccessKeyTokenExpiryResult,
+  readTokenExpiryMode,
+  setTokenExpiryMode as persistTokenExpiryMode,
+  readManualTokenExpiry,
+  setManualTokenExpiry,
+  getLastRemoteHealthSnapshot,
+  runGitHubHealthCheck,
+  getDaysUntilExpiry,
+  fetchTokenExpiryForAccessKey,
+} from '../services/systemStatusService';
+import {
+  ethiopianToGregorianDateString,
+  gregorianToEthiopianDateString,
+  getCurrentEthiopianDate,
+} from '../services/ethiopianDate';
 import { useLanguage } from '../contexts/LanguageContext';
 import { 
   Trash2, Settings, X, Download, Upload, Database, 
@@ -27,7 +46,6 @@ import {
 const VIEWER_TOKEN_DEVICE_KEY = 'arms_viewer_token_device';
 const FULL_KEY_VAULT_KEY = 'arms_access_key_full_history';
 const PRE_RESTORE_COPY_KEY = 'arms_pre_restore_copy';
-const TOKEN_EXPIRY_STORAGE_KEY = 'arms_token_expiry_date';
 
 type ComparisonCollectionKey = 'manpower' | 'expenses' | 'incomeItems' | 'subsidies' | 'refunds' | 'storeItems';
 type ComparisonCounts = Record<ComparisonCollectionKey, number>;
@@ -306,13 +324,89 @@ const DbAdministration: React.FC = () => {
 
     const [isReadOnlyView, setIsReadOnlyView] = useState<boolean>(() => localStorage.getItem('arms_readonly_mode') === 'true');
     const [preRestoreCopy, setPreRestoreCopy] = useState<PreRestoreCopy | null>(() => readPreRestoreCopy());
-    const [tokenExpiryDate, setTokenExpiryDate] = useState<string>(() => {
-        try {
-            return localStorage.getItem(TOKEN_EXPIRY_STORAGE_KEY) || '';
-        } catch {
-            return '';
-        }
+    const [tokenExpiryDate, setTokenExpiryDate] = useState<string>(() => readManualTokenExpiry() || '');
+    const [tokenExpiryMode, setTokenExpiryModeState] = useState<TokenExpiryMode>(() => {
+        const stored = readTokenExpiryMode();
+        if (stored === 'none' || stored === 'date') return stored;
+        return readManualTokenExpiry() ? 'date' : 'date';
     });
+    const [tokenExpiryExplicitMode, setTokenExpiryExplicitMode] = useState<TokenExpiryMode | null>(() => readTokenExpiryMode());
+    const [tokenExpirySavedFlash, setTokenExpirySavedFlash] = useState(false);
+    const [headerTokenExpiry, setHeaderTokenExpiry] = useState<string | null>(() => {
+        const snap = getLastRemoteHealthSnapshot();
+        return snap?.tokenExpirySource === 'header' ? snap.tokenExpiryDate : null;
+    });
+    const [accessKeyExpiry, setAccessKeyExpiry] = useState<AccessKeyTokenExpiryResult | null>(null);
+    const lastCheckedAccessKeyRef = React.useRef<string>('');
+    const expirySavedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const flashTokenExpirySaved = () => {
+        if (expirySavedTimerRef.current) clearTimeout(expirySavedTimerRef.current);
+        setTokenExpirySavedFlash(true);
+        expirySavedTimerRef.current = setTimeout(() => {
+            setTokenExpirySavedFlash(false);
+            expirySavedTimerRef.current = null;
+        }, 2500);
+    };
+
+    useEffect(() => {
+        return () => {
+            if (expirySavedTimerRef.current) clearTimeout(expirySavedTimerRef.current);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (localStorage.getItem('arms_readonly_mode') === 'true') return;
+        const cfg = getGitHubConfig();
+        if (!cfg?.enabled || !cfg.owner?.trim() || !cfg.repo?.trim() || !cfg.token?.trim()) return;
+        let cancelled = false;
+        void runGitHubHealthCheck({ respectCooldown: true }).then(snap => {
+            if (cancelled || !snap) return;
+            setHeaderTokenExpiry(snap.tokenExpirySource === 'header' ? snap.tokenExpiryDate : null);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [ghConfig.enabled, ghConfig.owner, ghConfig.repo]);
+
+    useEffect(() => {
+        if (keyMode !== 'api') {
+            setAccessKeyExpiry(null);
+            return;
+        }
+        let candidate = '';
+        if (apiKey && isAccessKey(apiKey)) {
+            candidate = apiKey;
+        } else if (localStorage.getItem('arms_readonly_mode') !== 'true') {
+            try {
+                const db = getDB();
+                const dbSecret = db.securityCredentials?.secretKey || db.secretKey || '';
+                const own =
+                    localStorage.getItem('arms_access_key_full') ||
+                    localStorage.getItem('arms_api_key_id') ||
+                    db.securityCredentials?.apiKeyId ||
+                    db.apiKeyId ||
+                    (dbSecret.startsWith('K1-') ? dbSecret : '') ||
+                    '';
+                if (own && isAccessKey(own)) candidate = own;
+            } catch {}
+        }
+        if (!candidate) {
+            setAccessKeyExpiry(null);
+            lastCheckedAccessKeyRef.current = '';
+            return;
+        }
+        if (lastCheckedAccessKeyRef.current === candidate) return;
+        lastCheckedAccessKeyRef.current = candidate;
+        let cancelled = false;
+        void fetchTokenExpiryForAccessKey(candidate).then(res => {
+            if (cancelled) return;
+            setAccessKeyExpiry(res);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [keyMode, apiKey, keyHistory]);
 
     const [cloudCompareLoading, setCloudCompareLoading] = useState(false);
     const [cloudCompareError, setCloudCompareError] = useState(false);
@@ -1532,6 +1626,11 @@ const DbAdministration: React.FC = () => {
             return;
         }
         saveGitHubConfig(ghConfig);
+        if (tokenExpiryExplicitMode === 'none') {
+            persistTokenExpiryMode('none');
+        } else if (tokenExpiryDate) {
+            setManualTokenExpiry(tokenExpiryDate);
+        }
         setMsg("GitHub Configuration Saved");
         setError(false);
         setTimeout(() => setMsg(''), 3000);
@@ -1867,23 +1966,156 @@ const DbAdministration: React.FC = () => {
                             <div>
                                 <label className="text-xs text-gray-400 uppercase font-bold block mb-1">{t('patToken')}</label>
                                 <input type="password" className="w-full bg-black/40 border border-gray-600 rounded p-3 text-white" value={ghConfig.token} onChange={e => setGhConfig({...ghConfig, token: e.target.value})} placeholder="ghp_..." />
-                                <div className="mt-3">
-                                    <label className="text-xs text-gray-400 uppercase font-bold block mb-1">
-                                        {t('tokenExpiryDateLabel')}
-                                    </label>
-                                    <input
-                                        type="date"
-                                        className="w-full sm:w-56 bg-black/40 border border-gray-600 rounded p-2 text-xs text-white"
-                                        value={tokenExpiryDate}
-                                        onChange={e => {
-                                            const val = e.target.value;
-                                            setTokenExpiryDate(val);
-                                            try {
-                                                if (val) localStorage.setItem(TOKEN_EXPIRY_STORAGE_KEY, val);
-                                                else localStorage.removeItem(TOKEN_EXPIRY_STORAGE_KEY);
-                                            } catch {}
-                                        }}
-                                    />
+                                <div className="mt-3 space-y-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label className="text-xs text-gray-400 uppercase font-bold block">
+                                            {t('tokenExpiryDateLabel')}
+                                        </label>
+                                        {tokenExpirySavedFlash && (
+                                            <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1 shrink-0">
+                                                <CheckCircle size={12} />
+                                                {t('tokenExpirySaved')}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    {(() => {
+                                        const hasHeader = Boolean(headerTokenExpiry);
+                                        const headerDatePart = headerTokenExpiry ? headerTokenExpiry.slice(0, 10) : '';
+                                        const headerDaysLeft = headerTokenExpiry ? getDaysUntilExpiry(headerTokenExpiry) : null;
+                                        const manualDaysLeft = tokenExpiryDate ? getDaysUntilExpiry(tokenExpiryDate) : null;
+                                        const activeUiMode: 'auto' | 'date' | 'none' = hasHeader
+                                            ? 'auto'
+                                            : (tokenExpiryMode === 'none' && tokenExpiryExplicitMode === 'none' ? 'none' : 'date');
+                                        const ethPickerValue =
+                                            gregorianToEthiopianDateString(tokenExpiryDate) || getCurrentEthiopianDate();
+
+                                        const activeSourceText = hasHeader
+                                            ? t('tokenExpirySourceGitHub')
+                                            : tokenExpiryExplicitMode === 'none'
+                                                ? t('tokenExpirySourceNone')
+                                                : tokenExpiryDate
+                                                    ? t('tokenExpirySourceManual')
+                                                    : t('tokenExpirySourceUnknown');
+
+                                        return (
+                                            <>
+                                                <div className="flex flex-wrap gap-2">
+                                                    {hasHeader && (
+                                                        <button
+                                                            type="button"
+                                                            disabled
+                                                            className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold border transition bg-emerald-600/25 border-emerald-500/60 text-emerald-200 cursor-default"
+                                                        >
+                                                            {t('tokenExpiryModeAuto')}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setTokenExpiryModeState('date');
+                                                            setTokenExpiryExplicitMode('date');
+                                                            persistTokenExpiryMode('date');
+                                                            if (tokenExpiryDate) {
+                                                                setManualTokenExpiry(tokenExpiryDate);
+                                                            }
+                                                            flashTokenExpirySaved();
+                                                        }}
+                                                        className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                                            activeUiMode === 'date'
+                                                                ? 'bg-purple-600/30 border-purple-400 text-purple-100'
+                                                                : 'bg-black/30 border-gray-600 text-gray-300 hover:border-gray-400'
+                                                        }`}
+                                                    >
+                                                        {t('tokenExpiryModeManual')}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setTokenExpiryModeState('none');
+                                                            setTokenExpiryExplicitMode('none');
+                                                            setTokenExpiryDate('');
+                                                            persistTokenExpiryMode('none');
+                                                            flashTokenExpirySaved();
+                                                        }}
+                                                        className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                                            activeUiMode === 'none'
+                                                                ? 'bg-slate-600/50 border-slate-300 text-white'
+                                                                : 'bg-black/30 border-gray-600 text-gray-300 hover:border-gray-400'
+                                                        }`}
+                                                    >
+                                                        {t('tokenExpiryModeNone')}
+                                                    </button>
+                                                </div>
+
+                                                {hasHeader && (
+                                                    <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-lg p-3 text-xs text-emerald-100 space-y-1">
+                                                        <div className="font-semibold">{t('tokenExpiryReadFromGitHub')}</div>
+                                                        <div className="font-mono text-sm">
+                                                            {headerDatePart}
+                                                            {headerDaysLeft !== null && (
+                                                                <span className={`ml-2 font-sans text-xs font-bold ${
+                                                                    headerDaysLeft < 0
+                                                                        ? 'text-red-400'
+                                                                        : headerDaysLeft <= 14
+                                                                            ? 'text-amber-300'
+                                                                            : 'text-emerald-300'
+                                                                }`}>
+                                                                    ({headerDaysLeft < 0
+                                                                        ? t('statusTokenExpired')
+                                                                        : `${headerDaysLeft} ${t('tokenExpiryDaysLeftSuffix')}`})
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {!hasHeader && tokenExpiryMode === 'date' && (
+                                                    <div className="space-y-2 bg-black/25 border border-gray-700/80 rounded-lg p-3">
+                                                        <EthiopianDatePicker
+                                                            value={ethPickerValue}
+                                                            onChange={(ethVal) => {
+                                                                const gregVal = ethiopianToGregorianDateString(ethVal);
+                                                                if (!gregVal) return;
+                                                                setTokenExpiryDate(gregVal);
+                                                                setTokenExpiryModeState('date');
+                                                                setTokenExpiryExplicitMode('date');
+                                                                setManualTokenExpiry(gregVal);
+                                                                flashTokenExpirySaved();
+                                                            }}
+                                                            className="w-full"
+                                                        />
+                                                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-300 pt-1">
+                                                            <span>
+                                                                {t('tokenExpiryGregorianLabel')}:{' '}
+                                                                <span className="font-mono text-white">
+                                                                    {tokenExpiryDate || '—'}
+                                                                </span>
+                                                            </span>
+                                                            {tokenExpiryDate && manualDaysLeft !== null && (
+                                                                <span className={`font-bold ${
+                                                                    manualDaysLeft < 0
+                                                                        ? 'text-red-400'
+                                                                        : manualDaysLeft <= 14
+                                                                            ? 'text-amber-400'
+                                                                            : 'text-emerald-400'
+                                                                }`}>
+                                                                    {manualDaysLeft < 0
+                                                                        ? t('statusTokenExpired')
+                                                                        : `${manualDaysLeft} ${t('tokenExpiryDaysLeftSuffix')}`}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                <div className="text-[11px] text-gray-400">
+                                                    {t('tokenExpirySourceLabel')}:{' '}
+                                                    <span className="text-gray-200 font-semibold">{activeSourceText}</span>
+                                                </div>
+                                            </>
+                                        );
+                                    })()}
                                 </div>
                             </div>
                         </div>
@@ -2181,6 +2413,23 @@ const DbAdministration: React.FC = () => {
                                                     ? 'This is the permanent key saved inside the GitHub JSON file for this dataset. Share this key with other trusted users.' 
                                                     : 'ይህ በዚህ መረጃ ፋይል ውስጥ በGitHub ላይ የተቀመጠው ቋሚ ቁልፍ ነው። ይህንን ቁልፍ ለሌሎች ታማኝ ተጠቃሚዎች ያጋሩ።'}
                                             </p>
+                                            {keyMode === 'api' && accessKeyExpiry && (
+                                                <p className={`text-[11px] mt-1.5 font-semibold break-words ${
+                                                    accessKeyExpiry.hasHeaderExpiry && accessKeyExpiry.daysLeft !== null && accessKeyExpiry.daysLeft < 0
+                                                        ? 'text-red-400'
+                                                        : accessKeyExpiry.hasHeaderExpiry && accessKeyExpiry.daysLeft !== null && accessKeyExpiry.daysLeft <= 14
+                                                            ? 'text-amber-400'
+                                                            : 'text-emerald-400/90'
+                                                }`}>
+                                                    {accessKeyExpiry.hasHeaderExpiry && accessKeyExpiry.date
+                                                        ? `${t('accessKeyTokenExpiresPrefix')}: ${accessKeyExpiry.date} (${
+                                                            accessKeyExpiry.daysLeft !== null && accessKeyExpiry.daysLeft < 0
+                                                                ? t('statusTokenExpired')
+                                                                : `${accessKeyExpiry.daysLeft ?? 0} ${t('tokenExpiryDaysLeftSuffix')}`
+                                                          })`
+                                                        : t('accessKeyTokenNoExpiry')}
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

@@ -11,7 +11,7 @@ export const ETHIOPIAN_MONTHS_AMHARIC = [
 /**
  * ማንኛውንም የካላንደር ቀን (Gregorian Date) ወደ ትክክለኛ የኢትዮጵያ ቀን የሚቀይር ረዳት ፈንክሽን
  */
-const gregorianToEthiopian = (gDate: Date) => {
+export const gregorianToEthiopian = (gDate: Date) => {
   const year = gDate.getFullYear();
   const month = gDate.getMonth() + 1; // JS 0-11 ስለሚቆጥር 1 እንጨምራለን
   const day = gDate.getDate();
@@ -207,4 +207,73 @@ export const getCommitteeTermEndDate = (startDate: string, months: number): stri
   if (!startDate || !months || months <= 0) return startDate;
   const afterMonths = addMonthsToEthiopianDate(startDate, months);
   return subtractOneDay(afterMonths);
+};
+
+/**
+ * Converts an Ethiopian calendar date (year, month 1..13, day 1..30/5/6) to Gregorian { year, month, day }
+ * using the exact inverse of gregorianToEthiopian (JDN epoch 1723856).
+ */
+export const ethiopianToGregorian = (
+  ethYear: number,
+  ethMonth: number,
+  ethDay: number
+): { year: number; month: number; day: number } | null => {
+  if (
+    !Number.isInteger(ethYear) ||
+    !Number.isInteger(ethMonth) ||
+    !Number.isInteger(ethDay) ||
+    ethMonth < 1 ||
+    ethMonth > 13 ||
+    ethDay < 1
+  ) {
+    return null;
+  }
+  const maxDays = getDaysInEthiopianMonth(ethYear, ethMonth);
+  if (ethDay > maxDays) return null;
+
+  const jdn = 1723856 + Math.floor((1461 * ethYear) / 4) + (ethMonth - 1) * 30 + (ethDay - 1);
+  const a = jdn + 32044;
+  const b = Math.floor((4 * a + 3) / 146097);
+  const c = a - Math.floor((146097 * b) / 4);
+  const d = Math.floor((4 * c + 3) / 1461);
+  const e = c - Math.floor((1461 * d) / 4);
+  const m = Math.floor((5 * e + 2) / 153);
+  const day = e - Math.floor((153 * m + 2) / 5) + 1;
+  const month = m + 3 - 12 * Math.floor(m / 10);
+  const year = 100 * b + d - 4800 + Math.floor(m / 10);
+  return { year, month, day };
+};
+
+export const ethiopianToGregorianDateString = (ethYmd: string): string | null => {
+  if (!ethYmd) return null;
+  const parts = ethYmd.trim().split('-');
+  if (parts.length !== 3) return null;
+  const ethYear = parseInt(parts[0], 10);
+  const ethMonth = parseInt(parts[1], 10);
+  const ethDay = parseInt(parts[2], 10);
+  if (Number.isNaN(ethYear) || Number.isNaN(ethMonth) || Number.isNaN(ethDay)) return null;
+  const greg = ethiopianToGregorian(ethYear, ethMonth, ethDay);
+  if (!greg) return null;
+  return `${greg.year.toString().padStart(4, '0')}-${greg.month.toString().padStart(2, '0')}-${greg.day.toString().padStart(2, '0')}`;
+};
+
+export const gregorianToEthiopianDateString = (gregYmd: string): string | null => {
+  if (!gregYmd) return null;
+  const datePart = gregYmd.trim().slice(0, 10);
+  const match = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const gYear = parseInt(match[1], 10);
+  const gMonth = parseInt(match[2], 10);
+  const gDay = parseInt(match[3], 10);
+  if (Number.isNaN(gYear) || Number.isNaN(gMonth) || Number.isNaN(gDay)) return null;
+  const gDate = new Date(gYear, gMonth - 1, gDay);
+  if (
+    gDate.getFullYear() !== gYear ||
+    gDate.getMonth() !== gMonth - 1 ||
+    gDate.getDate() !== gDay
+  ) {
+    return null;
+  }
+  const { year, month, day } = gregorianToEthiopian(gDate);
+  return `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
 };

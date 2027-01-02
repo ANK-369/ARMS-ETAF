@@ -11,6 +11,7 @@ import {
   LastSyncErrorRecord,
   SyncErrorKind
 } from './githubService';
+import { decodeAccessKey, isAccessKey } from './accessKey';
 import type { AppData } from '../types';
 
 export {
@@ -31,9 +32,11 @@ export const STORAGE_LIMIT_BYTES = 5 * 1024 * 1024;
 export const STORAGE_WARNING_RATIO = 0.8;
 
 export const TOKEN_EXPIRY_STORAGE_KEY = 'arms_token_expiry_date';
+export const TOKEN_EXPIRY_MODE_STORAGE_KEY = 'arms_token_expiry_mode';
 export const MONTH_MISMATCH_WARNING_KEY = 'arms_month_mismatch_warning';
 export const SYNC_RETRY_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 
+export type TokenExpiryMode = 'date' | 'none';
 export type HealthSeverity = 'ok' | 'warning' | 'problem' | 'neutral';
 
 export type GitHubRepoStatusCode =
@@ -63,7 +66,13 @@ export interface RemoteHealthSnapshot {
   fileStatus: DataFileStatusCode;
   rateLimitRemaining: number | null;
   tokenExpiryDate: string | null;
-  tokenExpirySource: 'header' | 'manual' | null;
+  tokenExpirySource: 'header' | 'manual' | 'none' | null;
+}
+
+export interface AccessKeyTokenExpiryResult {
+  hasHeaderExpiry: boolean;
+  date: string | null;
+  daysLeft: number | null;
 }
 
 export interface LocalStorageUsage {
@@ -86,6 +95,25 @@ let lastSnapshot: RemoteHealthSnapshot | null = null;
 
 export const getLastRemoteHealthSnapshot = (): RemoteHealthSnapshot | null => lastSnapshot;
 
+export const readTokenExpiryMode = (): TokenExpiryMode | null => {
+  try {
+    const val = (localStorage.getItem(TOKEN_EXPIRY_MODE_STORAGE_KEY) || '').trim();
+    if (val === 'none' || val === 'date') return val;
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+export const setTokenExpiryMode = (mode: TokenExpiryMode) => {
+  try {
+    localStorage.setItem(TOKEN_EXPIRY_MODE_STORAGE_KEY, mode);
+    if (mode === 'none') {
+      localStorage.removeItem(TOKEN_EXPIRY_STORAGE_KEY);
+    }
+  } catch {}
+};
+
 export const readManualTokenExpiry = (): string | null => {
   try {
     const val = (localStorage.getItem(TOKEN_EXPIRY_STORAGE_KEY) || '').trim();
@@ -93,6 +121,33 @@ export const readManualTokenExpiry = (): string | null => {
   } catch {
     return null;
   }
+};
+
+export const setManualTokenExpiry = (date: string) => {
+  try {
+    const trimmed = date.trim();
+    if (trimmed) {
+      localStorage.setItem(TOKEN_EXPIRY_STORAGE_KEY, trimmed);
+      localStorage.setItem(TOKEN_EXPIRY_MODE_STORAGE_KEY, 'date');
+    } else {
+      localStorage.removeItem(TOKEN_EXPIRY_STORAGE_KEY);
+    }
+  } catch {}
+};
+
+export const resolveTokenExpiryFromLocal = (): {
+  tokenExpiryDate: string | null;
+  tokenExpirySource: 'manual' | 'none' | null;
+} => {
+  const mode = readTokenExpiryMode();
+  if (mode === 'none') {
+    return { tokenExpiryDate: null, tokenExpirySource: 'none' };
+  }
+  const manualExpiry = readManualTokenExpiry();
+  if (manualExpiry) {
+    return { tokenExpiryDate: manualExpiry, tokenExpirySource: 'manual' };
+  }
+  return { tokenExpiryDate: null, tokenExpirySource: null };
 };
 
 export const readLastSyncStatus = (): LastSyncStatus => {
@@ -440,7 +495,7 @@ export const runGitHubHealthCheck = async (options?: {
   );
 
   if (!isConfigured) {
-    const manualExpiry = readManualTokenExpiry();
+    const localExpiry = resolveTokenExpiryFromLocal();
     const snapshot: RemoteHealthSnapshot = {
       checkedAt: now,
       configured: false,
@@ -449,8 +504,8 @@ export const runGitHubHealthCheck = async (options?: {
       syncEnabled: Boolean(config?.enabled),
       fileStatus: 'SKIPPED',
       rateLimitRemaining: null,
-      tokenExpiryDate: manualExpiry,
-      tokenExpirySource: manualExpiry ? 'manual' : null
+      tokenExpiryDate: localExpiry.tokenExpiryDate,
+      tokenExpirySource: localExpiry.tokenExpirySource
     };
     lastSnapshot = snapshot;
     lastAttemptAt = now;
@@ -458,7 +513,7 @@ export const runGitHubHealthCheck = async (options?: {
   }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    const manualExpiry = readManualTokenExpiry();
+    const localExpiry = resolveTokenExpiryFromLocal();
     const snapshot: RemoteHealthSnapshot = {
       checkedAt: now,
       configured: true,
@@ -467,8 +522,8 @@ export const runGitHubHealthCheck = async (options?: {
       syncEnabled: true,
       fileStatus: 'SKIPPED',
       rateLimitRemaining: null,
-      tokenExpiryDate: manualExpiry,
-      tokenExpirySource: manualExpiry ? 'manual' : null
+      tokenExpiryDate: localExpiry.tokenExpiryDate,
+      tokenExpirySource: localExpiry.tokenExpirySource
     };
     lastSnapshot = snapshot;
     lastAttemptAt = now;
@@ -575,7 +630,9 @@ export const runGitHubHealthCheck = async (options?: {
     inFlight = false;
   }
 
-  const manualExpiry = headerExpiry ? null : readManualTokenExpiry();
+  const localExpiry = headerExpiry
+    ? { tokenExpiryDate: headerExpiry, tokenExpirySource: 'header' as const }
+    : resolveTokenExpiryFromLocal();
   const snapshot: RemoteHealthSnapshot = {
     checkedAt: Date.now(),
     configured: true,
@@ -584,9 +641,63 @@ export const runGitHubHealthCheck = async (options?: {
     syncEnabled: Boolean(config.enabled),
     fileStatus,
     rateLimitRemaining,
-    tokenExpiryDate: headerExpiry || manualExpiry,
-    tokenExpirySource: headerExpiry ? 'header' : (manualExpiry ? 'manual' : null)
+    tokenExpiryDate: localExpiry.tokenExpiryDate,
+    tokenExpirySource: localExpiry.tokenExpirySource
   };
   lastSnapshot = snapshot;
   return snapshot;
+};
+
+/**
+ * Makes ONE lightweight GET to the repository inside an access key solely to read
+ * the github-authentication-token-expiration response header.
+ * Never stores, logs, or returns the token itself. Returns null if the request fails.
+ */
+export const fetchTokenExpiryForAccessKey = async (
+  fullAccessKey: string
+): Promise<AccessKeyTokenExpiryResult | null> => {
+  if (!fullAccessKey || !isAccessKey(fullAccessKey)) return null;
+  let owner = '';
+  let repo = '';
+  let token = '';
+  try {
+    const payload = await decodeAccessKey(fullAccessKey);
+    if (!payload || !payload.o || !payload.r || !payload.t) return null;
+    owner = payload.o.trim();
+    repo = payload.r.trim();
+    token = payload.t.trim();
+  } catch {
+    return null;
+  }
+  if (!owner || !repo || !token) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `token ${token}`,
+        'Accept': 'application/vnd.github.v3+json'
+      },
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const rawHeader = parseExpiryHeader(res);
+    if (!rawHeader) {
+      return { hasHeaderExpiry: false, date: null, daysLeft: null };
+    }
+    const datePart = rawHeader.slice(0, 10);
+    return {
+      hasHeaderExpiry: true,
+      date: datePart,
+      daysLeft: getDaysUntilExpiry(rawHeader)
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    // Clear local reference
+    token = '';
+  }
 };

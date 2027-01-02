@@ -1881,6 +1881,70 @@ export const dictionary: Translations = {
     en: "Token expiry date",
     am: "የቶክን ማብቂያ ቀን"
   },
+  tokenExpiryModeAuto: {
+    en: "Auto from GitHub",
+    am: "ከ GitHub በራስ"
+  },
+  tokenExpiryModeManual: {
+    en: "Enter date",
+    am: "ቀን አስገባ"
+  },
+  tokenExpiryModeNone: {
+    en: "No expiration",
+    am: "ጊዜ አይገድበውም"
+  },
+  tokenExpiryReadFromGitHub: {
+    en: "Read from GitHub",
+    am: "ከ GitHub የተነበበ"
+  },
+  tokenExpirySourceLabel: {
+    en: "Active",
+    am: "ንቁ ምንጭ"
+  },
+  tokenExpirySourceGitHub: {
+    en: "From GitHub",
+    am: "ከ GitHub"
+  },
+  tokenExpirySourceManual: {
+    en: "Entered manually",
+    am: "በእጅ የተሞላ"
+  },
+  tokenExpirySourceNone: {
+    en: "No expiration",
+    am: "ገደብ የለውም"
+  },
+  tokenExpirySourceUnknown: {
+    en: "Unknown",
+    am: "አልታወቀም"
+  },
+  tokenExpirySaved: {
+    en: "Saved",
+    am: "ተቀምጧል"
+  },
+  tokenExpiryDaysLeftSuffix: {
+    en: "days left",
+    am: "ቀን ይቀራል"
+  },
+  tokenExpiryGregorianLabel: {
+    en: "Gregorian",
+    am: "ግሪጎሪያን"
+  },
+  accessKeyTokenExpiresPrefix: {
+    en: "Token in this key expires",
+    am: "የዚህ ቁልፍ ቶከን የሚያበቃው"
+  },
+  accessKeyTokenNoExpiry: {
+    en: "Token in this key: No expiration",
+    am: "የዚህ ቁልፍ ቶከን: ገደብ የለውም"
+  },
+  rateLimitReadAtPrefix: {
+    en: "Read at",
+    am: "እስከ"
+  },
+  rateLimitReadAtSuffix: {
+    en: "",
+    am: "የተነበበ"
+  },
   statusOk: {
     en: "OK",
     am: "ደህና"
